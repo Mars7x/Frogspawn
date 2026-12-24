@@ -252,22 +252,16 @@ impl Launcher {
             });
             let shown = div()
                 .relative()
+                // The shape a world is drawn in.
                 .w(px(64.))
-                .h(px(40.))
+                .h(px(36.))
                 .flex_none()
                 .child(spot.picture(false, 28., space::S));
             ActionRow::new(spot.name().to_owned())
                 .id(format!("row-{key}"))
                 .subtitle(words)
                 .prefix(shown)
-                .suffix(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(space::M))
-                        .children(play)
-                        .child(icon("go-next", 16.).text_color(style.muted)),
-                )
+                .suffix(div().children(play))
                 .on_click(move |_, window, cx| open(window, cx))
                 .build(style)
         };

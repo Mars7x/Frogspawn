@@ -721,6 +721,8 @@ impl Launcher {
                 return self.accounts_back(all.clone(), *me, cx);
             }
             Undo::Installation(one, _) => {
+                // Its worlds' pictures went with it, and are drawn anew.
+                self.holds.remove(&one.id);
                 self.all.push(one.clone());
                 installation::sort(&mut self.all);
                 one.clone()
