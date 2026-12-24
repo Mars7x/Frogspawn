@@ -18,6 +18,7 @@ use skaera::{
     AnyElement, ClipboardItem, Context, Div, FileType, FontWeight, ObjectFit, PathPromptOptions,
     Window, div, img, prelude::*, px, rgb, white,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// One to play straight from the launcher.
@@ -61,13 +62,19 @@ impl Spot {
     pub fn newest(&self, of: &Installation) -> u64 {
         match self {
             Spot::World(held) => held.world.played,
-            Spot::Server(held) => of.joined.get(&held.server.address).copied().unwrap_or(0),
+            Spot::Server(held) => {
+                let at = |all: &BTreeMap<String, u64>| all.get(&held.server.address).copied();
+                at(&of.joined).max(at(&of.added)).unwrap_or(0)
+            }
         }
     }
 
     /// "played yesterday", or that it hasn't been.
     pub fn played(&self, of: &Installation) -> String {
-        let fresh = matches!(self, Spot::World(held) if held.world.fresh);
+        let fresh = match self {
+            Spot::World(held) => held.world.fresh,
+            Spot::Server(held) => !of.joined.contains_key(&held.server.address),
+        };
         match self.newest(of) {
             0 => "not played yet".to_owned(),
             _ if fresh => "not played yet".to_owned(),
@@ -98,34 +105,24 @@ impl Spot {
     }
 }
 
-/// A small picture, `size` across, on itself spread out soft. Without one, a
-/// symbol on a plain colour.
+/// A small picture, `size` across, on a plain colour of its own. Without one,
+/// a symbol on `tint`.
 fn scene(view: Option<&View>, symbol: &'static str, tint: u32, size: f32, corners: f32) -> Div {
     // nothing-custom: block, a world's or server's picture on its colours.
     let scene = div()
         .absolute()
         .inset_0()
         .rounded(px(corners))
-        .bg(rgb(tint))
+        .bg(rgb(view.map_or(tint, |view| view.tint)))
         .flex()
         .items_center()
         .justify_center();
     match view {
-        Some(view) => scene
-            .child(
-                img(view.back.clone())
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .rounded(px(corners))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
-                img(view.front.clone())
-                    .relative()
-                    .size(px(size))
-                    .rounded(px(size / 8.)),
-            ),
+        Some(view) => scene.child(
+            img(view.front.clone())
+                .size(px(size))
+                .rounded(px(size / 8.)),
+        ),
         None => scene.child(icon(symbol, size * 0.6).text_color(white().opacity(0.85))),
     }
 }

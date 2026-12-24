@@ -20,12 +20,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-/// The small square picture the game makes of a world, or a server sends, and
-/// the same spread out soft to stand behind it.
+/// The small square picture the game makes of a world, or a server sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub front: PathBuf,
-    pub back: PathBuf,
+    /// A plain colour of its own to stand on.
+    pub tint: u32,
 }
 
 /// A world as it is where the player was, drawn: once for where there's room,
@@ -315,7 +315,7 @@ fn draw(home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
     Ok(Some(drawn))
 }
 
-/// Makes both pictures of a small PNG, once for each there is.
+/// Keeps a small PNG to draw, once for each there is.
 fn view(png: &[u8], folder: &Path) -> Result<View> {
     view_of(png, Some(image::ImageFormat::Png), folder)
 }
@@ -325,14 +325,12 @@ pub fn view_of(bytes: &[u8], format: Option<image::ImageFormat>, folder: &Path) 
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let name = format!("{:016x}", hasher.finish());
-    let view = View {
-        front: folder.join(format!("{name}.png")),
-        back: folder.join(format!("{name}-back.jpg")),
-    };
-    if view.front.exists() && view.back.exists() {
-        return Ok(view);
-    }
+    let front = folder.join(format!("{name}.png"));
     let bad = |error: image::ImageError| Error::Damaged(error.to_string());
+    if front.exists() {
+        let tint = tint(&image::open(&front).map_err(bad)?.into_rgba8());
+        return Ok(View { front, tint });
+    }
     let bytes = std::io::Cursor::new(bytes);
     let mut reader = match format {
         Some(format) => image::ImageReader::with_format(bytes, format),
@@ -344,30 +342,46 @@ pub fn view_of(bytes: &[u8], format: Option<image::ImageFormat>, folder: &Path) 
     limits.max_image_height = Some(1024);
     reader.limits(limits);
     let picture = reader.decode().map_err(bad)?;
-    // Down to a few dots, then softly up: a blur that costs next to nothing.
-    let soft = picture
-        .resize_to_fill(16, 9, FilterType::Triangle)
-        .resize_exact(640, 360, FilterType::CatmullRom)
-        .blur(14.);
-    let mut back = Vec::new();
-    soft.into_rgb8()
-        .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
-            &mut back, 85,
-        ))
-        .map_err(bad)?;
-    write(&view.back, &back)?;
     // Drawn from here on as a small PNG, whatever it came as.
-    let mut front = std::io::Cursor::new(Vec::new());
+    let mut png = std::io::Cursor::new(Vec::new());
     let small = match picture.width().max(picture.height()) {
         0..=128 => picture,
         _ => picture.resize(128, 128, FilterType::CatmullRom),
     };
+    let small = small.into_rgba8();
     small
-        .into_rgba8()
-        .write_to(&mut front, image::ImageFormat::Png)
+        .write_to(&mut png, image::ImageFormat::Png)
         .map_err(bad)?;
-    write(&view.front, front.get_ref())?;
-    Ok(view)
+    write(&front, png.get_ref())?;
+    let tint = tint(&small);
+    Ok(View { front, tint })
+}
+
+/// What `picture` is mostly coloured, its greys counting for little, and dark
+/// enough for white words.
+fn tint(picture: &image::RgbaImage) -> u32 {
+    // Like with like, as mixing them all makes mud.
+    let mut kinds = [([0.; 3], 0.); 64];
+    for dot in picture.pixels() {
+        let [r, g, b, clear] = dot.0;
+        let vivid = f32::from(r.max(g).max(b) - r.min(g).min(b)) / 255. + 0.02;
+        let weight = vivid * f32::from(clear);
+        let kind = [r, g, b].iter().fold(0, |at, part| at * 4 + part / 64);
+        let (sum, all) = &mut kinds[usize::from(kind)];
+        *all += weight;
+        for (sum, part) in sum.iter_mut().zip([r, g, b]) {
+            *sum += f32::from(part) * weight;
+        }
+    }
+    let (sum, all) = kinds.into_iter().fold(
+        ([0.; 3], 0.),
+        |most, one| if one.1 > most.1 { one } else { most },
+    );
+    let mean = sum.map(|sum| sum / f32::max(all, 1.));
+    let light = mean[0] * 0.3 + mean[1] * 0.59 + mean[2] * 0.11;
+    let scale = f32::min(105. / light.max(1.), 1.);
+    let [r, g, b] = mean.map(|part| (part * scale) as u8);
+    u32::from_be_bytes([0, r, g, b])
 }
 
 /// A large picture as a file of its own, at most 960 across.
@@ -456,7 +470,8 @@ mod tests {
         let mut png = std::io::Cursor::new(Vec::new());
         icon.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let made = view(png.get_ref(), folder.path()).unwrap();
-        assert_eq!(image::image_dimensions(made.back).unwrap(), (640, 360));
+        assert_eq!(made.tint, 0x1e783c);
+        assert_eq!(view(png.get_ref(), folder.path()).unwrap(), made);
         assert!(view(b"not a picture", folder.path()).is_err());
     }
 }

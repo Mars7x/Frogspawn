@@ -97,6 +97,7 @@ mod tests {
             created: 0,
             played: None,
             joined: Default::default(),
+            added: Default::default(),
         };
         assert_eq!(free(&[one("hill")]), "cherry");
     }

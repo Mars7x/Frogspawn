@@ -213,8 +213,9 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
 
     tried.choose("Add server");
     tried.window.simulate_input("not an address");
-    tried.press("enter");
+    tried.choose("Add");
     assert!(tried.has(|launcher| launcher.address_refused.is_some()));
+    assert_eq!(tried.focused(), "Address");
     tried.press("escape");
 
     // The world is what was last played, so it's the one at the top.
@@ -641,6 +642,33 @@ fn what_a_friend_sent_is_opened(cx: &mut TestAppContext) {
     let rest = std::iter::from_fn(|| tried.asked.try_recv().ok())
         .any(|ask| matches!(ask, Ask::Pack(_, Wanted::Rest(rest), _) if rest.id == one.id));
     assert!(rest && tried.has(|launcher| launcher.game.is_none()));
+}
+
+#[skaera::test]
+fn a_new_server_comes_first(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    tried.choose("Add server");
+    tried.window.simulate_input("pond.example.com");
+    tried.press("enter");
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    let Some(change) = asked.find_map(|ask| match ask {
+        Ask::Change(_, change @ Change::AddServer(_), _) => Some(change),
+        _ => None,
+    }) else {
+        panic!("no server is added");
+    };
+    crate::holds::change(&tried.store, &one, change, 5).unwrap();
+    let holds = crate::holds::look(&tried.store, &one);
+    tried.hear(News::Holds([(id.clone(), holds)].into()));
+    let first = tried.has(|launcher| {
+        let (of, spot) = launcher.spots().remove(0);
+        (spot.page(&of), spot.played(&of))
+    });
+    let page = Page::Server(id, "pond.example.com".into());
+    assert_eq!(first, (page, "not played yet".to_owned()));
 }
 
 /// What came in a friend's file, which is no pack of Modrinth's.

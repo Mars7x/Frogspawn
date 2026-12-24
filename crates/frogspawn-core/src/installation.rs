@@ -57,6 +57,9 @@ pub struct Installation {
     /// When each of its servers was last joined, by address.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub joined: BTreeMap<String, u64>,
+    /// When those added from here were.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub added: BTreeMap<String, u64>,
 }
 
 impl Installation {
@@ -134,6 +137,7 @@ pub fn create(store: &Store, name: &str, block: &str, version: &str) -> Result<I
         created: now(),
         played: None,
         joined: BTreeMap::new(),
+        added: BTreeMap::new(),
     };
     save(store, &made)?;
     Ok(made)
@@ -170,6 +174,7 @@ pub fn copy(store: &Store, one: &Installation, name: &str, block: &str) -> Resul
         created: now(),
         played: None,
         joined: BTreeMap::new(),
+        added: BTreeMap::new(),
         ..one.clone()
     };
     let folder = made.folder(store);

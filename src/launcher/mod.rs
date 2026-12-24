@@ -288,12 +288,14 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |hint: &'static str, cx: &mut Context<Self>| {
-            let field = cx.new(|cx| TextInput::new("", hint, cx).label(hint));
+        // Those with their name over them say it to a screen reader alone.
+        let field = |name: &'static str, over: bool, cx: &mut Context<Self>| {
+            let hint = if over { "" } else { name };
+            let field = cx.new(|cx| TextInput::new("", hint, cx).label(name));
             cx.observe(&field, |_, _, cx| cx.notify()).detach();
             field
         };
-        let name = field("Name", cx);
+        let name = field("Name", true, cx);
         cx.subscribe_in(&name, window, |launcher, _, event, window, cx| {
             match event {
                 TextInputEvent::Submitted => launcher.agree(window, cx),
@@ -303,7 +305,7 @@ impl Launcher {
             cx.notify();
         })
         .detach();
-        let search = field("Search blocks", cx);
+        let search = field("Search blocks", false, cx);
         cx.subscribe(&search, |launcher, field, event, cx| {
             if matches!(event, TextInputEvent::Cancelled) {
                 match field.read(cx).text().is_empty() {
@@ -314,7 +316,7 @@ impl Launcher {
             cx.notify();
         })
         .detach();
-        let words = field("Search Modrinth", cx);
+        let words = field("Search Modrinth", false, cx);
         cx.subscribe_in(&words, window, |launcher, _, event, window, cx| {
             match event {
                 TextInputEvent::Submitted => launcher.seek(false, cx),
@@ -330,7 +332,7 @@ impl Launcher {
             cx.notify();
         })
         .detach();
-        let address = field("Address", cx);
+        let address = field("Address", true, cx);
         cx.subscribe_in(&address, window, |launcher, _, event, window, cx| {
             match event {
                 TextInputEvent::Submitted => launcher.agree(window, cx),
@@ -823,14 +825,20 @@ impl Launcher {
         self.open = None;
     }
 
+    /// Asks for the name that's missing, ready to be typed.
+    fn nameless(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refused = Some("Give it a name");
+        let field = self.name.focus_handle(cx);
+        window.focus(&field);
+    }
+
     /// The open form's main button, or Enter in its field.
     fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.name.read(cx).text().trim().to_owned();
         match self.open.clone() {
             Some(Open::NewInstallation) => {
                 if typed.is_empty() {
-                    self.refused = Some("Give it a name");
-                    return;
+                    return self.nameless(window, cx);
                 }
                 let Some(version) = self.version.clone() else {
                     return;
@@ -870,8 +878,7 @@ impl Launcher {
             }
             Some(Open::Edit(id)) => {
                 if typed.is_empty() {
-                    self.refused = Some("Give it a name");
-                    return;
+                    return self.nameless(window, cx);
                 }
                 let block = self.block.to_owned();
                 self.change(&id, cx, |one| {
@@ -881,8 +888,7 @@ impl Launcher {
             }
             Some(Open::NewWorld) => {
                 if typed.is_empty() {
-                    self.refused = Some("Give it a name");
-                    return;
+                    return self.nameless(window, cx);
                 }
                 let Some(one) = self.chosen_or_new(cx) else {
                     return;
@@ -906,7 +912,8 @@ impl Launcher {
                     _ => None,
                 };
                 if self.address_refused.is_some() {
-                    return;
+                    let field = self.address.focus_handle(cx);
+                    return window.focus(&field);
                 }
                 let Some(one) = self.chosen_or_new(cx) else {
                     return;
@@ -915,6 +922,9 @@ impl Launcher {
                     true => address.clone(),
                     false => typed,
                 };
+                self.change(&one.id, cx, |one| {
+                    one.added.insert(address.clone(), installation::now());
+                });
                 self.alter(
                     &one,
                     Change::AddServer(Server {
