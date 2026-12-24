@@ -159,7 +159,8 @@ impl Launcher {
                 worlds.chain(servers).map(|spot| (one.clone(), spot))
             })
             .collect();
-        all.sort_by_key(|(one, spot)| std::cmp::Reverse(spot.newest(one)));
+        // A copy comes after what it was copied from.
+        all.sort_by_key(|(one, spot)| (std::cmp::Reverse(spot.newest(one)), one.created));
         all
     }
 
