@@ -1081,7 +1081,7 @@ impl Launcher {
                 cx,
             );
             div()
-                .occlude()
+                .block_mouse_except_scroll()
                 .flex()
                 .items_center()
                 .gap(px(space::S))

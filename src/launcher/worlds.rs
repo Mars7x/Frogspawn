@@ -250,7 +250,7 @@ impl Launcher {
                 let id = format!("play-row-{key}");
                 let button = Button::new(id.clone()).size(ButtonSize::Small);
                 div()
-                    .occlude()
+                    .block_mouse_except_scroll()
                     .child(self.play_spot(id, button, one, &spot, style, cx))
             });
             let shown = div()

@@ -536,7 +536,7 @@ impl Launcher {
                     .bottom(px(24.))
                     .when(phone, |action| action.left(px(24.)))
                     .when(!phone, |action| action.right(px(24.)))
-                    .occlude()
+                    .block_mouse_except_scroll()
                     .child(action),
             )
     }
@@ -701,7 +701,7 @@ impl Launcher {
                                     .child(div().truncate().child(name))
                                     .child(line),
                             )
-                            .children(end.map(|end| div().occlude().child(end))),
+                            .children(end.map(|end| div().block_mouse_except_scroll().child(end))),
                     ),
             )
             .into_any_element()

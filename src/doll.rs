@@ -19,6 +19,10 @@ const TILTS: (f32, f32) = (-0.5, 0.95);
 /// edges come out smooth.
 const FINER: usize = 2;
 
+/// How far, in pixels of the skin, each piece goes under those beside it, so
+/// that nothing behind them shows where they meet.
+const UNDER: f32 = 0.04;
+
 type Point = [f32; 3];
 /// Part of a picture: from the left, from the top, how wide, how tall.
 type Part = [f32; 4];
@@ -282,7 +286,10 @@ impl Solid {
             pieces: parts
                 .into_iter()
                 .map(|[x, y, w, h]| {
-                    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+                    // One seen through would be darker where two are.
+                    let by = if colour[3] == 255 { UNDER } else { 0. };
+                    let (left, top, right, foot) = (x - by, y - by, x + w + by, y + h + by);
+                    [(left, top), (right, top), (right, foot), (left, foot)]
                         .map(|(x, y)| self.point(side, x / wide, y / tall, outer))
                 })
                 .collect(),
@@ -632,7 +639,8 @@ impl View {
         let seen: f32 = (0..3).map(|k| out[k] * (self.from[k] - at[k])).sum();
         let [x, y, z] = self.turn(out);
         let light = 0.6 + 0.5 * (x * -0.38 + y * 0.57 + z * 0.73).max(0.);
-        (seen > 0.).then_some(light.min(1.06))
+        // Never more than its own colour: a pale one would go white.
+        (seen > 0.).then_some(light.min(1.))
     }
 }
 
@@ -640,7 +648,9 @@ impl View {
 /// to be stretched over this much of it, across and down.
 pub fn shadow(pose: Pose, wide: f32, tall: f32) -> Option<(RgbaImage, [Range<f32>; 2])> {
     let view = View::new(pose, wide, tall);
-    let strength = 0.5 * ((pose.pitch + 0.02) * 8.).min(1.);
+    // Gone once it's looked at from under the ground.
+    let above = 16.05 + AWAY * pose.pitch.sin();
+    let strength = 0.5 * (above / 12.).min(1.);
     if strength <= 0. {
         return None;
     }
@@ -870,6 +880,63 @@ mod tests {
         assert!(drawn(PI) > 1000);
         // Its edges only, past the body.
         assert!(drawn(0.) < drawn(PI) / 4);
+    }
+
+    #[test]
+    fn a_pale_skin_keeps_its_colour() {
+        let pale = RgbaImage::from_fn(64, 64, |x, y| match (x, y) {
+            (32.., 0..16) | (_, 32..48) | (0..16, 48..) | (48.., 48..) => Rgba([0; 4]),
+            _ => Rgba([250, 220, 190, 255]),
+        });
+        let dressed = Dressed::new(&pale, true, None);
+        for (yaw, pitch) in (0..60).map(|at| (at as f32 / 9., (at % 14) as f32 / 10. - 0.5)) {
+            let pose = Pose {
+                yaw,
+                pitch,
+                ..Pose::small()
+            };
+            dressed.show(pose, 100., 160., |[red, green, blue, _], _| {
+                let (red, green, blue) = (f32::from(red), f32::from(green), f32::from(blue));
+                assert!((green / red - 0.88).abs() < 0.02 && (blue / red - 0.76).abs() < 0.02);
+            });
+        }
+    }
+
+    #[test]
+    fn its_pixels_go_under_each_other_where_they_meet() {
+        // Half its face is dark, so that goes under all of it. The other half
+        // is pale, each pixel its own shade.
+        let face = RgbaImage::from_fn(64, 64, |x, y| match (x, y) {
+            (8..12, 8..16) => Rgba([200 + (x + 4 * y) as u8 % 32, 255, 255, 255]),
+            (12..16, 8..16) if (x + y) % 2 == 0 => Rgba([0, 0, 0, 255]),
+            (0..32, 0..16) => Rgba([60, 60, 60, 255]),
+            _ => Rgba([0; 4]),
+        });
+        let head = Dressed::new(&face, false, None).head;
+        let front = head.sides.iter().filter(|sheet| sheet.out == [0., 0., 1.]);
+        let pale: Vec<_> = front.filter(|sheet| sheet.colour[1] == 255).collect();
+        // The graphics card leaves gaps between pieces that only touch: where
+        // two pixels meet, each reaches past the other's edge.
+        for (x, y) in (1..4).flat_map(|x| (0..8).map(move |y| (x as f32 - 4., y as f32 + 24.5))) {
+            let over = |x: f32| {
+                let pieces = pale.iter().flat_map(|sheet| &sheet.pieces);
+                let reach = |piece: &&[Point; 4], k: usize, at: f32| {
+                    let least = piece
+                        .iter()
+                        .map(|corner| corner[k])
+                        .fold(f32::MAX, f32::min);
+                    let most = piece
+                        .iter()
+                        .map(|corner| corner[k])
+                        .fold(f32::MIN, f32::max);
+                    (least..most).contains(&at)
+                };
+                pieces
+                    .filter(|piece| reach(piece, 0, x) && reach(piece, 1, y))
+                    .count()
+            };
+            assert_eq!((over(x - 0.02), over(x + 0.02)), (2, 2), "at {x}, {y}");
+        }
     }
 
     #[test]
