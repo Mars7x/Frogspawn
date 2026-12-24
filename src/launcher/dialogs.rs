@@ -15,6 +15,7 @@ use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_d
 use skaera::widgets::dialog::{self, is_sheet};
 use skaera::widgets::icons::icon;
 use skaera::widgets::motion::Phase;
+use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item, Menu,
@@ -859,7 +860,7 @@ impl Launcher {
         });
         let grid = (!found.is_empty()).then(|| {
             // As many as fit, as wide as fills the dialog.
-            let wide = f32::from(window.viewport_size().width).min(dialog::WIDTH);
+            let wide = breakpoints::available_width(window).min(dialog::WIDTH);
             let room = wide - 2. * dialog::PADDING;
             let columns = ((room + BETWEEN) / (CHOICE + GAP + BETWEEN))
                 .floor()
