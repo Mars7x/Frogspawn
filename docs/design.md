@@ -83,6 +83,9 @@ Where a version's own library has a known hole that lets someone take over the g
 it's replaced with a fixed one that works the same (`plan.rs`). For a smaller hole,
 a mod that needs the old library wins, and the sandbox contains it.
 
+Up to 1.16.3 the game keeps its own Netty, as Mojang's check for blocked servers works
+with no other. Its known holes are in parts the game doesn't use.
+
 ## The game's window
 
 A game's pictures go from its graphics memory to the window without being copied.

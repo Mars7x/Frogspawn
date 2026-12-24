@@ -21,7 +21,7 @@ opens.
 
 - Several versions side by side, each with its own worlds and settings
 - Games that see only their own files, never your other files or your account
-- Known security holes in the game's libraries closed
+- Known holes that could let someone take over the game closed, even in old versions
 - Mods, modpacks, shaders and texture packs from Modrinth
 - Wayland all the way, without X11
 
