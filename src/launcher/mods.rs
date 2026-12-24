@@ -3,7 +3,7 @@
 
 use super::home::{WIDEST, bold_title, small};
 use super::{Launcher, Open, Page, column, page_room};
-use crate::finds::{About, LOADERS, Newer, Outcome, Results, Task};
+use crate::finds::{About, Newer, Outcome, Results, Task};
 use crate::holds::{Change, Holds};
 use crate::work::{Ask, Stopped, Wanted};
 use frogspawn_core::fetch::Progress;
@@ -335,7 +335,7 @@ impl Launcher {
             _ => None,
         })?;
         let sort = self.finds.sort?;
-        let any: Vec<&'static str> = LOADERS.iter().map(|kind| kind.id()).collect();
+        let any: Vec<&'static str> = Kind::ALL.iter().map(|kind| kind.id()).collect();
         Some(Search {
             sort,
             words: self.words.read(cx).text().trim().to_owned(),
@@ -1260,7 +1260,7 @@ impl Launcher {
     fn works(&self, one: &Installation, project: &modrinth::Project, sort: Sort) -> bool {
         let runs: Vec<&str> = match &one.loader {
             Some(loader) => loader.kind.runs().to_vec(),
-            None => LOADERS.iter().map(|kind| kind.id()).collect(),
+            None => Kind::ALL.iter().map(|kind| kind.id()).collect(),
         };
         project.game_versions.contains(&one.version)
             && (sort != Sort::Mod
@@ -1328,7 +1328,9 @@ impl Launcher {
                     loaders.any(|loader| loader == kind.id())
                 });
                 let kinds: Vec<&str> = kinds.map(Kind::name).collect();
-                group = group.row(fact("Mod loaders", kinds.join(", ")));
+                if !kinds.is_empty() {
+                    group = group.row(fact("Mod loaders", kinds.join(", ")));
+                }
             }
         }
         if let (Some(one), Some(added)) = (of, there)

@@ -29,20 +29,17 @@ pub enum Kind {
     Fabric,
     NeoForge,
     Quilt,
-    /// Known, as mods say they're for it, but not put in: the people who make
-    /// it ask that launchers don't.
-    Forge,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Fabric, Kind::NeoForge, Kind::Quilt, Kind::Forge];
+    /// In the order they're offered.
+    pub const ALL: [Kind; 3] = [Kind::Fabric, Kind::NeoForge, Kind::Quilt];
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Fabric => "Fabric",
             Kind::NeoForge => "NeoForge",
             Kind::Quilt => "Quilt",
-            Kind::Forge => "Forge",
         }
     }
 
@@ -52,7 +49,6 @@ impl Kind {
             Kind::Fabric => "fabric",
             Kind::NeoForge => "neoforge",
             Kind::Quilt => "quilt",
-            Kind::Forge => "forge",
         }
     }
 
@@ -66,7 +62,6 @@ impl Kind {
             Kind::Fabric => &["fabric"],
             Kind::NeoForge => &["neoforge"],
             Kind::Quilt => &["quilt", "fabric"],
-            Kind::Forge => &["forge"],
         }
     }
 }
@@ -316,7 +311,6 @@ pub fn describe(
             }
             part(&mut open(&installer.path)?, "version.json")?
         }
-        Kind::Forge => return Err(Error::NoLoader(loader.kind.name())),
     };
     let profile = read(&bytes)?;
     write(&kept, &bytes)?;
