@@ -128,8 +128,8 @@ impl Dispatch<feedback::ZwpLinuxDmabufFeedbackV1, ()> for Desktop {
             }
             feedback::Event::MainDevice { device } => found.device = device,
             feedback::Event::TrancheFormats { indices } => {
-                for index in indices.chunks_exact(2) {
-                    let index = u16::from_ne_bytes([index[0], index[1]]);
+                for index in indices.as_chunks().0 {
+                    let index = u16::from_ne_bytes(*index);
                     if let Some(format) = found.table.get(usize::from(index))
                         && !found.formats.contains(format)
                     {
@@ -146,7 +146,9 @@ impl Dispatch<feedback::ZwpLinuxDmabufFeedbackV1, ()> for Desktop {
 /// A format table's rows: four letters, four bytes of nothing, a modifier.
 fn table(bytes: &[u8]) -> Vec<Format> {
     bytes
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|row| {
             let mut code = [0; 4];
             let mut modifier = [0; 8];

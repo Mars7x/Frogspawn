@@ -602,7 +602,6 @@ impl Launcher {
 
     /// A picture, a name and a line under it, and a button, opening `page`.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn card_frame(
         &self,
         id: &str,

@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// What the window asks for.
+#[allow(clippy::large_enum_variant)] // One at a time, and rarely.
 pub enum Ask {
     Versions,
     /// All an installation needs, downloaded.

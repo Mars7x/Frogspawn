@@ -16,9 +16,9 @@ use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::style::space;
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
 use skaera::{
-    AnyElement, Bounds, Context, CursorStyle, DmaBufFrame, FocusHandle, Hsla, KeyDownEvent,
-    KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, ScrollDelta, Window, black,
-    canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
+    AnyElement, Bounds, Context, CursorStyle, DmaBufFrame, FocusHandle, KeyDownEvent, KeyUpEvent,
+    ModifiersChangedEvent, MouseButton, Pixels, Point, ScrollDelta, Window, black, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px, white,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -553,7 +553,7 @@ impl Launcher {
             .aria_label("Minecraft")
             .size_full()
             .rounded(px(corners))
-            .bg(Hsla::from(black()))
+            .bg(black())
             .when(game.hidden || game.locked, |view| {
                 view.cursor(CursorStyle::None)
             })

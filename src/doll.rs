@@ -521,7 +521,7 @@ impl Band {
             }
         }
         let wide = self.wide / FINER;
-        for (at, pixel) in out.chunks_exact_mut(4).enumerate() {
+        for (at, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (at % wide * FINER, at / wide * FINER);
             let mut sum = [0u32; 4];
             for row in y..y + FINER {
