@@ -777,12 +777,12 @@ impl Launcher {
                 self.with = first;
                 Some(String::new())
             }
-            Open::MoveWorld(from, _) => {
-                let other = self
-                    .ready()
-                    .find(|one| one.id != *from)
-                    .map(|one| one.id.clone());
-                self.with = other;
+            Open::MoveWorld(from, world) => {
+                let made = self.world_version(from, world);
+                let others = || self.ready().filter(|one| one.id != *from);
+                let fits = others().find(|one| !self.older(&one.version, &made));
+                let other = fits.or_else(|| others().next());
+                self.with = other.map(|one| one.id.clone());
                 None
             }
             Open::Version(id) | Open::Loader(id) => {

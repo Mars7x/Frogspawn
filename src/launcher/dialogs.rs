@@ -233,6 +233,7 @@ impl Launcher {
                 )
                 .into_any_element(),
             Open::MoveWorld(from, world) => {
+                let made = self.world_version(&from, &world);
                 let page = Page::World(from.clone(), world);
                 let name = self.spot(&page).map(|(_, spot)| spot.name().to_owned());
                 let others: Vec<_> = self.ready().filter(|one| one.id != from).cloned().collect();
@@ -246,7 +247,10 @@ impl Launcher {
                         at + 1,
                         count,
                     )
-                    .subtitle(one.version.clone())
+                    .subtitle(match self.older(&one.version, &made) {
+                        true => format!("{}, too old for this world", one.version),
+                        false => one.version.clone(),
+                    })
                     .focus_ring(&self.ring)
                     .on_activate(cx.listener(move |launcher, _, _, cx| {
                         launcher.with = Some(one.id.clone());
@@ -693,14 +697,8 @@ impl Launcher {
         if let Some(pack) = one.pack.as_ref().filter(|_| version != one.version) {
             costs.push(format!("{} is made for {}", pack.name, one.version));
         }
-        if let Versions::Known(known) = &self.versions {
-            let at = |wanted: &str| known.iter().position(|one| one == wanted);
-            // The newest is first.
-            let older =
-                matches!((at(&version), at(&one.version)), (Some(to), Some(from)) if to > from);
-            if older && !holds.worlds.is_empty() {
-                costs.push("An older version can damage your worlds".to_owned());
-            }
+        if self.older(&version, &one.version) && !holds.worlds.is_empty() {
+            costs.push("An older version can damage your worlds".to_owned());
         }
         if version != one.version && is_snapshot(&version) && !holds.worlds.is_empty() {
             costs.push("A snapshot can damage your worlds".to_owned());
@@ -731,6 +729,25 @@ impl Launcher {
                         .children(lines),
                 ),
         )
+    }
+
+    /// The version a world was last played in.
+    pub(super) fn world_version(&self, id: &str, folder: &str) -> String {
+        let held = self.holds_of(id).worlds.iter();
+        let mut held = held.filter(|held| held.world.folder == folder);
+        let own = held.next().and_then(|held| held.world.version.clone());
+        let its = || self.one(id).map(|one| one.version.clone());
+        own.or_else(its).unwrap_or_default()
+    }
+
+    /// Whether the version `one` came out before `other`.
+    pub(super) fn older(&self, one: &str, other: &str) -> bool {
+        let Versions::Known(known) = &self.versions else {
+            return false;
+        };
+        let at = |wanted: &str| known.iter().position(|one| one == wanted);
+        // The newest is first.
+        matches!((at(one), at(other)), (Some(one), Some(other)) if one > other)
     }
 
     /// The versions to choose from: snapshots only where they're asked for, or
