@@ -16,12 +16,13 @@ use skaera::widgets::feedback::warning;
 use skaera::widgets::icons::icon;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::navigation::breakpoints;
+use skaera::widgets::preferences::{ROW_HEIGHT, parted};
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item, Menu,
-    MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance, ScrolledWindow,
-    SearchEntry, SelectionMode, ShortcutsDialog, ShortcutsItem, ShortcutsSection, Spinner, Style,
-    SwitchRow, Toggle, ToggleGroup,
+    ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item,
+    LazyLayout, Menu, MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance,
+    ScrolledWindow, SearchEntry, SelectionMode, ShortcutsDialog, ShortcutsItem, ShortcutsSection,
+    Spinner, Style, SwitchRow, Toggle, ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, Focusable, FontWeight, Role, SharedString, Stateful, Window, div,
@@ -569,16 +570,17 @@ impl Launcher {
         };
         let known = self.offered(known, Some(&one.version));
         let kind = one.loader.as_ref().map(|loader| loader.kind);
-        let rows = known.iter().enumerate().map(|(at, version)| {
-            let on = self.version.as_ref() == Some(*version);
-            let words = match **version == one.version {
+        let rows = self.version_rows(known.len(), style, |at| {
+            let version = known[at];
+            let on = self.version.as_ref() == Some(version);
+            let words = match *version == one.version {
                 true => "Now".to_owned(),
                 false => self.fit_words(id, version, kind),
             };
-            let picked = (*version).clone();
+            let picked = version.clone();
             RadioRow::new(
                 format!("version-{version}"),
-                (*version).clone(),
+                version.clone(),
                 on,
                 at + 1,
                 known.len(),
@@ -592,9 +594,6 @@ impl Launcher {
             }))
             .build(style, cx)
         });
-        let rows = PreferencesGroup::new()
-            .rows(rows.collect::<Vec<_>>())
-            .build(style);
         self.versions_scroll
             .hold("versions", 300., rows, style)
             .role(Role::RadioGroup)
@@ -748,6 +747,24 @@ impl Launcher {
             .into_any_element()
     }
 
+    /// `count` versions on a card, only those seen drawn: with the snapshots
+    /// there are hundreds.
+    fn version_rows(
+        &self,
+        count: usize,
+        style: &Style,
+        mut row: impl FnMut(usize) -> Stateful<Div>,
+    ) -> Div {
+        let rows = self.versions_rows.rows(
+            "versions",
+            count,
+            LazyLayout::rows(ROW_HEIGHT + 1.),
+            &self.versions_scroll.0,
+            |at| parted(at, row(at), style),
+        );
+        PreferencesGroup::new().parted(rows).build(style)
+    }
+
     fn versions(&self, style: &Style, cx: &mut Context<Self>) -> AnyElement {
         let known = match &self.versions {
             Versions::Known(known) => known,
@@ -779,12 +796,13 @@ impl Launcher {
             }
         };
         let known = self.offered(known, None);
-        let rows = known.iter().enumerate().map(|(at, version)| {
-            let on = self.version.as_ref() == Some(*version);
-            let picked = (*version).clone();
+        let rows = self.version_rows(known.len(), style, |at| {
+            let version = known[at];
+            let on = self.version.as_ref() == Some(version);
+            let picked = version.clone();
             RadioRow::new(
                 format!("version-{version}"),
-                (*version).clone(),
+                version.clone(),
                 on,
                 at + 1,
                 known.len(),
@@ -796,7 +814,6 @@ impl Launcher {
             }))
             .build(style, cx)
         });
-        let rows = PreferencesGroup::new().rows(rows).build(style);
         div()
             .flex()
             .flex_col()

@@ -2,7 +2,7 @@
 //! each on a page of its own.
 
 use super::home::{bold_title, clock, day_of};
-use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
+use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room, still};
 use crate::blocks::block;
 use crate::holds::{Change, HeldServer, HeldWorld, View};
 use crate::work::Ask;
@@ -381,7 +381,7 @@ impl Launcher {
                 &self.spot_scroll,
                 side,
                 width,
-                inside,
+                still("spot-still", self.same(&self.spot_scroll, style), inside),
                 style,
             ))
     }

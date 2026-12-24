@@ -12,7 +12,8 @@ pub const BUILT_IN: [&str; 9] = [
     "steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri",
 ];
 
-/// The game's own capes, by the name of their picture.
+/// The game's own capes, by the name of their picture. Those since are in
+/// [`LIST`].
 pub const CAPES: [(&str, &str); 14] = [
     (
         "Vanilla",
@@ -226,13 +227,70 @@ pub fn fetch_cape(fetcher: &Fetcher, store: &Store, id: &str) -> Result<()> {
     write(&folder.join(format!("{id}.png")), &bytes)
 }
 
-/// Fetches the game's capes that aren't here yet.
+/// Every cape there has been, new ones too. Mojang has no such list. Only
+/// names are taken from it: the pictures come from Mojang.
+const LIST: &str = "https://api.mineskin.org/v2/capes";
+/// How many of its capes are taken, at the most.
+const MOST: usize = 200;
+
+/// The name and the picture's name of each cape in a `list`.
+fn read_list(list: &[u8]) -> Vec<(String, String)> {
+    let list: serde_json::Value = serde_json::from_slice(list).unwrap_or_default();
+    let all = list["capes"].as_array().into_iter().flatten();
+    let each = all.filter_map(|cape| {
+        let (name, id) = (cape["alias"].as_str()?, cape["hash"].as_str()?);
+        let picture = id.len() <= 64 && named(id);
+        let name: String = name.chars().filter(|one| !one.is_control()).collect();
+        let name = name.trim().replace('\'', "’");
+        let fits = !name.is_empty() && name.chars().count() <= 40;
+        (picture && fits).then(|| (name, id.to_owned()))
+    });
+    each.take(MOST).collect()
+}
+
+/// The game's capes whose pictures are here, by name, each with its picture's
+/// name.
+pub fn known_capes(store: &Store) -> Vec<(String, String)> {
+    let list = std::fs::read(store.looks().join("game/capes.json")).unwrap_or_default();
+    let mut all: Vec<_> = CAPES
+        .map(|(name, id)| (name.to_owned(), id.to_owned()))
+        .into();
+    for one in read_list(&list) {
+        if !all.iter().any(|(_, id)| *id == one.1) {
+            all.push(one);
+        }
+    }
+    all.retain(|(_, id)| cape(store, id).is_some());
+    all
+}
+
+/// Fetches the game's capes that aren't here yet, as the list has them today.
 pub fn capes(fetcher: &Fetcher, store: &Store) -> Result<()> {
-    std::thread::scope(|scope| {
-        let each = CAPES.map(|(_, id)| scope.spawn(move || fetch_cape(fetcher, store, id)));
-        each.into_iter()
-            .try_for_each(|one| one.join().unwrap_or(Err(Error::Stopped)))
-    })
+    let list = fetcher.text(LIST).map(|list| (read_list(&list), list));
+    let mut ids: Vec<String> = CAPES.map(|(_, id)| id.to_owned()).into();
+    if let Ok((new, _)) = &list {
+        ids.extend(new.iter().map(|(_, id)| id.clone()));
+    }
+    ids.retain(|id| cape(store, id).is_none());
+    let mut fetched = Ok(());
+    for some in ids.chunks(8) {
+        std::thread::scope(|scope| {
+            let each = some
+                .iter()
+                .map(|id| scope.spawn(move || fetch_cape(fetcher, store, id)));
+            for one in each.collect::<Vec<_>>() {
+                // One that can't be fetched doesn't keep the others.
+                let one = one.join().unwrap_or(Err(Error::Stopped));
+                fetched = std::mem::replace(&mut fetched, Ok(())).and(one);
+            }
+        });
+    }
+    // The last one that was one is kept for when there's no internet.
+    let (new, bytes) = list?;
+    if !new.is_empty() {
+        write(&store.looks().join("game/capes.json"), &bytes)?;
+    }
+    fetched
 }
 
 #[cfg(test)]
@@ -246,6 +304,35 @@ mod tests {
         bytes.extend(height.to_be_bytes());
         bytes.extend([8, 6, 0, 0, 0]);
         bytes
+    }
+
+    #[test]
+    fn new_capes_come_from_the_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let new = "ab".repeat(32);
+        let list = format!(
+            r#"{{"capes": [
+                {{"alias": "Builder's", "hash": "{new}"}},
+                {{"alias": "Vanilla again", "hash": "{}"}},
+                {{"alias": "Out", "hash": "../../settings"}},
+                {{"alias": "", "hash": "{}"}},
+                {{"hash": 3}}
+            ]}}"#,
+            CAPES[0].1,
+            "cd".repeat(32),
+        );
+        let here = store.looks().join("game");
+        write(&here.join("capes.json"), list.as_bytes()).unwrap();
+        assert!(known_capes(&store).is_empty());
+        for id in [&new, CAPES[0].1] {
+            write(&here.join("capes").join(format!("{id}.png")), &png(64, 32)).unwrap();
+        }
+        let known = known_capes(&store);
+        let names: Vec<_> = known.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["Vanilla", "Builder’s"]);
+        assert!(read_list(b"<html>").is_empty());
+        assert!(crate::fetch::trusted(LIST));
     }
 
     #[test]

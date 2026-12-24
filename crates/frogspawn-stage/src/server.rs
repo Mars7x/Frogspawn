@@ -292,6 +292,23 @@ impl State {
         });
     }
 
+    fn key(&mut self, key: u32, down: bool) {
+        let changed = match down {
+            true => self.keys.insert(key),
+            false => self.keys.remove(&key),
+        };
+        if changed {
+            let (serial, time) = (self.serial(), self.time());
+            let state = match down {
+                true => wl_keyboard::KeyState::Pressed,
+                false => wl_keyboard::KeyState::Released,
+            };
+            for keyboard in &self.keyboards {
+                keyboard.key(serial, time, key, state);
+            }
+        }
+    }
+
     fn give_keyboard(&mut self) {
         if !self.focused || !self.shown {
             return;
@@ -467,23 +484,13 @@ impl State {
                     }
                 }
             }
-            Input::Key(key, down) => {
-                let changed = match down {
-                    true => self.keys.insert(key),
-                    false => self.keys.remove(&key),
-                };
-                if changed {
-                    let serial = self.serial();
-                    let state = match down {
-                        true => wl_keyboard::KeyState::Pressed,
-                        false => wl_keyboard::KeyState::Released,
-                    };
-                    for keyboard in &self.keyboards {
-                        keyboard.key(serial, time, key, state);
-                    }
-                }
-            }
+            Input::Key(key, down) => self.key(key, down),
             Input::Modifiers { held, locked } => {
+                // The launcher hears that Shift is held, not that its key was
+                // pressed. A game sneaks by the key.
+                for (key, down) in modifier_keys(held, &self.keys) {
+                    self.key(key, down);
+                }
                 let serial = self.serial();
                 for keyboard in &self.keyboards {
                     keyboard.modifiers(serial, held, 0, locked, 0);
@@ -1100,6 +1107,19 @@ requests!(
     }
 );
 
+/// Shift, Ctrl, Alt and Super by XKB's masks, with the Linux number of the
+/// left one of each.
+const MODIFIERS: [(u32, u32); 4] = [(1, 42), (1 << 2, 29), (1 << 3, 56), (1 << 6, 125)];
+
+/// Which of those keys to press or let go of, for `held` to be what's held.
+fn modifier_keys(held: u32, keys: &HashSet<u32>) -> Vec<(u32, bool)> {
+    MODIFIERS
+        .into_iter()
+        .map(|(mask, key)| (key, held & mask != 0))
+        .filter(|(key, down)| keys.contains(key) != *down)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1136,5 +1156,15 @@ mod tests {
         assert!(take(plane(16, u32::MAX, 7), 16384, 16384).is_none());
         // A kind that wasn't offered.
         assert!(take(plane(640 * 4 * 480, 640 * 4, 9), 640, 480).is_none());
+    }
+
+    #[test]
+    fn a_modifier_is_a_key_too() {
+        let mut keys = HashSet::from([17]);
+        assert_eq!(modifier_keys(1 | 1 << 2, &keys), [(42, true), (29, true)]);
+        keys.extend([42, 29]);
+        assert_eq!(modifier_keys(1 | 1 << 2, &keys), []);
+        assert_eq!(modifier_keys(1, &keys), [(29, false)]);
+        assert_eq!(modifier_keys(0, &HashSet::from([17])), []);
     }
 }

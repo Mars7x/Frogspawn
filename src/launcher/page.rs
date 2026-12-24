@@ -1,6 +1,6 @@
 //! An installation's own page: play it, and change what it's made of.
 
-use super::{Launcher, Open, Pane, column, page_room};
+use super::{Launcher, Open, Pane, column, page_room, still};
 use frogspawn_core::installation::{Installation, MEMORY};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
@@ -193,7 +193,11 @@ impl Launcher {
                 &self.page_scroll,
                 side,
                 width,
-                inside,
+                still(
+                    "installation-still",
+                    self.same(&self.page_scroll, style),
+                    inside,
+                ),
                 style,
             ))
     }

@@ -2,7 +2,7 @@
 //! and the pages to find more on.
 
 use super::home::{WIDEST, bold_title, small};
-use super::{Launcher, Open, Page, column, page_room};
+use super::{Launcher, Open, Page, column, page_room, still};
 use crate::finds::{About, Newer, Outcome, Results, Task};
 use crate::holds::{Change, Holds};
 use crate::work::{Ask, Stopped, Wanted};
@@ -493,7 +493,11 @@ impl Launcher {
                 &self.browse_scroll,
                 side,
                 width,
-                inside,
+                still(
+                    "browse-still",
+                    self.same(&self.browse_scroll, style),
+                    inside,
+                ),
                 style,
             ))
     }
@@ -1193,7 +1197,7 @@ impl Launcher {
                 &self.spot_scroll,
                 side,
                 width,
-                inside,
+                still("project-still", self.same(&self.spot_scroll, style), inside),
                 style,
             ))
     }

@@ -288,7 +288,7 @@ fn failed(url: &str, error: ureq::Error) -> Error {
 }
 
 /// Whether `url` is one of the few places game files come from.
-fn trusted(url: &str) -> bool {
+pub(crate) fn trusted(url: &str) -> bool {
     let Some(host) = url
         .strip_prefix("https://")
         .and_then(|rest| rest.split('/').next())
@@ -304,9 +304,10 @@ fn trusted(url: &str) -> bool {
             || ALSO.contains(&host))
 }
 
-/// Beside Mojang's: Java, libraries, the loaders, and Modrinth with the
-/// places its packs may take files from.
-const ALSO: [&str; 13] = [
+/// Beside Mojang's: the names of capes, Java, libraries, the loaders, and
+/// Modrinth with the places its packs may take files from.
+const ALSO: [&str; 14] = [
+    "api.mineskin.org",
     "discovery.minecraftservices.com",
     "repo1.maven.org",
     "api.adoptium.net",

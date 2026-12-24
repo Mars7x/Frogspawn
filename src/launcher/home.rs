@@ -2,7 +2,7 @@
 //! others as cards under it.
 
 use super::worlds::Spot;
-use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
+use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room, still};
 use crate::blocks::block;
 use frogspawn_core::installation::Installation;
 use frogspawn_core::modrinth::Sort;
@@ -197,7 +197,7 @@ impl Launcher {
             &self.home_scroll,
             side,
             width,
-            inside,
+            still("home-still", self.same(&self.home_scroll, style), inside),
             style,
         ))
     }
@@ -273,7 +273,7 @@ impl Launcher {
     /// in the middle, or along the foot of a narrow window.
     pub(super) fn tab_page(
         &self,
-        tag: &'static str,
+        title: &'static str,
         room: f32,
         style: &Style,
         window: &mut Window,
@@ -294,7 +294,7 @@ impl Launcher {
                 .control(tab, ("tab", at).into(), radius::BUTTON, cx)
         };
         let mut header = self.header("tabs-header", cx).start(accounts);
-        let mut page = NavigationPage::new(tag, tag).background(style.main);
+        let mut page = NavigationPage::new("tabs", title).background(style.main);
         if foot {
             let tabs = ViewSwitcherBar::new("tabs")
                 .item(play)
