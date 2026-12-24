@@ -170,8 +170,9 @@ fn read_from(file: Kept) -> Result<Pack> {
             version: version.clone(),
         })
     });
-    if let Some(loader) = loader.as_ref().filter(|loader| loader.kind == Kind::Forge) {
-        return Err(Error::NoLoader(loader.kind.name()));
+    // Without the one it's for, none of its mods would run.
+    if loader.is_none() && index.dependencies.len() > 1 {
+        return Err(Error::NoLoader);
     }
     let name: String = index.name.trim().chars().take(60).collect();
     Ok(Pack {
@@ -455,7 +456,6 @@ fn save(
             Kind::Fabric => "fabric-loader",
             Kind::Quilt => "quilt-loader",
             Kind::NeoForge => "neoforge",
-            Kind::Forge => "forge",
         };
         needs.insert(name.to_owned(), loader.version.clone());
     }
@@ -552,6 +552,29 @@ mod tests {
         let bad = make(&["overrides/../../out"]);
         assert!(unpack(&bad, &game).is_err());
         assert!(!folder.path().join("out").exists());
+    }
+
+    #[test]
+    fn a_pack_for_a_loader_there_is_not_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.mrpack");
+        let read = |needs: serde_json::Value| {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("modrinth.index.json", options).unwrap();
+            let index = serde_json::json!({
+                "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "a",
+                "files": [], "dependencies": needs,
+            });
+            zip.write_all(index.to_string().as_bytes()).unwrap();
+            zip.finish().unwrap();
+            read_file(&path)
+        };
+        let other = read(serde_json::json!({ "minecraft": "1.20.1", "other": "1" }));
+        assert!(matches!(other, Err(Error::NoLoader)));
+        assert!(read(serde_json::json!({ "minecraft": "1.20.1" })).is_ok());
+        let fabric = serde_json::json!({ "minecraft": "1.20.1", "fabric-loader": "0.19" });
+        assert_eq!(read(fabric).unwrap().loader.unwrap().kind, Kind::Fabric);
     }
 
     #[test]

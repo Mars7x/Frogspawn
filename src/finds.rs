@@ -5,7 +5,7 @@ use crate::holds::{View, shot_of, view_of};
 use crate::play;
 use frogspawn_core::fetch::{Fetcher, Progress};
 use frogspawn_core::installation::{self, Installation};
-use frogspawn_core::loader::{Kind, Loader, Offered, offered};
+use frogspawn_core::loader::{Loader, Offered, offered};
 use frogspawn_core::modrinth::{self, Found, Hit, Project, Search, Sort};
 use frogspawn_core::mods::{self, Added, Fit, Next, Updates};
 use frogspawn_core::packs::{self, Source};
@@ -480,6 +480,3 @@ pub fn waits(store: &Store, one: &Installation) -> Result<Vec<String>> {
     let names = on.into_iter().filter(|added| out.contains(&added.file));
     Ok(names.map(|added| added.name).collect())
 }
-
-/// The loaders to offer, in the order they're offered.
-pub const LOADERS: [Kind; 3] = [Kind::Fabric, Kind::NeoForge, Kind::Quilt];

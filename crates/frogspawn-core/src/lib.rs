@@ -77,8 +77,8 @@ pub enum Error {
     Disk(std::io::Error),
     #[error("Minecraft {0} isn’t available")]
     NoVersion(String),
-    #[error("{0} can’t be put in by Frogspawn")]
-    NoLoader(&'static str),
+    #[error("It needs a mod loader that Frogspawn doesn’t have")]
+    NoLoader,
     #[error("It isn’t ready for {0} yet")]
     NotFor(String),
     #[error("It isn’t a mod, a texture pack or a shader")]
