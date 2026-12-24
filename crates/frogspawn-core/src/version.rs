@@ -7,10 +7,6 @@ use std::collections::HashMap;
 /// Where the list is.
 pub const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
-/// The day 1.13 came out: the oldest version Frogspawn starts so far. Those
-/// before have another kind of window.
-const OLDEST: &str = "2018-07-18";
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
     pub versions: Vec<Listed>,
@@ -27,20 +23,22 @@ pub struct Listed {
     pub release_time: String,
 }
 
-/// Whether a version is one Mojang is still working on, by its name:
-/// "26w14a" or "1.21-pre1", where a finished one has only numbers.
+/// Whether a version is one Mojang was still working on, by its name:
+/// "26w14a" or "1.21-pre1", where a finished one has only numbers. Those from
+/// before 1.0, like "b1.7.3", were as finished as any were.
 pub fn is_snapshot(id: &str) -> bool {
-    !id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
+    let numbers = id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
+    !numbers
+        && !["a", "b", "c", "rd-", "inf-"]
+            .iter()
+            .any(|old| id.starts_with(old))
 }
 
 impl Manifest {
     /// The versions to offer, newest first, snapshots with them: see
     /// [`is_snapshot`].
     pub fn offered(&self) -> impl Iterator<Item = &Listed> {
-        self.versions
-            .iter()
-            .filter(|version| matches!(&*version.kind, "release" | "snapshot"))
-            .filter(|version| version.release_time.as_str() >= OLDEST)
+        self.versions.iter()
     }
 
     pub fn find(&self, id: &str) -> Option<&Listed> {
@@ -55,11 +53,16 @@ pub struct Version {
     #[serde(rename = "type")]
     pub kind: String,
     pub main_class: String,
+    /// Not said for a few of the old ones, which are all for Java 8.
+    #[serde(default)]
     pub java_version: JavaVersion,
     pub asset_index: Download,
     pub downloads: HashMap<String, Download>,
     pub libraries: Vec<Library>,
+    #[serde(default)]
     pub arguments: Arguments,
+    /// The game's words, before 1.13: the rest were always the same.
+    minecraft_arguments: Option<String>,
     #[serde(default)]
     pub logging: HashMap<String, Logging>,
 }
@@ -68,6 +71,12 @@ pub struct Version {
 #[serde(rename_all = "camelCase")]
 pub struct JavaVersion {
     pub major_version: u32,
+}
+
+impl Default for JavaVersion {
+    fn default() -> JavaVersion {
+        JavaVersion { major_version: 8 }
+    }
 }
 
 /// A file to download. Which of `id` and `path` it has depends on what it is.
@@ -143,6 +152,22 @@ pub struct Os {
 }
 
 impl Version {
+    /// Reads Mojang's description of one, older ones as if they were newer.
+    pub fn read(bytes: &[u8]) -> serde_json::Result<Version> {
+        let mut version: Version = serde_json::from_slice(bytes)?;
+        if let Some(words) = version.minecraft_arguments.take() {
+            let plain = |word: &str| Argument::Plain(word.to_owned());
+            let start = [
+                "-Djava.library.path=${natives_directory}",
+                "-cp",
+                "${classpath}",
+            ];
+            version.arguments.jvm = start.into_iter().map(plain).collect();
+            version.arguments.game = words.split(' ').map(plain).collect();
+        }
+        Ok(version)
+    }
+
     /// The Java it runs on. 16 gets no more fixes: 17 does the same.
     pub fn java(&self) -> u32 {
         match self.java_version.major_version {
@@ -231,22 +256,36 @@ mod tests {
     }
 
     #[test]
-    fn offers_those_since_1_13() {
-        let manifest: Manifest = serde_json::from_str(
-            r#"{"versions":[
-                {"id":"26.4.1","type":"release","url":"","sha1":"","releaseTime":"2026-12-01T10:00:00+00:00"},
-                {"id":"26w50a","type":"snapshot","url":"","sha1":"","releaseTime":"2026-12-09T10:00:00+00:00"},
-                {"id":"1.19","type":"release","url":"","sha1":"","releaseTime":"2022-06-07T09:42:18+00:00"},
-                {"id":"1.18.2","type":"release","url":"","sha1":"","releaseTime":"2022-02-28T10:42:45+00:00"},
-                {"id":"1.12.2","type":"release","url":"","sha1":"","releaseTime":"2017-09-18T08:39:46+00:00"}
-            ]}"#,
+    fn tells_snapshots_by_their_names() {
+        for id in ["26w50a", "1.21-pre1", "1.RV-Pre1", "3D Shareware v1.34"] {
+            assert!(is_snapshot(id), "{id}");
+        }
+        for id in [
+            "26.4.1",
+            "1.19",
+            "b1.7.3",
+            "a1.0.4",
+            "c0.30_01c",
+            "rd-132211",
+            "inf-20100618",
+        ] {
+            assert!(!is_snapshot(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn older_words_are_read_as_newer_ones() {
+        let version = Version::read(
+            br#"{"id":"b1.7.3","type":"old_beta","mainClass":"a","libraries":[],
+            "assetIndex":{"id":"pre-1.6","sha1":"","size":1,"url":""},
+            "downloads":{},"minecraftArguments":"${auth_player_name} --gameDir ${game_directory}"}"#,
         )
         .unwrap();
-        let ids: Vec<_> = manifest
-            .offered()
-            .map(|version| version.id.as_str())
-            .collect();
-        assert_eq!(ids, ["26.4.1", "26w50a", "1.19", "1.18.2"]);
-        assert!(is_snapshot("26w50a") && is_snapshot("1.21-pre1") && !is_snapshot("1.19"));
+        assert_eq!(version.java(), 8);
+        assert_eq!(
+            words(&version.arguments.game),
+            ["${auth_player_name}", "--gameDir", "${game_directory}"]
+        );
+        assert!(words(&version.arguments.jvm).contains(&"${classpath}"));
     }
 }

@@ -1,0 +1,2266 @@
+# The functions of OpenGL that LWJGL 2.9.4 calls, by its class, taken from its jar.
+# Each has what it's given and what it gives back, as Java's letters: I J F D S
+# B Z, L for a buffer, T for text, - for nothing. build.rs makes the code.
+AMDDebugOutput
+  glDebugMessageEnableAMD IIIJZ
+  glDebugMessageInsertAMD IIIIJ
+  glDebugMessageCallbackAMD JJ
+  glGetDebugMessageLogAMD IIJJJJJ I
+AMDDrawBuffersBlend
+  glBlendFuncIndexedAMD III
+  glBlendFuncSeparateIndexedAMD IIIII
+  glBlendEquationIndexedAMD II
+  glBlendEquationSeparateIndexedAMD III
+AMDInterleavedElements
+  glVertexAttribParameteriAMD III
+AMDMultiDrawIndirect
+  glMultiDrawArraysIndirectAMD IJII
+  glMultiDrawArraysIndirectAMDBO IJII
+  glMultiDrawElementsIndirectAMD IIJII
+  glMultiDrawElementsIndirectAMDBO IIJII
+AMDNameGenDelete
+  glGenNamesAMD IIJ
+  glDeleteNamesAMD IIJ
+  glIsNameAMD II Z
+AMDPerformanceMonitor
+  glGetPerfMonitorGroupsAMD JIJ
+  glGetPerfMonitorCountersAMD IJJIJ
+  glGetPerfMonitorGroupStringAMD IIJJ
+  glGetPerfMonitorCounterStringAMD IIIJJ
+  glGetPerfMonitorCounterInfoAMD IIIJ
+  glGenPerfMonitorsAMD IJ
+  glDeletePerfMonitorsAMD IJ
+  glSelectPerfMonitorCountersAMD IZIIJ
+  glBeginPerfMonitorAMD I
+  glEndPerfMonitorAMD I
+  glGetPerfMonitorCounterDataAMD IIIJJ
+AMDSamplePositions
+  glSetMultisamplefvAMD IIJ
+AMDSparseTexture
+  glTexStorageSparseAMD IIIIIII
+  glTextureStorageSparseAMD IIIIIIII
+AMDStencilOperationExtended
+  glStencilOpValueAMD II
+AMDVertexShaderTessellator
+  glTessellationFactorAMD F
+  glTessellationModeAMD I
+APPLEElementArray
+  glElementPointerAPPLE IJ
+  glDrawElementArrayAPPLE III
+  glDrawRangeElementArrayAPPLE IIIII
+  glMultiDrawElementArrayAPPLE IJJI
+  glMultiDrawRangeElementArrayAPPLE IIIJJI
+APPLEFence
+  glGenFencesAPPLE IJ
+  glDeleteFencesAPPLE IJ
+  glSetFenceAPPLE I
+  glIsFenceAPPLE I Z
+  glTestFenceAPPLE I Z
+  glFinishFenceAPPLE I
+  glTestObjectAPPLE II Z
+  glFinishObjectAPPLE II
+APPLEFlushBufferRange
+  glBufferParameteriAPPLE III
+  glFlushMappedBufferRangeAPPLE IJJ
+APPLEObjectPurgeable
+  glObjectPurgeableAPPLE III I
+  glObjectUnpurgeableAPPLE III I
+  glGetObjectParameterivAPPLE IIIJ
+APPLETextureRange
+  glTextureRangeAPPLE IIJ
+  glGetTexParameterPointervAPPLE IIJ L
+APPLEVertexArrayObject
+  glBindVertexArrayAPPLE I
+  glDeleteVertexArraysAPPLE IJ
+  glGenVertexArraysAPPLE IJ
+  glIsVertexArrayAPPLE I Z
+APPLEVertexArrayRange
+  glVertexArrayRangeAPPLE IJ
+  glFlushVertexArrayRangeAPPLE IJ
+  glVertexArrayParameteriAPPLE II
+APPLEVertexProgramEvaluators
+  glEnableVertexAttribAPPLE II
+  glDisableVertexAttribAPPLE II
+  glIsVertexAttribEnabledAPPLE II Z
+  glMapVertexAttrib1dAPPLE IIDDIIJ
+  glMapVertexAttrib1fAPPLE IIFFIIJ
+  glMapVertexAttrib2dAPPLE IIDDIIDDIIJ
+  glMapVertexAttrib2fAPPLE IIFFIIFFIIJ
+ARBBindlessTexture
+  glGetTextureHandleARB I J
+  glGetTextureSamplerHandleARB II J
+  glMakeTextureHandleResidentARB J
+  glMakeTextureHandleNonResidentARB J
+  glGetImageHandleARB IIZII J
+  glMakeImageHandleResidentARB JI
+  glMakeImageHandleNonResidentARB J
+  glUniformHandleui64ARB IJ
+  glUniformHandleui64vARB IIJ
+  glProgramUniformHandleui64ARB IIJ
+  glProgramUniformHandleui64vARB IIIJ
+  glIsTextureHandleResidentARB J Z
+  glIsImageHandleResidentARB J Z
+  glVertexAttribL1ui64ARB IJ
+  glVertexAttribL1ui64vARB IJ
+  glGetVertexAttribLui64vARB IIJ
+ARBBufferObject
+  glBindBufferARB II
+  glDeleteBuffersARB IJ
+  glGenBuffersARB IJ
+  glIsBufferARB I Z
+  glBufferDataARB IJJI
+  glBufferSubDataARB IJJJ
+  glGetBufferSubDataARB IJJJ
+  glMapBufferARB IIJL L
+  glUnmapBufferARB I Z
+  glGetBufferParameterivARB IIJ
+  glGetBufferPointervARB IIJ L
+ARBBufferStorage
+  glNamedBufferStorageEXT IJJI
+ARBCLEvent
+  glCreateSyncFromCLeventARB JJI J
+ARBClearBufferObject
+  glClearNamedBufferDataEXT IIIIJ
+  glClearNamedBufferSubDataEXT IIJJIIJ
+ARBColorBufferFloat
+  glClampColorARB II
+ARBComputeVariableGroupSize
+  glDispatchComputeGroupSizeARB IIIIII
+ARBDebugOutput
+  glDebugMessageControlARB IIIIJZ
+  glDebugMessageInsertARB IIIIIJ
+  glDebugMessageCallbackARB JJ
+  glGetDebugMessageLogARB IIJJJJJJ I
+ARBDrawBuffers
+  glDrawBuffersARB IJ
+ARBDrawBuffersBlend
+  glBlendEquationiARB II
+  glBlendEquationSeparateiARB III
+  glBlendFunciARB III
+  glBlendFuncSeparateiARB IIIII
+ARBDrawInstanced
+  glDrawArraysInstancedARB IIII
+  glDrawElementsInstancedARB IIIJI
+  glDrawElementsInstancedARBBO IIIJI
+ARBFramebufferNoAttachments
+  glNamedFramebufferParameteriEXT III
+  glGetNamedFramebufferParameterivEXT IIJ
+ARBGeometryShader4
+  glProgramParameteriARB III
+  glFramebufferTextureARB IIII
+  glFramebufferTextureLayerARB IIIII
+  glFramebufferTextureFaceARB IIIII
+ARBGpuShaderFp64
+  glProgramUniform1dEXT IID
+  glProgramUniform2dEXT IIDD
+  glProgramUniform3dEXT IIDDD
+  glProgramUniform4dEXT IIDDDD
+  glProgramUniform1dvEXT IIIJ
+  glProgramUniform2dvEXT IIIJ
+  glProgramUniform3dvEXT IIIJ
+  glProgramUniform4dvEXT IIIJ
+  glProgramUniformMatrix2dvEXT IIIZJ
+  glProgramUniformMatrix3dvEXT IIIZJ
+  glProgramUniformMatrix4dvEXT IIIZJ
+  glProgramUniformMatrix2x3dvEXT IIIZJ
+  glProgramUniformMatrix2x4dvEXT IIIZJ
+  glProgramUniformMatrix3x2dvEXT IIIZJ
+  glProgramUniformMatrix3x4dvEXT IIIZJ
+  glProgramUniformMatrix4x2dvEXT IIIZJ
+  glProgramUniformMatrix4x3dvEXT IIIZJ
+ARBImaging
+  glColorTable IIIIIJ
+  glColorTableBO IIIIIJ
+  glColorSubTable IIIIIJ
+  glColorSubTableBO IIIIIJ
+  glColorTableParameteriv IIJ
+  glColorTableParameterfv IIJ
+  glCopyColorSubTable IIIII
+  glCopyColorTable IIIII
+  glGetColorTable IIIJ
+  glGetColorTableParameteriv IIJ
+  glGetColorTableParameterfv IIJ
+  glHistogram IIIZ
+  glResetHistogram I
+  glGetHistogram IZIIJ
+  glGetHistogramBO IZIIJ
+  glGetHistogramParameterfv IIJ
+  glGetHistogramParameteriv IIJ
+  glMinmax IIZ
+  glResetMinmax I
+  glGetMinmax IZIIJ
+  glGetMinmaxBO IZIIJ
+  glGetMinmaxParameterfv IIJ
+  glGetMinmaxParameteriv IIJ
+  glConvolutionFilter1D IIIIIJ
+  glConvolutionFilter1DBO IIIIIJ
+  glConvolutionFilter2D IIIIIIJ
+  glConvolutionFilter2DBO IIIIIIJ
+  glConvolutionParameterf IIF
+  glConvolutionParameterfv IIJ
+  glConvolutionParameteri III
+  glConvolutionParameteriv IIJ
+  glCopyConvolutionFilter1D IIIII
+  glCopyConvolutionFilter2D IIIIII
+  glGetConvolutionFilter IIIJ
+  glGetConvolutionFilterBO IIIJ
+  glGetConvolutionParameterfv IIJ
+  glGetConvolutionParameteriv IIJ
+  glSeparableFilter2D IIIIIIJJ
+  glSeparableFilter2DBO IIIIIIJJ
+  glGetSeparableFilter IIIJJJ
+  glGetSeparableFilterBO IIIJJJ
+ARBIndirectParameters
+  glMultiDrawArraysIndirectCountARB IJJII
+  glMultiDrawArraysIndirectCountARBBO IJJII
+  glMultiDrawElementsIndirectCountARB IIJJII
+  glMultiDrawElementsIndirectCountARBBO IIJJII
+ARBInstancedArrays
+  glVertexAttribDivisorARB II
+ARBMatrixPalette
+  glCurrentPaletteMatrixARB I
+  glMatrixIndexPointerARB IIIJ
+  glMatrixIndexPointerARBBO IIIJ
+  glMatrixIndexubvARB IJ
+  glMatrixIndexusvARB IJ
+  glMatrixIndexuivARB IJ
+ARBMultisample
+  glSampleCoverageARB FZ
+ARBMultitexture
+  glClientActiveTextureARB I
+  glActiveTextureARB I
+  glMultiTexCoord1fARB IF
+  glMultiTexCoord1dARB ID
+  glMultiTexCoord1iARB II
+  glMultiTexCoord1sARB IS
+  glMultiTexCoord2fARB IFF
+  glMultiTexCoord2dARB IDD
+  glMultiTexCoord2iARB III
+  glMultiTexCoord2sARB ISS
+  glMultiTexCoord3fARB IFFF
+  glMultiTexCoord3dARB IDDD
+  glMultiTexCoord3iARB IIII
+  glMultiTexCoord3sARB ISSS
+  glMultiTexCoord4fARB IFFFF
+  glMultiTexCoord4dARB IDDDD
+  glMultiTexCoord4iARB IIIII
+  glMultiTexCoord4sARB ISSSS
+ARBOcclusionQuery
+  glGenQueriesARB IJ
+  glDeleteQueriesARB IJ
+  glIsQueryARB I Z
+  glBeginQueryARB II
+  glEndQueryARB I
+  glGetQueryivARB IIJ
+  glGetQueryObjectivARB IIJ
+  glGetQueryObjectuivARB IIJ
+ARBPointParameters
+  glPointParameterfARB IF
+  glPointParameterfvARB IJ
+ARBProgram
+  glProgramStringARB IIIJ
+  glBindProgramARB II
+  glDeleteProgramsARB IJ
+  glGenProgramsARB IJ
+  glProgramEnvParameter4fARB IIFFFF
+  glProgramEnvParameter4dARB IIDDDD
+  glProgramEnvParameter4fvARB IIJ
+  glProgramEnvParameter4dvARB IIJ
+  glProgramLocalParameter4fARB IIFFFF
+  glProgramLocalParameter4dARB IIDDDD
+  glProgramLocalParameter4fvARB IIJ
+  glProgramLocalParameter4dvARB IIJ
+  glGetProgramEnvParameterfvARB IIJ
+  glGetProgramEnvParameterdvARB IIJ
+  glGetProgramLocalParameterfvARB IIJ
+  glGetProgramLocalParameterdvARB IIJ
+  glGetProgramivARB IIJ
+  glGetProgramStringARB IIJ
+  glIsProgramARB I Z
+ARBRobustness
+  glGetGraphicsResetStatusARB - I
+  glGetnMapdvARB IIIJ
+  glGetnMapfvARB IIIJ
+  glGetnMapivARB IIIJ
+  glGetnPixelMapfvARB IIJ
+  glGetnPixelMapuivARB IIJ
+  glGetnPixelMapusvARB IIJ
+  glGetnPolygonStippleARB IJ
+  glGetnTexImageARB IIIIIJ
+  glGetnTexImageARBBO IIIIIJ
+  glReadnPixelsARB IIIIIIIJ
+  glReadnPixelsARBBO IIIIIIIJ
+  glGetnColorTableARB IIIIJ
+  glGetnConvolutionFilterARB IIIIJ
+  glGetnConvolutionFilterARBBO IIIIJ
+  glGetnSeparableFilterARB IIIIJIJJ
+  glGetnSeparableFilterARBBO IIIIJIJJ
+  glGetnHistogramARB IZIIIJ
+  glGetnHistogramARBBO IZIIIJ
+  glGetnMinmaxARB IZIIIJ
+  glGetnMinmaxARBBO IZIIIJ
+  glGetnCompressedTexImageARB IIIJ
+  glGetnCompressedTexImageARBBO IIIJ
+  glGetnUniformfvARB IIIJ
+  glGetnUniformivARB IIIJ
+  glGetnUniformuivARB IIIJ
+  glGetnUniformdvARB IIIJ
+ARBSampleShading
+  glMinSampleShadingARB F
+ARBShaderObjects
+  glDeleteObjectARB I
+  glGetHandleARB I I
+  glDetachObjectARB II
+  glCreateShaderObjectARB I I
+  glCompileShaderARB I
+  glCreateProgramObjectARB - I
+  glAttachObjectARB II
+  glLinkProgramARB I
+  glUseProgramObjectARB I
+  glValidateProgramARB I
+  glUniform1fARB IF
+  glUniform2fARB IFF
+  glUniform3fARB IFFF
+  glUniform4fARB IFFFF
+  glUniform1iARB II
+  glUniform2iARB III
+  glUniform3iARB IIII
+  glUniform4iARB IIIII
+  glUniform1fvARB IIJ
+  glUniform2fvARB IIJ
+  glUniform3fvARB IIJ
+  glUniform4fvARB IIJ
+  glUniform1ivARB IIJ
+  glUniform2ivARB IIJ
+  glUniform3ivARB IIJ
+  glUniform4ivARB IIJ
+  glUniformMatrix2fvARB IIZJ
+  glUniformMatrix3fvARB IIZJ
+  glUniformMatrix4fvARB IIZJ
+  glGetObjectParameterfvARB IIJ
+  glGetObjectParameterivARB IIJ
+  glGetInfoLogARB IIJJ
+  glGetAttachedObjectsARB IIJJ
+  glGetUniformLocationARB IJ I
+  glGetActiveUniformARB IIIJJJJ
+  glGetUniformfvARB IIJ
+  glGetUniformivARB IIJ
+  glGetShaderSourceARB IIJJ
+ARBShadingLanguageInclude
+  glNamedStringARB IIJIJ
+  glDeleteNamedStringARB IJ
+  glIsNamedStringARB IJ Z
+  glGetNamedStringARB IJIJJ
+  glGetNamedStringivARB IJIJ
+ARBSparseBuffer
+  glBufferPageCommitmentARB IJJZ
+ARBSparseTexture
+  glTexPageCommitmentARB IIIIIIIIZ
+ARBTextureBufferObject
+  glTexBufferARB III
+ARBTextureBufferRange
+  glTextureBufferRangeEXT IIIIJJ
+ARBTextureCompression
+  glCompressedTexImage1DARB IIIIIIJ
+  glCompressedTexImage1DARBBO IIIIIIJ
+  glCompressedTexImage2DARB IIIIIIIJ
+  glCompressedTexImage2DARBBO IIIIIIIJ
+  glCompressedTexImage3DARB IIIIIIIIJ
+  glCompressedTexImage3DARBBO IIIIIIIIJ
+  glCompressedTexSubImage1DARB IIIIIIJ
+  glCompressedTexSubImage1DARBBO IIIIIIJ
+  glCompressedTexSubImage2DARB IIIIIIIIJ
+  glCompressedTexSubImage2DARBBO IIIIIIIIJ
+  glCompressedTexSubImage3DARB IIIIIIIIIIJ
+  glCompressedTexSubImage3DARBBO IIIIIIIIIIJ
+  glGetCompressedTexImageARB IIJ
+  glGetCompressedTexImageARBBO IIJ
+ARBTextureStorage
+  glTextureStorage1DEXT IIIII
+  glTextureStorage2DEXT IIIIII
+  glTextureStorage3DEXT IIIIIII
+ARBTextureStorageMultisample
+  glTextureStorage2DMultisampleEXT IIIIIIZ
+  glTextureStorage3DMultisampleEXT IIIIIIIZ
+ARBTransposeMatrix
+  glLoadTransposeMatrixfARB J
+  glMultTransposeMatrixfARB J
+ARBVertexAttrib64bit
+  glVertexArrayVertexAttribLOffsetEXT IIIIIIJ
+ARBVertexBlend
+  glWeightbvARB IJ
+  glWeightsvARB IJ
+  glWeightivARB IJ
+  glWeightfvARB IJ
+  glWeightdvARB IJ
+  glWeightubvARB IJ
+  glWeightusvARB IJ
+  glWeightuivARB IJ
+  glWeightPointerARB IIIJ
+  glWeightPointerARBBO IIIJ
+  glVertexBlendARB I
+ARBVertexShader
+  glVertexAttrib1sARB IS
+  glVertexAttrib1fARB IF
+  glVertexAttrib1dARB ID
+  glVertexAttrib2sARB ISS
+  glVertexAttrib2fARB IFF
+  glVertexAttrib2dARB IDD
+  glVertexAttrib3sARB ISSS
+  glVertexAttrib3fARB IFFF
+  glVertexAttrib3dARB IDDD
+  glVertexAttrib4sARB ISSSS
+  glVertexAttrib4fARB IFFFF
+  glVertexAttrib4dARB IDDDD
+  glVertexAttrib4NubARB IBBBB
+  glVertexAttribPointerARB IIIZIJ
+  glVertexAttribPointerARBBO IIIZIJ
+  glEnableVertexAttribArrayARB I
+  glDisableVertexAttribArrayARB I
+  glBindAttribLocationARB IIJ
+  glGetActiveAttribARB IIIJJJJ
+  glGetAttribLocationARB IJ I
+  glGetVertexAttribfvARB IIJ
+  glGetVertexAttribdvARB IIJ
+  glGetVertexAttribivARB IIJ
+  glGetVertexAttribPointervARB IIJ L
+ARBWindowPos
+  glWindowPos2fARB FF
+  glWindowPos2dARB DD
+  glWindowPos2iARB II
+  glWindowPos2sARB SS
+  glWindowPos3fARB FFF
+  glWindowPos3dARB DDD
+  glWindowPos3iARB III
+  glWindowPos3sARB SSS
+ATIDrawBuffers
+  glDrawBuffersATI IJ
+ATIElementArray
+  glElementPointerATI IJ
+  glDrawElementArrayATI II
+  glDrawRangeElementArrayATI IIII
+ATIEnvmapBumpmap
+  glTexBumpParameterfvATI IJ
+  glTexBumpParameterivATI IJ
+  glGetTexBumpParameterfvATI IJ
+  glGetTexBumpParameterivATI IJ
+ATIFragmentShader
+  glGenFragmentShadersATI I I
+  glBindFragmentShaderATI I
+  glDeleteFragmentShaderATI I
+  glBeginFragmentShaderATI -
+  glEndFragmentShaderATI -
+  glPassTexCoordATI III
+  glSampleMapATI III
+  glColorFragmentOp1ATI IIIIIII
+  glColorFragmentOp2ATI IIIIIIIIII
+  glColorFragmentOp3ATI IIIIIIIIIIIII
+  glAlphaFragmentOp1ATI IIIIII
+  glAlphaFragmentOp2ATI IIIIIIIII
+  glAlphaFragmentOp3ATI IIIIIIIIIIII
+  glSetFragmentShaderConstantATI IJ
+ATIMapObjectBuffer
+  glMapObjectBufferATI IJL L
+  glUnmapObjectBufferATI I
+ATIPnTriangles
+  glPNTrianglesfATI IF
+  glPNTrianglesiATI II
+ATISeparateStencil
+  glStencilOpSeparateATI IIII
+  glStencilFuncSeparateATI IIII
+ATIVertexArrayObject
+  glNewObjectBufferATI IJI I
+  glIsObjectBufferATI I Z
+  glUpdateObjectBufferATI IIIJI
+  glGetObjectBufferfvATI IIJ
+  glGetObjectBufferivATI IIJ
+  glFreeObjectBufferATI I
+  glArrayObjectATI IIIIII
+  glGetArrayObjectfvATI IIJ
+  glGetArrayObjectivATI IIJ
+  glVariantArrayObjectATI IIIII
+  glGetVariantArrayObjectfvATI IIJ
+  glGetVariantArrayObjectivATI IIJ
+ATIVertexAttribArrayObject
+  glVertexAttribArrayObjectATI IIIZIII
+  glGetVertexAttribArrayObjectfvATI IIJ
+  glGetVertexAttribArrayObjectivATI IIJ
+ATIVertexStreams
+  glVertexStream2fATI IFF
+  glVertexStream2dATI IDD
+  glVertexStream2iATI III
+  glVertexStream2sATI ISS
+  glVertexStream3fATI IFFF
+  glVertexStream3dATI IDDD
+  glVertexStream3iATI IIII
+  glVertexStream3sATI ISSS
+  glVertexStream4fATI IFFFF
+  glVertexStream4dATI IDDDD
+  glVertexStream4iATI IIIII
+  glVertexStream4sATI ISSSS
+  glNormalStream3bATI IBBB
+  glNormalStream3fATI IFFF
+  glNormalStream3dATI IDDD
+  glNormalStream3iATI IIII
+  glNormalStream3sATI ISSS
+  glClientActiveVertexStreamATI I
+  glVertexBlendEnvfATI IF
+  glVertexBlendEnviATI II
+EXTBindableUniform
+  glUniformBufferEXT III
+  glGetUniformBufferSizeEXT II I
+  glGetUniformOffsetEXT II J
+EXTBlendColor
+  glBlendColorEXT FFFF
+EXTBlendEquationSeparate
+  glBlendEquationSeparateEXT II
+EXTBlendFuncSeparate
+  glBlendFuncSeparateEXT IIII
+EXTBlendMinmax
+  glBlendEquationEXT I
+EXTCompiledVertexArray
+  glLockArraysEXT II
+  glUnlockArraysEXT -
+EXTDepthBoundsTest
+  glDepthBoundsEXT DD
+EXTDirectStateAccess
+  glClientAttribDefaultEXT I
+  glPushClientAttribDefaultEXT I
+  glMatrixLoadfEXT IJ
+  glMatrixLoaddEXT IJ
+  glMatrixMultfEXT IJ
+  glMatrixMultdEXT IJ
+  glMatrixLoadIdentityEXT I
+  glMatrixRotatefEXT IFFFF
+  glMatrixRotatedEXT IDDDD
+  glMatrixScalefEXT IFFF
+  glMatrixScaledEXT IDDD
+  glMatrixTranslatefEXT IFFF
+  glMatrixTranslatedEXT IDDD
+  glMatrixOrthoEXT IDDDDDD
+  glMatrixFrustumEXT IDDDDDD
+  glMatrixPushEXT I
+  glMatrixPopEXT I
+  glTextureParameteriEXT IIII
+  glTextureParameterivEXT IIIJ
+  glTextureParameterfEXT IIIF
+  glTextureParameterfvEXT IIIJ
+  glTextureImage1DEXT IIIIIIIIJ
+  glTextureImage1DEXTBO IIIIIIIIJ
+  glTextureImage2DEXT IIIIIIIIIJ
+  glTextureImage2DEXTBO IIIIIIIIIJ
+  glTextureSubImage1DEXT IIIIIIIJ
+  glTextureSubImage1DEXTBO IIIIIIIJ
+  glTextureSubImage2DEXT IIIIIIIIIJ
+  glTextureSubImage2DEXTBO IIIIIIIIIJ
+  glCopyTextureImage1DEXT IIIIIIII
+  glCopyTextureImage2DEXT IIIIIIIII
+  glCopyTextureSubImage1DEXT IIIIIII
+  glCopyTextureSubImage2DEXT IIIIIIIII
+  glGetTextureImageEXT IIIIIJ
+  glGetTextureImageEXTBO IIIIIJ
+  glGetTextureParameterfvEXT IIIJ
+  glGetTextureParameterivEXT IIIJ
+  glGetTextureLevelParameterfvEXT IIIIJ
+  glGetTextureLevelParameterivEXT IIIIJ
+  glTextureImage3DEXT IIIIIIIIIIJ
+  glTextureImage3DEXTBO IIIIIIIIIIJ
+  glTextureSubImage3DEXT IIIIIIIIIIIJ
+  glTextureSubImage3DEXTBO IIIIIIIIIIIJ
+  glCopyTextureSubImage3DEXT IIIIIIIIII
+  glBindMultiTextureEXT III
+  glMultiTexCoordPointerEXT IIIIJ
+  glMultiTexCoordPointerEXTBO IIIIJ
+  glMultiTexEnvfEXT IIIF
+  glMultiTexEnvfvEXT IIIJ
+  glMultiTexEnviEXT IIII
+  glMultiTexEnvivEXT IIIJ
+  glMultiTexGendEXT IIID
+  glMultiTexGendvEXT IIIJ
+  glMultiTexGenfEXT IIIF
+  glMultiTexGenfvEXT IIIJ
+  glMultiTexGeniEXT IIII
+  glMultiTexGenivEXT IIIJ
+  glGetMultiTexEnvfvEXT IIIJ
+  glGetMultiTexEnvivEXT IIIJ
+  glGetMultiTexGendvEXT IIIJ
+  glGetMultiTexGenfvEXT IIIJ
+  glGetMultiTexGenivEXT IIIJ
+  glMultiTexParameteriEXT IIII
+  glMultiTexParameterivEXT IIIJ
+  glMultiTexParameterfEXT IIIF
+  glMultiTexParameterfvEXT IIIJ
+  glMultiTexImage1DEXT IIIIIIIIJ
+  glMultiTexImage1DEXTBO IIIIIIIIJ
+  glMultiTexImage2DEXT IIIIIIIIIJ
+  glMultiTexImage2DEXTBO IIIIIIIIIJ
+  glMultiTexSubImage1DEXT IIIIIIIJ
+  glMultiTexSubImage1DEXTBO IIIIIIIJ
+  glMultiTexSubImage2DEXT IIIIIIIIIJ
+  glMultiTexSubImage2DEXTBO IIIIIIIIIJ
+  glCopyMultiTexImage1DEXT IIIIIIII
+  glCopyMultiTexImage2DEXT IIIIIIIII
+  glCopyMultiTexSubImage1DEXT IIIIIII
+  glCopyMultiTexSubImage2DEXT IIIIIIIII
+  glGetMultiTexImageEXT IIIIIJ
+  glGetMultiTexImageEXTBO IIIIIJ
+  glGetMultiTexParameterfvEXT IIIJ
+  glGetMultiTexParameterivEXT IIIJ
+  glGetMultiTexLevelParameterfvEXT IIIIJ
+  glGetMultiTexLevelParameterivEXT IIIIJ
+  glMultiTexImage3DEXT IIIIIIIIIIJ
+  glMultiTexImage3DEXTBO IIIIIIIIIIJ
+  glMultiTexSubImage3DEXT IIIIIIIIIIIJ
+  glMultiTexSubImage3DEXTBO IIIIIIIIIIIJ
+  glCopyMultiTexSubImage3DEXT IIIIIIIIII
+  glEnableClientStateIndexedEXT II
+  glDisableClientStateIndexedEXT II
+  glEnableClientStateiEXT II
+  glDisableClientStateiEXT II
+  glGetFloatIndexedvEXT IIJ
+  glGetDoubleIndexedvEXT IIJ
+  glGetPointerIndexedvEXT IIJ L
+  glGetFloati_vEXT IIJ
+  glGetDoublei_vEXT IIJ
+  glGetPointeri_vEXT IIJ L
+  glNamedProgramStringEXT IIIIJ
+  glNamedProgramLocalParameter4dEXT IIIDDDD
+  glNamedProgramLocalParameter4dvEXT IIIJ
+  glNamedProgramLocalParameter4fEXT IIIFFFF
+  glNamedProgramLocalParameter4fvEXT IIIJ
+  glGetNamedProgramLocalParameterdvEXT IIIJ
+  glGetNamedProgramLocalParameterfvEXT IIIJ
+  glGetNamedProgramivEXT IIIJ
+  glGetNamedProgramStringEXT IIIJ
+  glCompressedTextureImage3DEXT IIIIIIIIIJ
+  glCompressedTextureImage3DEXTBO IIIIIIIIIJ
+  glCompressedTextureImage2DEXT IIIIIIIIJ
+  glCompressedTextureImage2DEXTBO IIIIIIIIJ
+  glCompressedTextureImage1DEXT IIIIIIIJ
+  glCompressedTextureImage1DEXTBO IIIIIIIJ
+  glCompressedTextureSubImage3DEXT IIIIIIIIIIIJ
+  glCompressedTextureSubImage3DEXTBO IIIIIIIIIIIJ
+  glCompressedTextureSubImage2DEXT IIIIIIIIIJ
+  glCompressedTextureSubImage2DEXTBO IIIIIIIIIJ
+  glCompressedTextureSubImage1DEXT IIIIIIIJ
+  glCompressedTextureSubImage1DEXTBO IIIIIIIJ
+  glGetCompressedTextureImageEXT IIIJ
+  glGetCompressedTextureImageEXTBO IIIJ
+  glCompressedMultiTexImage3DEXT IIIIIIIIIJ
+  glCompressedMultiTexImage3DEXTBO IIIIIIIIIJ
+  glCompressedMultiTexImage2DEXT IIIIIIIIJ
+  glCompressedMultiTexImage2DEXTBO IIIIIIIIJ
+  glCompressedMultiTexImage1DEXT IIIIIIIJ
+  glCompressedMultiTexImage1DEXTBO IIIIIIIJ
+  glCompressedMultiTexSubImage3DEXT IIIIIIIIIIIJ
+  glCompressedMultiTexSubImage3DEXTBO IIIIIIIIIIIJ
+  glCompressedMultiTexSubImage2DEXT IIIIIIIIIJ
+  glCompressedMultiTexSubImage2DEXTBO IIIIIIIIIJ
+  glCompressedMultiTexSubImage1DEXT IIIIIIIJ
+  glCompressedMultiTexSubImage1DEXTBO IIIIIIIJ
+  glGetCompressedMultiTexImageEXT IIIJ
+  glGetCompressedMultiTexImageEXTBO IIIJ
+  glMatrixLoadTransposefEXT IJ
+  glMatrixLoadTransposedEXT IJ
+  glMatrixMultTransposefEXT IJ
+  glMatrixMultTransposedEXT IJ
+  glNamedBufferDataEXT IJJI
+  glNamedBufferSubDataEXT IJJJ
+  glMapNamedBufferEXT IIJL L
+  glUnmapNamedBufferEXT I Z
+  glGetNamedBufferParameterivEXT IIJ
+  glGetNamedBufferPointervEXT IIJ L
+  glGetNamedBufferSubDataEXT IJJJ
+  glProgramUniform1fEXT IIF
+  glProgramUniform2fEXT IIFF
+  glProgramUniform3fEXT IIFFF
+  glProgramUniform4fEXT IIFFFF
+  glProgramUniform1iEXT III
+  glProgramUniform2iEXT IIII
+  glProgramUniform3iEXT IIIII
+  glProgramUniform4iEXT IIIIII
+  glProgramUniform1fvEXT IIIJ
+  glProgramUniform2fvEXT IIIJ
+  glProgramUniform3fvEXT IIIJ
+  glProgramUniform4fvEXT IIIJ
+  glProgramUniform1ivEXT IIIJ
+  glProgramUniform2ivEXT IIIJ
+  glProgramUniform3ivEXT IIIJ
+  glProgramUniform4ivEXT IIIJ
+  glProgramUniformMatrix2fvEXT IIIZJ
+  glProgramUniformMatrix3fvEXT IIIZJ
+  glProgramUniformMatrix4fvEXT IIIZJ
+  glProgramUniformMatrix2x3fvEXT IIIZJ
+  glProgramUniformMatrix3x2fvEXT IIIZJ
+  glProgramUniformMatrix2x4fvEXT IIIZJ
+  glProgramUniformMatrix4x2fvEXT IIIZJ
+  glProgramUniformMatrix3x4fvEXT IIIZJ
+  glProgramUniformMatrix4x3fvEXT IIIZJ
+  glTextureBufferEXT IIII
+  glMultiTexBufferEXT IIII
+  glTextureParameterIivEXT IIIJ
+  glTextureParameterIuivEXT IIIJ
+  glGetTextureParameterIivEXT IIIJ
+  glGetTextureParameterIuivEXT IIIJ
+  glMultiTexParameterIivEXT IIIJ
+  glMultiTexParameterIuivEXT IIIJ
+  glGetMultiTexParameterIivEXT IIIJ
+  glGetMultiTexParameterIuivEXT IIIJ
+  glProgramUniform1uiEXT III
+  glProgramUniform2uiEXT IIII
+  glProgramUniform3uiEXT IIIII
+  glProgramUniform4uiEXT IIIIII
+  glProgramUniform1uivEXT IIIJ
+  glProgramUniform2uivEXT IIIJ
+  glProgramUniform3uivEXT IIIJ
+  glProgramUniform4uivEXT IIIJ
+  glNamedProgramLocalParameters4fvEXT IIIIJ
+  glNamedProgramLocalParameterI4iEXT IIIIIII
+  glNamedProgramLocalParameterI4ivEXT IIIJ
+  glNamedProgramLocalParametersI4ivEXT IIIIJ
+  glNamedProgramLocalParameterI4uiEXT IIIIIII
+  glNamedProgramLocalParameterI4uivEXT IIIJ
+  glNamedProgramLocalParametersI4uivEXT IIIIJ
+  glGetNamedProgramLocalParameterIivEXT IIIJ
+  glGetNamedProgramLocalParameterIuivEXT IIIJ
+  glNamedRenderbufferStorageEXT IIII
+  glGetNamedRenderbufferParameterivEXT IIJ
+  glNamedRenderbufferStorageMultisampleEXT IIIII
+  glNamedRenderbufferStorageMultisampleCoverageEXT IIIIII
+  glCheckNamedFramebufferStatusEXT II I
+  glNamedFramebufferTexture1DEXT IIIII
+  glNamedFramebufferTexture2DEXT IIIII
+  glNamedFramebufferTexture3DEXT IIIIII
+  glNamedFramebufferRenderbufferEXT IIII
+  glGetNamedFramebufferAttachmentParameterivEXT IIIJ
+  glGenerateTextureMipmapEXT II
+  glGenerateMultiTexMipmapEXT II
+  glFramebufferDrawBufferEXT II
+  glFramebufferDrawBuffersEXT IIJ
+  glFramebufferReadBufferEXT II
+  glGetFramebufferParameterivEXT IIJ
+  glNamedCopyBufferSubDataEXT IIJJJ
+  glNamedFramebufferTextureEXT IIII
+  glNamedFramebufferTextureLayerEXT IIIII
+  glNamedFramebufferTextureFaceEXT IIIII
+  glTextureRenderbufferEXT III
+  glMultiTexRenderbufferEXT III
+  glVertexArrayVertexOffsetEXT IIIIIJ
+  glVertexArrayColorOffsetEXT IIIIIJ
+  glVertexArrayEdgeFlagOffsetEXT IIIJ
+  glVertexArrayIndexOffsetEXT IIIIJ
+  glVertexArrayNormalOffsetEXT IIIIJ
+  glVertexArrayTexCoordOffsetEXT IIIIIJ
+  glVertexArrayMultiTexCoordOffsetEXT IIIIIIJ
+  glVertexArrayFogCoordOffsetEXT IIIIJ
+  glVertexArraySecondaryColorOffsetEXT IIIIIJ
+  glVertexArrayVertexAttribOffsetEXT IIIIIZIJ
+  glVertexArrayVertexAttribIOffsetEXT IIIIIIJ
+  glEnableVertexArrayEXT II
+  glDisableVertexArrayEXT II
+  glEnableVertexArrayAttribEXT II
+  glDisableVertexArrayAttribEXT II
+  glGetVertexArrayIntegervEXT IIJ
+  glGetVertexArrayPointervEXT IIJ L
+  glGetVertexArrayIntegeri_vEXT IIIJ
+  glGetVertexArrayPointeri_vEXT IIIJ L
+  glMapNamedBufferRangeEXT IJJIL L
+  glFlushMappedNamedBufferRangeEXT IJJ
+EXTDrawBuffers2
+  glColorMaskIndexedEXT IZZZZ
+  glGetBooleanIndexedvEXT IIJ
+  glGetIntegerIndexedvEXT IIJ
+  glEnableIndexedEXT II
+  glDisableIndexedEXT II
+  glIsEnabledIndexedEXT II Z
+EXTDrawInstanced
+  glDrawArraysInstancedEXT IIII
+  glDrawElementsInstancedEXT IIIJI
+  glDrawElementsInstancedEXTBO IIIJI
+EXTDrawRangeElements
+  glDrawRangeElementsEXT IIIIIJ
+  glDrawRangeElementsEXTBO IIIIIJ
+EXTFogCoord
+  glFogCoordfEXT F
+  glFogCoorddEXT D
+  glFogCoordPointerEXT IIJ
+  glFogCoordPointerEXTBO IIJ
+EXTFramebufferBlit
+  glBlitFramebufferEXT IIIIIIIIII
+EXTFramebufferMultisample
+  glRenderbufferStorageMultisampleEXT IIIII
+EXTFramebufferObject
+  glIsRenderbufferEXT I Z
+  glBindRenderbufferEXT II
+  glDeleteRenderbuffersEXT IJ
+  glGenRenderbuffersEXT IJ
+  glRenderbufferStorageEXT IIII
+  glGetRenderbufferParameterivEXT IIJ
+  glIsFramebufferEXT I Z
+  glBindFramebufferEXT II
+  glDeleteFramebuffersEXT IJ
+  glGenFramebuffersEXT IJ
+  glCheckFramebufferStatusEXT I I
+  glFramebufferTexture1DEXT IIIII
+  glFramebufferTexture2DEXT IIIII
+  glFramebufferTexture3DEXT IIIIII
+  glFramebufferRenderbufferEXT IIII
+  glGetFramebufferAttachmentParameterivEXT IIIJ
+  glGenerateMipmapEXT I
+EXTGeometryShader4
+  glProgramParameteriEXT III
+  glFramebufferTextureEXT IIII
+  glFramebufferTextureLayerEXT IIIII
+  glFramebufferTextureFaceEXT IIIII
+EXTGpuProgramParameters
+  glProgramEnvParameters4fvEXT IIIJ
+  glProgramLocalParameters4fvEXT IIIJ
+EXTGpuShader4
+  glVertexAttribI1iEXT II
+  glVertexAttribI2iEXT III
+  glVertexAttribI3iEXT IIII
+  glVertexAttribI4iEXT IIIII
+  glVertexAttribI1uiEXT II
+  glVertexAttribI2uiEXT III
+  glVertexAttribI3uiEXT IIII
+  glVertexAttribI4uiEXT IIIII
+  glVertexAttribI1ivEXT IJ
+  glVertexAttribI2ivEXT IJ
+  glVertexAttribI3ivEXT IJ
+  glVertexAttribI4ivEXT IJ
+  glVertexAttribI1uivEXT IJ
+  glVertexAttribI2uivEXT IJ
+  glVertexAttribI3uivEXT IJ
+  glVertexAttribI4uivEXT IJ
+  glVertexAttribI4bvEXT IJ
+  glVertexAttribI4svEXT IJ
+  glVertexAttribI4ubvEXT IJ
+  glVertexAttribI4usvEXT IJ
+  glVertexAttribIPointerEXT IIIIJ
+  glVertexAttribIPointerEXTBO IIIIJ
+  glGetVertexAttribIivEXT IIJ
+  glGetVertexAttribIuivEXT IIJ
+  glUniform1uiEXT II
+  glUniform2uiEXT III
+  glUniform3uiEXT IIII
+  glUniform4uiEXT IIIII
+  glUniform1uivEXT IIJ
+  glUniform2uivEXT IIJ
+  glUniform3uivEXT IIJ
+  glUniform4uivEXT IIJ
+  glGetUniformuivEXT IIJ
+  glBindFragDataLocationEXT IIJ
+  glGetFragDataLocationEXT IJ I
+EXTMultiDrawArrays
+  glMultiDrawArraysEXT IJJI
+EXTPalettedTexture
+  glColorTableEXT IIIIIJ
+  glColorSubTableEXT IIIIIJ
+  glGetColorTableEXT IIIJ
+  glGetColorTableParameterivEXT IIJ
+  glGetColorTableParameterfvEXT IIJ
+EXTPointParameters
+  glPointParameterfEXT IF
+  glPointParameterfvEXT IJ
+EXTProvokingVertex
+  glProvokingVertexEXT I
+EXTSecondaryColor
+  glSecondaryColor3bEXT BBB
+  glSecondaryColor3fEXT FFF
+  glSecondaryColor3dEXT DDD
+  glSecondaryColor3ubEXT BBB
+  glSecondaryColorPointerEXT IIIJ
+  glSecondaryColorPointerEXTBO IIIJ
+EXTSeparateShaderObjects
+  glUseShaderProgramEXT II
+  glActiveProgramEXT I
+  glCreateShaderProgramEXT IJ I
+EXTShaderImageLoadStore
+  glBindImageTextureEXT IIIZIII
+  glMemoryBarrierEXT I
+EXTStencilClearTag
+  glStencilClearTagEXT II
+EXTStencilTwoSide
+  glActiveStencilFaceEXT I
+EXTTextureBufferObject
+  glTexBufferEXT III
+EXTTextureInteger
+  glClearColorIiEXT IIII
+  glClearColorIuiEXT IIII
+  glTexParameterIivEXT IIJ
+  glTexParameterIuivEXT IIJ
+  glGetTexParameterIivEXT IIJ
+  glGetTexParameterIuivEXT IIJ
+EXTTimerQuery
+  glGetQueryObjecti64vEXT IIJ
+  glGetQueryObjectui64vEXT IIJ
+EXTTransformFeedback
+  glBindBufferRangeEXT IIIJJ
+  glBindBufferOffsetEXT IIIJ
+  glBindBufferBaseEXT III
+  glBeginTransformFeedbackEXT I
+  glEndTransformFeedbackEXT -
+  glGetTransformFeedbackVaryingEXT IIIJJJJ
+EXTVertexAttrib64bit
+  glVertexAttribL1dEXT ID
+  glVertexAttribL2dEXT IDD
+  glVertexAttribL3dEXT IDDD
+  glVertexAttribL4dEXT IDDDD
+  glVertexAttribL1dvEXT IJ
+  glVertexAttribL2dvEXT IJ
+  glVertexAttribL3dvEXT IJ
+  glVertexAttribL4dvEXT IJ
+  glVertexAttribLPointerEXT IIIIJ
+  glVertexAttribLPointerEXTBO IIIIJ
+  glGetVertexAttribLdvEXT IIJ
+EXTVertexShader
+  glBeginVertexShaderEXT -
+  glEndVertexShaderEXT -
+  glBindVertexShaderEXT I
+  glGenVertexShadersEXT I I
+  glDeleteVertexShaderEXT I
+  glShaderOp1EXT III
+  glShaderOp2EXT IIII
+  glShaderOp3EXT IIIII
+  glSwizzleEXT IIIIII
+  glWriteMaskEXT IIIIII
+  glInsertComponentEXT III
+  glExtractComponentEXT III
+  glGenSymbolsEXT IIII I
+  glSetInvariantEXT IIJ
+  glSetLocalConstantEXT IIJ
+  glVariantbvEXT IJ
+  glVariantsvEXT IJ
+  glVariantivEXT IJ
+  glVariantfvEXT IJ
+  glVariantdvEXT IJ
+  glVariantubvEXT IJ
+  glVariantusvEXT IJ
+  glVariantuivEXT IJ
+  glVariantPointerEXT IIIJ
+  glVariantPointerEXTBO IIIJ
+  glEnableVariantClientStateEXT I
+  glDisableVariantClientStateEXT I
+  glBindLightParameterEXT II I
+  glBindMaterialParameterEXT II I
+  glBindTexGenParameterEXT III I
+  glBindTextureUnitParameterEXT II I
+  glBindParameterEXT I I
+  glIsVariantEnabledEXT II Z
+  glGetVariantBooleanvEXT IIJ
+  glGetVariantIntegervEXT IIJ
+  glGetVariantFloatvEXT IIJ
+  glGetVariantPointervEXT IIJ L
+  glGetInvariantBooleanvEXT IIJ
+  glGetInvariantIntegervEXT IIJ
+  glGetInvariantFloatvEXT IIJ
+  glGetLocalConstantBooleanvEXT IIJ
+  glGetLocalConstantIntegervEXT IIJ
+  glGetLocalConstantFloatvEXT IIJ
+EXTVertexWeighting
+  glVertexWeightfEXT F
+  glVertexWeightPointerEXT IIIJ
+  glVertexWeightPointerEXTBO IIIJ
+GL11
+  glAccum IF
+  glAlphaFunc IF
+  glClearColor FFFF
+  glClearAccum FFFF
+  glClear I
+  glCallLists IIJ
+  glCallList I
+  glBlendFunc II
+  glBitmap IIFFFFJ
+  glBitmapBO IIFFFFJ
+  glBindTexture II
+  glPrioritizeTextures IJJ
+  glAreTexturesResident IJJ Z
+  glBegin I
+  glEnd -
+  glArrayElement I
+  glClearDepth D
+  glDeleteLists II
+  glDeleteTextures IJ
+  glCullFace I
+  glCopyTexSubImage2D IIIIIIII
+  glCopyTexSubImage1D IIIIII
+  glCopyTexImage2D IIIIIIII
+  glCopyTexImage1D IIIIIII
+  glCopyPixels IIIII
+  glColorPointer IIIJ
+  glColorPointerBO IIIJ
+  glColorMaterial II
+  glColorMask ZZZZ
+  glColor3b BBB
+  glColor3f FFF
+  glColor3d DDD
+  glColor3ub BBB
+  glColor4b BBBB
+  glColor4f FFFF
+  glColor4d DDDD
+  glColor4ub BBBB
+  glClipPlane IJ
+  glClearStencil I
+  glEvalPoint1 I
+  glEvalPoint2 II
+  glEvalMesh1 III
+  glEvalMesh2 IIIII
+  glEvalCoord1f F
+  glEvalCoord1d D
+  glEvalCoord2f FF
+  glEvalCoord2d DD
+  glEnableClientState I
+  glDisableClientState I
+  glEnable I
+  glDisable I
+  glEdgeFlagPointer IJ
+  glEdgeFlagPointerBO IJ
+  glEdgeFlag Z
+  glDrawPixels IIIIJ
+  glDrawPixelsBO IIIIJ
+  glDrawElements IIIJ
+  glDrawElementsBO IIIJ
+  glDrawBuffer I
+  glDrawArrays III
+  glDepthRange DD
+  glDepthMask Z
+  glDepthFunc I
+  glFeedbackBuffer IIJ
+  glGetPixelMapfv IJ
+  glGetPixelMapfvBO IJ
+  glGetPixelMapuiv IJ
+  glGetPixelMapuivBO IJ
+  glGetPixelMapusv IJ
+  glGetPixelMapusvBO IJ
+  glGetMaterialfv IIJ
+  glGetMaterialiv IIJ
+  glGetMapfv IIJ
+  glGetMapdv IIJ
+  glGetMapiv IIJ
+  glGetLightfv IIJ
+  glGetLightiv IIJ
+  glGetError - I
+  glGetClipPlane IJ
+  glGetBooleanv IJ
+  glGetDoublev IJ
+  glGetFloatv IJ
+  glGetIntegerv IJ
+  glGenTextures IJ
+  glGenLists I I
+  glFrustum DDDDDD
+  glFrontFace I
+  glFogf IF
+  glFogi II
+  glFogfv IJ
+  glFogiv IJ
+  glFlush -
+  glFinish -
+  glGetPointerv IJ L
+  glIsEnabled I Z
+  glInterleavedArrays IIJ
+  glInterleavedArraysBO IIJ
+  glInitNames -
+  glHint II
+  glGetTexParameterfv IIJ
+  glGetTexParameteriv IIJ
+  glGetTexLevelParameterfv IIIJ
+  glGetTexLevelParameteriv IIIJ
+  glGetTexImage IIIIJ
+  glGetTexImageBO IIIIJ
+  glGetTexGeniv IIJ
+  glGetTexGenfv IIJ
+  glGetTexGendv IIJ
+  glGetTexEnviv IIJ
+  glGetTexEnvfv IIJ
+  glGetString I T
+  glGetPolygonStipple J
+  glGetPolygonStippleBO J
+  glIsList I Z
+  glMaterialf IIF
+  glMateriali III
+  glMaterialfv IIJ
+  glMaterialiv IIJ
+  glMapGrid1f IFF
+  glMapGrid1d IDD
+  glMapGrid2f IFFIFF
+  glMapGrid2d IDDIDD
+  glMap2f IFFIIFFIIJ
+  glMap2d IDDIIDDIIJ
+  glMap1f IFFIIJ
+  glMap1d IDDIIJ
+  glLogicOp I
+  glLoadName I
+  glLoadMatrixf J
+  glLoadMatrixd J
+  glLoadIdentity -
+  glListBase I
+  glLineWidth F
+  glLineStipple IS
+  glLightModelf IF
+  glLightModeli II
+  glLightModelfv IJ
+  glLightModeliv IJ
+  glLightf IIF
+  glLighti III
+  glLightfv IIJ
+  glLightiv IIJ
+  glIsTexture I Z
+  glMatrixMode I
+  glPolygonStipple J
+  glPolygonStippleBO J
+  glPolygonOffset FF
+  glPolygonMode II
+  glPointSize F
+  glPixelZoom FF
+  glPixelTransferf IF
+  glPixelTransferi II
+  glPixelStoref IF
+  glPixelStorei II
+  glPixelMapfv IIJ
+  glPixelMapfvBO IIJ
+  glPixelMapuiv IIJ
+  glPixelMapuivBO IIJ
+  glPixelMapusv IIJ
+  glPixelMapusvBO IIJ
+  glPassThrough F
+  glOrtho DDDDDD
+  glNormalPointer IIJ
+  glNormalPointerBO IIJ
+  glNormal3b BBB
+  glNormal3f FFF
+  glNormal3d DDD
+  glNormal3i III
+  glNewList II
+  glEndList -
+  glMultMatrixf J
+  glMultMatrixd J
+  glShadeModel I
+  glSelectBuffer IJ
+  glScissor IIII
+  glScalef FFF
+  glScaled DDD
+  glRotatef FFFF
+  glRotated DDDD
+  glRenderMode I I
+  glRectf FFFF
+  glRectd DDDD
+  glRecti IIII
+  glReadPixels IIIIIIJ
+  glReadPixelsBO IIIIIIJ
+  glReadBuffer I
+  glRasterPos2f FF
+  glRasterPos2d DD
+  glRasterPos2i II
+  glRasterPos3f FFF
+  glRasterPos3d DDD
+  glRasterPos3i III
+  glRasterPos4f FFFF
+  glRasterPos4d DDDD
+  glRasterPos4i IIII
+  glPushName I
+  glPopName -
+  glPushMatrix -
+  glPopMatrix -
+  glPushClientAttrib I
+  glPopClientAttrib -
+  glPushAttrib I
+  glPopAttrib -
+  glStencilFunc III
+  glVertexPointer IIIJ
+  glVertexPointerBO IIIJ
+  glVertex2f FF
+  glVertex2d DD
+  glVertex2i II
+  glVertex3f FFF
+  glVertex3d DDD
+  glVertex3i III
+  glVertex4f FFFF
+  glVertex4d DDDD
+  glVertex4i IIII
+  glTranslatef FFF
+  glTranslated DDD
+  glTexImage1D IIIIIIIJ
+  glTexImage1DBO IIIIIIIJ
+  glTexImage2D IIIIIIIIJ
+  glTexImage2DBO IIIIIIIIJ
+  glTexSubImage1D IIIIIIJ
+  glTexSubImage1DBO IIIIIIJ
+  glTexSubImage2D IIIIIIIIJ
+  glTexSubImage2DBO IIIIIIIIJ
+  glTexParameterf IIF
+  glTexParameteri III
+  glTexParameterfv IIJ
+  glTexParameteriv IIJ
+  glTexGenf IIF
+  glTexGend IID
+  glTexGenfv IIJ
+  glTexGendv IIJ
+  glTexGeni III
+  glTexGeniv IIJ
+  glTexEnvf IIF
+  glTexEnvi III
+  glTexEnvfv IIJ
+  glTexEnviv IIJ
+  glTexCoordPointer IIIJ
+  glTexCoordPointerBO IIIJ
+  glTexCoord1f F
+  glTexCoord1d D
+  glTexCoord2f FF
+  glTexCoord2d DD
+  glTexCoord3f FFF
+  glTexCoord3d DDD
+  glTexCoord4f FFFF
+  glTexCoord4d DDDD
+  glStencilOp III
+  glStencilMask I
+  glViewport IIII
+GL12
+  glDrawRangeElements IIIIIJ
+  glDrawRangeElementsBO IIIIIJ
+  glTexImage3D IIIIIIIIIJ
+  glTexImage3DBO IIIIIIIIIJ
+  glTexSubImage3D IIIIIIIIIIJ
+  glTexSubImage3DBO IIIIIIIIIIJ
+  glCopyTexSubImage3D IIIIIIIII
+GL13
+  glActiveTexture I
+  glClientActiveTexture I
+  glCompressedTexImage1D IIIIIIJ
+  glCompressedTexImage1DBO IIIIIIJ
+  glCompressedTexImage2D IIIIIIIJ
+  glCompressedTexImage2DBO IIIIIIIJ
+  glCompressedTexImage3D IIIIIIIIJ
+  glCompressedTexImage3DBO IIIIIIIIJ
+  glCompressedTexSubImage1D IIIIIIJ
+  glCompressedTexSubImage1DBO IIIIIIJ
+  glCompressedTexSubImage2D IIIIIIIIJ
+  glCompressedTexSubImage2DBO IIIIIIIIJ
+  glCompressedTexSubImage3D IIIIIIIIIIJ
+  glCompressedTexSubImage3DBO IIIIIIIIIIJ
+  glGetCompressedTexImage IIJ
+  glGetCompressedTexImageBO IIJ
+  glMultiTexCoord1f IF
+  glMultiTexCoord1d ID
+  glMultiTexCoord2f IFF
+  glMultiTexCoord2d IDD
+  glMultiTexCoord3f IFFF
+  glMultiTexCoord3d IDDD
+  glMultiTexCoord4f IFFFF
+  glMultiTexCoord4d IDDDD
+  glLoadTransposeMatrixf J
+  glLoadTransposeMatrixd J
+  glMultTransposeMatrixf J
+  glMultTransposeMatrixd J
+  glSampleCoverage FZ
+GL14
+  glBlendEquation I
+  glBlendColor FFFF
+  glFogCoordf F
+  glFogCoordd D
+  glFogCoordPointer IIJ
+  glFogCoordPointerBO IIJ
+  glMultiDrawArrays IJJI
+  glPointParameteri II
+  glPointParameterf IF
+  glPointParameteriv IJ
+  glPointParameterfv IJ
+  glSecondaryColor3b BBB
+  glSecondaryColor3f FFF
+  glSecondaryColor3d DDD
+  glSecondaryColor3ub BBB
+  glSecondaryColorPointer IIIJ
+  glSecondaryColorPointerBO IIIJ
+  glBlendFuncSeparate IIII
+  glWindowPos2f FF
+  glWindowPos2d DD
+  glWindowPos2i II
+  glWindowPos3f FFF
+  glWindowPos3d DDD
+  glWindowPos3i III
+GL15
+  glBindBuffer II
+  glDeleteBuffers IJ
+  glGenBuffers IJ
+  glIsBuffer I Z
+  glBufferData IJJI
+  glBufferSubData IJJJ
+  glGetBufferSubData IJJJ
+  glMapBuffer IIJL L
+  glUnmapBuffer I Z
+  glGetBufferParameteriv IIJ
+  glGetBufferPointerv IIJ L
+  glGenQueries IJ
+  glDeleteQueries IJ
+  glIsQuery I Z
+  glBeginQuery II
+  glEndQuery I
+  glGetQueryiv IIJ
+  glGetQueryObjectiv IIJ
+  glGetQueryObjectuiv IIJ
+GL20
+  glCreateShader I I
+  glIsShader I Z
+  glCompileShader I
+  glDeleteShader I
+  glCreateProgram - I
+  glIsProgram I Z
+  glAttachShader II
+  glDetachShader II
+  glLinkProgram I
+  glUseProgram I
+  glValidateProgram I
+  glDeleteProgram I
+  glUniform1f IF
+  glUniform2f IFF
+  glUniform3f IFFF
+  glUniform4f IFFFF
+  glUniform1i II
+  glUniform2i III
+  glUniform3i IIII
+  glUniform4i IIIII
+  glUniform1fv IIJ
+  glUniform2fv IIJ
+  glUniform3fv IIJ
+  glUniform4fv IIJ
+  glUniform1iv IIJ
+  glUniform2iv IIJ
+  glUniform3iv IIJ
+  glUniform4iv IIJ
+  glUniformMatrix2fv IIZJ
+  glUniformMatrix3fv IIZJ
+  glUniformMatrix4fv IIZJ
+  glGetShaderiv IIJ
+  glGetProgramiv IIJ
+  glGetShaderInfoLog IIJJ
+  glGetProgramInfoLog IIJJ
+  glGetAttachedShaders IIJJ
+  glGetUniformLocation IJ I
+  glGetActiveUniform IIIJJJJ
+  glGetUniformfv IIJ
+  glGetUniformiv IIJ
+  glGetShaderSource IIJJ
+  glVertexAttrib1s IS
+  glVertexAttrib1f IF
+  glVertexAttrib1d ID
+  glVertexAttrib2s ISS
+  glVertexAttrib2f IFF
+  glVertexAttrib2d IDD
+  glVertexAttrib3s ISSS
+  glVertexAttrib3f IFFF
+  glVertexAttrib3d IDDD
+  glVertexAttrib4s ISSSS
+  glVertexAttrib4f IFFFF
+  glVertexAttrib4d IDDDD
+  glVertexAttrib4Nub IBBBB
+  glVertexAttribPointer IIIZIJ
+  glVertexAttribPointerBO IIIZIJ
+  glEnableVertexAttribArray I
+  glDisableVertexAttribArray I
+  glGetVertexAttribfv IIJ
+  glGetVertexAttribdv IIJ
+  glGetVertexAttribiv IIJ
+  glGetVertexAttribPointerv IIJ L
+  glGetVertexAttribPointerv2 IIJ
+  glBindAttribLocation IIJ
+  glGetActiveAttrib IIIJJJJ
+  glGetAttribLocation IJ I
+  glDrawBuffers IJ
+  glStencilOpSeparate IIII
+  glStencilFuncSeparate IIII
+  glStencilMaskSeparate II
+  glBlendEquationSeparate II
+GL21
+  glUniformMatrix2x3fv IIZJ
+  glUniformMatrix3x2fv IIZJ
+  glUniformMatrix2x4fv IIZJ
+  glUniformMatrix4x2fv IIZJ
+  glUniformMatrix3x4fv IIZJ
+  glUniformMatrix4x3fv IIZJ
+GL30
+  glGetStringi II T
+  glClearBufferfv IIJ
+  glClearBufferiv IIJ
+  glClearBufferuiv IIJ
+  glClearBufferfi IIFI
+  glVertexAttribI1i II
+  glVertexAttribI2i III
+  glVertexAttribI3i IIII
+  glVertexAttribI4i IIIII
+  glVertexAttribI1ui II
+  glVertexAttribI2ui III
+  glVertexAttribI3ui IIII
+  glVertexAttribI4ui IIIII
+  glVertexAttribI1iv IJ
+  glVertexAttribI2iv IJ
+  glVertexAttribI3iv IJ
+  glVertexAttribI4iv IJ
+  glVertexAttribI1uiv IJ
+  glVertexAttribI2uiv IJ
+  glVertexAttribI3uiv IJ
+  glVertexAttribI4uiv IJ
+  glVertexAttribI4bv IJ
+  glVertexAttribI4sv IJ
+  glVertexAttribI4ubv IJ
+  glVertexAttribI4usv IJ
+  glVertexAttribIPointer IIIIJ
+  glVertexAttribIPointerBO IIIIJ
+  glGetVertexAttribIiv IIJ
+  glGetVertexAttribIuiv IIJ
+  glUniform1ui II
+  glUniform2ui III
+  glUniform3ui IIII
+  glUniform4ui IIIII
+  glUniform1uiv IIJ
+  glUniform2uiv IIJ
+  glUniform3uiv IIJ
+  glUniform4uiv IIJ
+  glGetUniformuiv IIJ
+  glBindFragDataLocation IIJ
+  glGetFragDataLocation IJ I
+  glBeginConditionalRender II
+  glEndConditionalRender -
+  glMapBufferRange IJJIL L
+  glFlushMappedBufferRange IJJ
+  glClampColor II
+  glIsRenderbuffer I Z
+  glBindRenderbuffer II
+  glDeleteRenderbuffers IJ
+  glGenRenderbuffers IJ
+  glRenderbufferStorage IIII
+  glGetRenderbufferParameteriv IIJ
+  glIsFramebuffer I Z
+  glBindFramebuffer II
+  glDeleteFramebuffers IJ
+  glGenFramebuffers IJ
+  glCheckFramebufferStatus I I
+  glFramebufferTexture1D IIIII
+  glFramebufferTexture2D IIIII
+  glFramebufferTexture3D IIIIII
+  glFramebufferRenderbuffer IIII
+  glGetFramebufferAttachmentParameteriv IIIJ
+  glGenerateMipmap I
+  glRenderbufferStorageMultisample IIIII
+  glBlitFramebuffer IIIIIIIIII
+  glTexParameterIiv IIJ
+  glTexParameterIuiv IIJ
+  glGetTexParameterIiv IIJ
+  glGetTexParameterIuiv IIJ
+  glFramebufferTextureLayer IIIII
+  glColorMaski IZZZZ
+  glGetBooleani_v IIJ
+  glGetIntegeri_v IIJ
+  glEnablei II
+  glDisablei II
+  glIsEnabledi II Z
+  glBindBufferRange IIIJJ
+  glBindBufferBase III
+  glBeginTransformFeedback I
+  glEndTransformFeedback -
+  glGetTransformFeedbackVarying IIIJJJJ
+  glBindVertexArray I
+  glDeleteVertexArrays IJ
+  glGenVertexArrays IJ
+  glIsVertexArray I Z
+GL31
+  glDrawArraysInstanced IIII
+  glDrawElementsInstanced IIIJI
+  glDrawElementsInstancedBO IIIJI
+  glCopyBufferSubData IIJJJ
+  glPrimitiveRestartIndex I
+  glTexBuffer III
+  glGetActiveUniformsiv IIJIJ
+  glGetActiveUniformName IIIJJ
+  glGetUniformBlockIndex IJ I
+  glGetActiveUniformBlockiv IIIJ
+  glGetActiveUniformBlockName IIIJJ
+  glUniformBlockBinding III
+GL32
+  glGetBufferParameteri64v IIJ
+  glDrawElementsBaseVertex IIIJI
+  glDrawElementsBaseVertexBO IIIJI
+  glDrawRangeElementsBaseVertex IIIIIJI
+  glDrawRangeElementsBaseVertexBO IIIIIJI
+  glDrawElementsInstancedBaseVertex IIIJII
+  glDrawElementsInstancedBaseVertexBO IIIJII
+  glProvokingVertex I
+  glTexImage2DMultisample IIIIIZ
+  glTexImage3DMultisample IIIIIIZ
+  glGetMultisamplefv IIJ
+  glSampleMaski II
+  glFramebufferTexture IIII
+  glFenceSync II J
+  glIsSync J Z
+  glDeleteSync J
+  glClientWaitSync JIJ I
+  glWaitSync JIJ
+  glGetInteger64v IJ
+  glGetInteger64i_v IIJ
+  glGetSynciv JIIJJ
+GL33
+  glBindFragDataLocationIndexed IIIJ
+  glGetFragDataIndex IJ I
+  glGenSamplers IJ
+  glDeleteSamplers IJ
+  glIsSampler I Z
+  glBindSampler II
+  glSamplerParameteri III
+  glSamplerParameterf IIF
+  glSamplerParameteriv IIJ
+  glSamplerParameterfv IIJ
+  glSamplerParameterIiv IIJ
+  glSamplerParameterIuiv IIJ
+  glGetSamplerParameteriv IIJ
+  glGetSamplerParameterfv IIJ
+  glGetSamplerParameterIiv IIJ
+  glGetSamplerParameterIuiv IIJ
+  glQueryCounter II
+  glGetQueryObjecti64v IIJ
+  glGetQueryObjectui64v IIJ
+  glVertexAttribDivisor II
+  glVertexP2ui II
+  glVertexP3ui II
+  glVertexP4ui II
+  glVertexP2uiv IJ
+  glVertexP3uiv IJ
+  glVertexP4uiv IJ
+  glTexCoordP1ui II
+  glTexCoordP2ui II
+  glTexCoordP3ui II
+  glTexCoordP4ui II
+  glTexCoordP1uiv IJ
+  glTexCoordP2uiv IJ
+  glTexCoordP3uiv IJ
+  glTexCoordP4uiv IJ
+  glMultiTexCoordP1ui III
+  glMultiTexCoordP2ui III
+  glMultiTexCoordP3ui III
+  glMultiTexCoordP4ui III
+  glMultiTexCoordP1uiv IIJ
+  glMultiTexCoordP2uiv IIJ
+  glMultiTexCoordP3uiv IIJ
+  glMultiTexCoordP4uiv IIJ
+  glNormalP3ui II
+  glNormalP3uiv IJ
+  glColorP3ui II
+  glColorP4ui II
+  glColorP3uiv IJ
+  glColorP4uiv IJ
+  glSecondaryColorP3ui II
+  glSecondaryColorP3uiv IJ
+  glVertexAttribP1ui IIZI
+  glVertexAttribP2ui IIZI
+  glVertexAttribP3ui IIZI
+  glVertexAttribP4ui IIZI
+  glVertexAttribP1uiv IIZJ
+  glVertexAttribP2uiv IIZJ
+  glVertexAttribP3uiv IIZJ
+  glVertexAttribP4uiv IIZJ
+GL40
+  glBlendEquationi II
+  glBlendEquationSeparatei III
+  glBlendFunci III
+  glBlendFuncSeparatei IIIII
+  glDrawArraysIndirect IJ
+  glDrawArraysIndirectBO IJ
+  glDrawElementsIndirect IIJ
+  glDrawElementsIndirectBO IIJ
+  glUniform1d ID
+  glUniform2d IDD
+  glUniform3d IDDD
+  glUniform4d IDDDD
+  glUniform1dv IIJ
+  glUniform2dv IIJ
+  glUniform3dv IIJ
+  glUniform4dv IIJ
+  glUniformMatrix2dv IIZJ
+  glUniformMatrix3dv IIZJ
+  glUniformMatrix4dv IIZJ
+  glUniformMatrix2x3dv IIZJ
+  glUniformMatrix2x4dv IIZJ
+  glUniformMatrix3x2dv IIZJ
+  glUniformMatrix3x4dv IIZJ
+  glUniformMatrix4x2dv IIZJ
+  glUniformMatrix4x3dv IIZJ
+  glGetUniformdv IIJ
+  glMinSampleShading F
+  glGetSubroutineUniformLocation IIJ I
+  glGetSubroutineIndex IIJ I
+  glGetActiveSubroutineUniformiv IIIIJ
+  glGetActiveSubroutineUniformName IIIIJJ
+  glGetActiveSubroutineName IIIIJJ
+  glUniformSubroutinesuiv IIJ
+  glGetUniformSubroutineuiv IIJ
+  glGetProgramStageiv IIIJ
+  glPatchParameteri II
+  glPatchParameterfv IJ
+  glBindTransformFeedback II
+  glDeleteTransformFeedbacks IJ
+  glGenTransformFeedbacks IJ
+  glIsTransformFeedback I Z
+  glPauseTransformFeedback -
+  glResumeTransformFeedback -
+  glDrawTransformFeedback II
+  glDrawTransformFeedbackStream III
+  glBeginQueryIndexed III
+  glEndQueryIndexed II
+  glGetQueryIndexediv IIIJ
+GL41
+  glReleaseShaderCompiler -
+  glShaderBinary IJIJI
+  glGetShaderPrecisionFormat IIJJ
+  glDepthRangef FF
+  glClearDepthf F
+  glGetProgramBinary IIJJJ
+  glProgramBinary IIJI
+  glProgramParameteri III
+  glUseProgramStages III
+  glActiveShaderProgram II
+  glBindProgramPipeline I
+  glDeleteProgramPipelines IJ
+  glGenProgramPipelines IJ
+  glIsProgramPipeline I Z
+  glGetProgramPipelineiv IIJ
+  glProgramUniform1i III
+  glProgramUniform2i IIII
+  glProgramUniform3i IIIII
+  glProgramUniform4i IIIIII
+  glProgramUniform1f IIF
+  glProgramUniform2f IIFF
+  glProgramUniform3f IIFFF
+  glProgramUniform4f IIFFFF
+  glProgramUniform1d IID
+  glProgramUniform2d IIDD
+  glProgramUniform3d IIDDD
+  glProgramUniform4d IIDDDD
+  glProgramUniform1iv IIIJ
+  glProgramUniform2iv IIIJ
+  glProgramUniform3iv IIIJ
+  glProgramUniform4iv IIIJ
+  glProgramUniform1fv IIIJ
+  glProgramUniform2fv IIIJ
+  glProgramUniform3fv IIIJ
+  glProgramUniform4fv IIIJ
+  glProgramUniform1dv IIIJ
+  glProgramUniform2dv IIIJ
+  glProgramUniform3dv IIIJ
+  glProgramUniform4dv IIIJ
+  glProgramUniform1ui III
+  glProgramUniform2ui IIII
+  glProgramUniform3ui IIIII
+  glProgramUniform4ui IIIIII
+  glProgramUniform1uiv IIIJ
+  glProgramUniform2uiv IIIJ
+  glProgramUniform3uiv IIIJ
+  glProgramUniform4uiv IIIJ
+  glProgramUniformMatrix2fv IIIZJ
+  glProgramUniformMatrix3fv IIIZJ
+  glProgramUniformMatrix4fv IIIZJ
+  glProgramUniformMatrix2dv IIIZJ
+  glProgramUniformMatrix3dv IIIZJ
+  glProgramUniformMatrix4dv IIIZJ
+  glProgramUniformMatrix2x3fv IIIZJ
+  glProgramUniformMatrix3x2fv IIIZJ
+  glProgramUniformMatrix2x4fv IIIZJ
+  glProgramUniformMatrix4x2fv IIIZJ
+  glProgramUniformMatrix3x4fv IIIZJ
+  glProgramUniformMatrix4x3fv IIIZJ
+  glProgramUniformMatrix2x3dv IIIZJ
+  glProgramUniformMatrix3x2dv IIIZJ
+  glProgramUniformMatrix2x4dv IIIZJ
+  glProgramUniformMatrix4x2dv IIIZJ
+  glProgramUniformMatrix3x4dv IIIZJ
+  glProgramUniformMatrix4x3dv IIIZJ
+  glValidateProgramPipeline I
+  glGetProgramPipelineInfoLog IIJJ
+  glVertexAttribL1d ID
+  glVertexAttribL2d IDD
+  glVertexAttribL3d IDDD
+  glVertexAttribL4d IDDDD
+  glVertexAttribL1dv IJ
+  glVertexAttribL2dv IJ
+  glVertexAttribL3dv IJ
+  glVertexAttribL4dv IJ
+  glVertexAttribLPointer IIIIJ
+  glVertexAttribLPointerBO IIIIJ
+  glGetVertexAttribLdv IIJ
+  glViewportArrayv IIJ
+  glViewportIndexedf IFFFF
+  glViewportIndexedfv IJ
+  glScissorArrayv IIJ
+  glScissorIndexed IIIII
+  glScissorIndexedv IJ
+  glDepthRangeArrayv IIJ
+  glDepthRangeIndexed IDD
+  glGetFloati_v IIJ
+  glGetDoublei_v IIJ
+GL42
+  glGetActiveAtomicCounterBufferiv IIIJ
+  glTexStorage1D IIII
+  glTexStorage2D IIIII
+  glTexStorage3D IIIIII
+  glDrawTransformFeedbackInstanced III
+  glDrawTransformFeedbackStreamInstanced IIII
+  glDrawArraysInstancedBaseInstance IIIII
+  glDrawElementsInstancedBaseInstance IIIJII
+  glDrawElementsInstancedBaseInstanceBO IIIJII
+  glDrawElementsInstancedBaseVertexBaseInstance IIIJIII
+  glDrawElementsInstancedBaseVertexBaseInstanceBO IIIJIII
+  glBindImageTexture IIIZIII
+  glMemoryBarrier I
+  glGetInternalformativ IIIIJ
+GL43
+  glClearBufferData IIIIJ
+  glClearBufferSubData IIJJIIJ
+  glDispatchCompute III
+  glDispatchComputeIndirect J
+  glCopyImageSubData IIIIIIIIIIIIIII
+  glDebugMessageControl IIIIJZ
+  glDebugMessageInsert IIIIIJ
+  glDebugMessageCallback JJ
+  glGetDebugMessageLog IIJJJJJJ I
+  glPushDebugGroup IIIJ
+  glPopDebugGroup -
+  glObjectLabel IIIJ
+  glGetObjectLabel IIIJJ
+  glObjectPtrLabel JIJ
+  glGetObjectPtrLabel JIJJ
+  glFramebufferParameteri III
+  glGetFramebufferParameteriv IIJ
+  glGetInternalformati64v IIIIJ
+  glInvalidateTexSubImage IIIIIIII
+  glInvalidateTexImage II
+  glInvalidateBufferSubData IJJ
+  glInvalidateBufferData I
+  glInvalidateFramebuffer IIJ
+  glInvalidateSubFramebuffer IIJIIII
+  glMultiDrawArraysIndirect IJII
+  glMultiDrawArraysIndirectBO IJII
+  glMultiDrawElementsIndirect IIJII
+  glMultiDrawElementsIndirectBO IIJII
+  glGetProgramInterfaceiv IIIJ
+  glGetProgramResourceIndex IIJ I
+  glGetProgramResourceName IIIIJJ
+  glGetProgramResourceiv IIIIJIJJ
+  glGetProgramResourceLocation IIJ I
+  glGetProgramResourceLocationIndex IIJ I
+  glShaderStorageBlockBinding III
+  glTexBufferRange IIIJJ
+  glTexStorage2DMultisample IIIIIZ
+  glTexStorage3DMultisample IIIIIIZ
+  glTextureView IIIIIIII
+  glBindVertexBuffer IIJI
+  glVertexAttribFormat IIIZI
+  glVertexAttribIFormat IIII
+  glVertexAttribLFormat IIII
+  glVertexAttribBinding II
+  glVertexBindingDivisor II
+GL44
+  glBufferStorage IJJI
+  glClearTexImage IIIIJ
+  glClearTexSubImage IIIIIIIIIIJ
+  glBindBuffersBase IIIJ
+  glBindBuffersRange IIIJJJ
+  glBindTextures IIJ
+  glBindSamplers IIJ
+  glBindImageTextures IIJ
+  glBindVertexBuffers IIJJJ
+GL45
+  glClipControl II
+  glCreateTransformFeedbacks IJ
+  glTransformFeedbackBufferBase III
+  glTransformFeedbackBufferRange IIIJJ
+  glGetTransformFeedbackiv IIJ
+  glGetTransformFeedbacki_v IIIJ
+  glGetTransformFeedbacki64_v IIIJ
+  glCreateBuffers IJ
+  glNamedBufferStorage IJJI
+  glNamedBufferData IJJI
+  glNamedBufferSubData IJJJ
+  glCopyNamedBufferSubData IIJJJ
+  glClearNamedBufferData IIIIJ
+  glClearNamedBufferSubData IIJJIIJ
+  glMapNamedBuffer IIJL L
+  glMapNamedBufferRange IJJIL L
+  glUnmapNamedBuffer I Z
+  glFlushMappedNamedBufferRange IJJ
+  glGetNamedBufferParameteriv IIJ
+  glGetNamedBufferParameteri64v IIJ
+  glGetNamedBufferPointerv IIJ L
+  glGetNamedBufferSubData IJJJ
+  glCreateFramebuffers IJ
+  glNamedFramebufferRenderbuffer IIII
+  glNamedFramebufferParameteri III
+  glNamedFramebufferTexture IIII
+  glNamedFramebufferTextureLayer IIIII
+  glNamedFramebufferDrawBuffer II
+  glNamedFramebufferDrawBuffers IIJ
+  glNamedFramebufferReadBuffer II
+  glInvalidateNamedFramebufferData IIJ
+  glInvalidateNamedFramebufferSubData IIJIIII
+  glClearNamedFramebufferiv IIIJ
+  glClearNamedFramebufferuiv IIIJ
+  glClearNamedFramebufferfv IIIJ
+  glBlitNamedFramebuffer IIIIIIIIIIII
+  glCheckNamedFramebufferStatus II I
+  glGetNamedFramebufferParameteriv IIJ
+  glGetNamedFramebufferAttachmentParameteriv IIIJ
+  glCreateRenderbuffers IJ
+  glNamedRenderbufferStorage IIII
+  glNamedRenderbufferStorageMultisample IIIII
+  glGetNamedRenderbufferParameteriv IIJ
+  glCreateTextures IIJ
+  glTextureBuffer III
+  glTextureBufferRange IIIJJ
+  glTextureStorage1D IIII
+  glTextureStorage2D IIIII
+  glTextureStorage3D IIIIII
+  glTextureStorage2DMultisample IIIIIZ
+  glTextureStorage3DMultisample IIIIIIZ
+  glTextureSubImage1D IIIIIIJ
+  glTextureSubImage1DBO IIIIIIJ
+  glTextureSubImage2D IIIIIIIIJ
+  glTextureSubImage2DBO IIIIIIIIJ
+  glTextureSubImage3D IIIIIIIIIIJ
+  glTextureSubImage3DBO IIIIIIIIIIJ
+  glCompressedTextureSubImage1D IIIIIIJ
+  glCompressedTextureSubImage1DBO IIIIIIJ
+  glCompressedTextureSubImage2D IIIIIIIIJ
+  glCompressedTextureSubImage2DBO IIIIIIIIJ
+  glCompressedTextureSubImage3D IIIIIIIIIIJ
+  glCompressedTextureSubImage3DBO IIIIIIIIIIJ
+  glCopyTextureSubImage1D IIIIII
+  glCopyTextureSubImage2D IIIIIIII
+  glCopyTextureSubImage3D IIIIIIIII
+  glTextureParameterf IIF
+  glTextureParameterfv IIJ
+  glTextureParameteri III
+  glTextureParameterIiv IIJ
+  glTextureParameterIuiv IIJ
+  glTextureParameteriv IIJ
+  glGenerateTextureMipmap I
+  glBindTextureUnit II
+  glGetTextureImage IIIIIJ
+  glGetTextureImageBO IIIIIJ
+  glGetCompressedTextureImage IIIJ
+  glGetCompressedTextureImageBO IIIJ
+  glGetTextureLevelParameterfv IIIJ
+  glGetTextureLevelParameteriv IIIJ
+  glGetTextureParameterfv IIJ
+  glGetTextureParameterIiv IIJ
+  glGetTextureParameterIuiv IIJ
+  glGetTextureParameteriv IIJ
+  glCreateVertexArrays IJ
+  glDisableVertexArrayAttrib II
+  glEnableVertexArrayAttrib II
+  glVertexArrayElementBuffer II
+  glVertexArrayVertexBuffer IIIJI
+  glVertexArrayVertexBuffers IIIJJJ
+  glVertexArrayAttribFormat IIIIZI
+  glVertexArrayAttribIFormat IIIII
+  glVertexArrayAttribLFormat IIIII
+  glVertexArrayAttribBinding III
+  glVertexArrayBindingDivisor III
+  glGetVertexArrayiv IIJ
+  glGetVertexArrayIndexediv IIIJ
+  glGetVertexArrayIndexed64iv IIIJ
+  glCreateSamplers IJ
+  glCreateProgramPipelines IJ
+  glCreateQueries IIJ
+  glMemoryBarrierByRegion I
+  glGetTextureSubImage IIIIIIIIIIIJ
+  glGetTextureSubImageBO IIIIIIIIIIIJ
+  glGetCompressedTextureSubImage IIIIIIIIIJ
+  glGetCompressedTextureSubImageBO IIIIIIIIIJ
+  glTextureBarrier -
+  glGetGraphicsResetStatus - I
+  glReadnPixels IIIIIIIJ
+  glReadnPixelsBO IIIIIIIJ
+  glGetnUniformfv IIIJ
+  glGetnUniformiv IIIJ
+  glGetnUniformuiv IIIJ
+GREMEDYFrameTerminator
+  glFrameTerminatorGREMEDY -
+GREMEDYStringMarker
+  glStringMarkerGREMEDY IJ
+INTELMapTexture
+  glUnmapTexture2DINTEL II
+  glSyncTextureINTEL I
+NVBindlessMultiDrawIndirect
+  glMultiDrawArraysIndirectBindlessNV IJIII
+  glMultiDrawArraysIndirectBindlessNVBO IJIII
+  glMultiDrawElementsIndirectBindlessNV IIJIII
+  glMultiDrawElementsIndirectBindlessNVBO IIJIII
+NVBindlessTexture
+  glGetTextureHandleNV I J
+  glGetTextureSamplerHandleNV II J
+  glMakeTextureHandleResidentNV J
+  glMakeTextureHandleNonResidentNV J
+  glGetImageHandleNV IIZII J
+  glMakeImageHandleResidentNV JI
+  glMakeImageHandleNonResidentNV J
+  glUniformHandleui64NV IJ
+  glUniformHandleui64vNV IIJ
+  glProgramUniformHandleui64NV IIJ
+  glProgramUniformHandleui64vNV IIIJ
+  glIsTextureHandleResidentNV J Z
+  glIsImageHandleResidentNV J Z
+NVBlendEquationAdvanced
+  glBlendParameteriNV II
+  glBlendBarrierNV -
+NVConditionalRender
+  glBeginConditionalRenderNV II
+  glEndConditionalRenderNV -
+NVCopyImage
+  glCopyImageSubDataNV IIIIIIIIIIIIIII
+NVDepthBufferFloat
+  glDepthRangedNV DD
+  glClearDepthdNV D
+  glDepthBoundsdNV DD
+NVDrawTexture
+  glDrawTextureNV IIFFFFFFFFF
+NVEvaluators
+  glGetMapControlPointsNV IIIIIZJ
+  glMapControlPointsNV IIIIIIIZJ
+  glMapParameterfvNV IIJ
+  glMapParameterivNV IIJ
+  glGetMapParameterfvNV IIJ
+  glGetMapParameterivNV IIJ
+  glGetMapAttribParameterfvNV IIIJ
+  glGetMapAttribParameterivNV IIIJ
+  glEvalMapsNV II
+NVExplicitMultisample
+  glGetMultisamplefvNV IIJ
+  glSampleMaskIndexedNV II
+  glTexRenderbufferNV II
+NVFence
+  glGenFencesNV IJ
+  glDeleteFencesNV IJ
+  glSetFenceNV II
+  glTestFenceNV I Z
+  glFinishFenceNV I
+  glIsFenceNV I Z
+  glGetFenceivNV IIJ
+NVFragmentProgram
+  glProgramNamedParameter4fNV IIJFFFF
+  glProgramNamedParameter4dNV IIJDDDD
+  glGetProgramNamedParameterfvNV IIJJ
+  glGetProgramNamedParameterdvNV IIJJ
+NVFramebufferMultisampleCoverage
+  glRenderbufferStorageMultisampleCoverageNV IIIIII
+NVGeometryProgram4
+  glProgramVertexLimitNV II
+NVGpuProgram4
+  glProgramLocalParameterI4iNV IIIIII
+  glProgramLocalParameterI4ivNV IIJ
+  glProgramLocalParametersI4ivNV IIIJ
+  glProgramLocalParameterI4uiNV IIIIII
+  glProgramLocalParameterI4uivNV IIJ
+  glProgramLocalParametersI4uivNV IIIJ
+  glProgramEnvParameterI4iNV IIIIII
+  glProgramEnvParameterI4ivNV IIJ
+  glProgramEnvParametersI4ivNV IIIJ
+  glProgramEnvParameterI4uiNV IIIIII
+  glProgramEnvParameterI4uivNV IIJ
+  glProgramEnvParametersI4uivNV IIIJ
+  glGetProgramLocalParameterIivNV IIJ
+  glGetProgramLocalParameterIuivNV IIJ
+  glGetProgramEnvParameterIivNV IIJ
+  glGetProgramEnvParameterIuivNV IIJ
+NVGpuShader5
+  glUniform1i64NV IJ
+  glUniform2i64NV IJJ
+  glUniform3i64NV IJJJ
+  glUniform4i64NV IJJJJ
+  glUniform1i64vNV IIJ
+  glUniform2i64vNV IIJ
+  glUniform3i64vNV IIJ
+  glUniform4i64vNV IIJ
+  glUniform1ui64NV IJ
+  glUniform2ui64NV IJJ
+  glUniform3ui64NV IJJJ
+  glUniform4ui64NV IJJJJ
+  glUniform1ui64vNV IIJ
+  glUniform2ui64vNV IIJ
+  glUniform3ui64vNV IIJ
+  glUniform4ui64vNV IIJ
+  glGetUniformi64vNV IIJ
+  glGetUniformui64vNV IIJ
+  glProgramUniform1i64NV IIJ
+  glProgramUniform2i64NV IIJJ
+  glProgramUniform3i64NV IIJJJ
+  glProgramUniform4i64NV IIJJJJ
+  glProgramUniform1i64vNV IIIJ
+  glProgramUniform2i64vNV IIIJ
+  glProgramUniform3i64vNV IIIJ
+  glProgramUniform4i64vNV IIIJ
+  glProgramUniform1ui64NV IIJ
+  glProgramUniform2ui64NV IIJJ
+  glProgramUniform3ui64NV IIJJJ
+  glProgramUniform4ui64NV IIJJJJ
+  glProgramUniform1ui64vNV IIIJ
+  glProgramUniform2ui64vNV IIIJ
+  glProgramUniform3ui64vNV IIIJ
+  glProgramUniform4ui64vNV IIIJ
+NVHalfFloat
+  glVertex2hNV SS
+  glVertex3hNV SSS
+  glVertex4hNV SSSS
+  glNormal3hNV SSS
+  glColor3hNV SSS
+  glColor4hNV SSSS
+  glTexCoord1hNV S
+  glTexCoord2hNV SS
+  glTexCoord3hNV SSS
+  glTexCoord4hNV SSSS
+  glMultiTexCoord1hNV IS
+  glMultiTexCoord2hNV ISS
+  glMultiTexCoord3hNV ISSS
+  glMultiTexCoord4hNV ISSSS
+  glFogCoordhNV S
+  glSecondaryColor3hNV SSS
+  glVertexWeighthNV S
+  glVertexAttrib1hNV IS
+  glVertexAttrib2hNV ISS
+  glVertexAttrib3hNV ISSS
+  glVertexAttrib4hNV ISSSS
+  glVertexAttribs1hvNV IIJ
+  glVertexAttribs2hvNV IIJ
+  glVertexAttribs3hvNV IIJ
+  glVertexAttribs4hvNV IIJ
+NVOcclusionQuery
+  glGenOcclusionQueriesNV IJ
+  glDeleteOcclusionQueriesNV IJ
+  glIsOcclusionQueryNV I Z
+  glBeginOcclusionQueryNV I
+  glEndOcclusionQueryNV -
+  glGetOcclusionQueryuivNV IIJ
+  glGetOcclusionQueryivNV IIJ
+NVParameterBufferObject
+  glProgramBufferParametersfvNV IIIIJ
+  glProgramBufferParametersIivNV IIIIJ
+  glProgramBufferParametersIuivNV IIIIJ
+NVPathRendering
+  glPathCommandsNV IIJIIJ
+  glPathCoordsNV IIIJ
+  glPathSubCommandsNV IIIIJIIJ
+  glPathSubCoordsNV IIIIJ
+  glPathStringNV IIIJ
+  glPathGlyphsNV IIJIIIJIIF
+  glPathGlyphRangeNV IIJIIIIIF
+  glWeightPathsNV IIJJ
+  glCopyPathNV II
+  glInterpolatePathsNV IIIF
+  glTransformPathNV IIIJ
+  glPathParameterivNV IIJ
+  glPathParameteriNV III
+  glPathParameterfvNV IIJ
+  glPathParameterfNV IIF
+  glPathDashArrayNV IIJ
+  glGenPathsNV I I
+  glDeletePathsNV II
+  glIsPathNV I Z
+  glPathStencilFuncNV III
+  glStencilFillPathNV III
+  glStencilStrokePathNV III
+  glStencilFillPathInstancedNV IIJIIIIJ
+  glStencilStrokePathInstancedNV IIJIIIIJ
+  glPathCoverDepthFuncNV I
+  glPathColorGenNV IIIJ
+  glPathTexGenNV IIIJ
+  glPathFogGenNV I
+  glCoverFillPathNV II
+  glCoverStrokePathNV II
+  glCoverFillPathInstancedNV IIJIIIJ
+  glCoverStrokePathInstancedNV IIJIIIJ
+  glGetPathParameterivNV IIJ
+  glGetPathParameterfvNV IIJ
+  glGetPathCommandsNV IJ
+  glGetPathCoordsNV IJ
+  glGetPathDashArrayNV IJ
+  glGetPathMetricsNV IIIJIIJ
+  glGetPathMetricRangeNV IIIIJ
+  glGetPathSpacingNV IIIJIFFIJ
+  glGetPathColorGenivNV IIJ
+  glGetPathColorGenfvNV IIJ
+  glGetPathTexGenivNV IIJ
+  glGetPathTexGenfvNV IIJ
+  glIsPointInFillPathNV IIFF Z
+  glIsPointInStrokePathNV IFF Z
+  glGetPathLengthNV III F
+  glPointAlongPathNV IIIFJJJJ Z
+NVPixelDataRange
+  glPixelDataRangeNV IIJ
+  glFlushPixelDataRangeNV I
+NVPointSprite
+  glPointParameteriNV II
+  glPointParameterivNV IJ
+NVPresentVideo
+  glPresentFrameKeyedNV IJIIIIIIIII
+  glPresentFrameDualFillNV IJIIIIIIIIIII
+  glGetVideoivNV IIJ
+  glGetVideouivNV IIJ
+  glGetVideoi64vNV IIJ
+  glGetVideoui64vNV IIJ
+NVPrimitiveRestart
+  glPrimitiveRestartNV -
+  glPrimitiveRestartIndexNV I
+NVProgram
+  glLoadProgramNV IIIJ
+  glBindProgramNV II
+  glDeleteProgramsNV IJ
+  glGenProgramsNV IJ
+  glGetProgramivNV IIJ
+  glGetProgramStringNV IIJ
+  glIsProgramNV I Z
+  glAreProgramsResidentNV IJJ Z
+  glRequestResidentProgramsNV IJ
+NVRegisterCombiners
+  glCombinerParameterfNV IF
+  glCombinerParameterfvNV IJ
+  glCombinerParameteriNV II
+  glCombinerParameterivNV IJ
+  glCombinerInputNV IIIIII
+  glCombinerOutputNV IIIIIIIZZZ
+  glFinalCombinerInputNV IIII
+  glGetCombinerInputParameterfvNV IIIIJ
+  glGetCombinerInputParameterivNV IIIIJ
+  glGetCombinerOutputParameterfvNV IIIJ
+  glGetCombinerOutputParameterivNV IIIJ
+  glGetFinalCombinerInputParameterfvNV IIJ
+  glGetFinalCombinerInputParameterivNV IIJ
+NVRegisterCombiners2
+  glCombinerStageParameterfvNV IIJ
+  glGetCombinerStageParameterfvNV IIJ
+NVShaderBufferLoad
+  glMakeBufferResidentNV II
+  glMakeBufferNonResidentNV I
+  glIsBufferResidentNV I Z
+  glMakeNamedBufferResidentNV II
+  glMakeNamedBufferNonResidentNV I
+  glIsNamedBufferResidentNV I Z
+  glGetBufferParameterui64vNV IIJ
+  glGetNamedBufferParameterui64vNV IIJ
+  glGetIntegerui64vNV IJ
+  glUniformui64NV IJ
+  glUniformui64vNV IIJ
+  glProgramUniformui64NV IIJ
+  glProgramUniformui64vNV IIIJ
+NVTextureBarrier
+  glTextureBarrierNV -
+NVTextureMultisample
+  glTexImage2DMultisampleCoverageNV IIIIIIZ
+  glTexImage3DMultisampleCoverageNV IIIIIIIZ
+  glTextureImage2DMultisampleNV IIIIIIZ
+  glTextureImage3DMultisampleNV IIIIIIIZ
+  glTextureImage2DMultisampleCoverageNV IIIIIIIZ
+  glTextureImage3DMultisampleCoverageNV IIIIIIIIZ
+NVTransformFeedback
+  glBindBufferRangeNV IIIJJ
+  glBindBufferOffsetNV IIIJ
+  glBindBufferBaseNV III
+  glTransformFeedbackAttribsNV IJI
+  glTransformFeedbackVaryingsNV IIJI
+  glBeginTransformFeedbackNV I
+  glEndTransformFeedbackNV -
+  glGetVaryingLocationNV IJ I
+  glGetActiveVaryingNV IIIJJJJ
+  glActiveVaryingNV IJ
+  glGetTransformFeedbackVaryingNV IIJ
+NVTransformFeedback2
+  glBindTransformFeedbackNV II
+  glDeleteTransformFeedbacksNV IJ
+  glGenTransformFeedbacksNV IJ
+  glIsTransformFeedbackNV I Z
+  glPauseTransformFeedbackNV -
+  glResumeTransformFeedbackNV -
+  glDrawTransformFeedbackNV II
+NVVertexArrayRange
+  glVertexArrayRangeNV IJ
+  glFlushVertexArrayRangeNV -
+NVVertexAttribInteger64bit
+  glVertexAttribL1i64NV IJ
+  glVertexAttribL2i64NV IJJ
+  glVertexAttribL3i64NV IJJJ
+  glVertexAttribL4i64NV IJJJJ
+  glVertexAttribL1i64vNV IJ
+  glVertexAttribL2i64vNV IJ
+  glVertexAttribL3i64vNV IJ
+  glVertexAttribL4i64vNV IJ
+  glVertexAttribL1ui64NV IJ
+  glVertexAttribL2ui64NV IJJ
+  glVertexAttribL3ui64NV IJJJ
+  glVertexAttribL4ui64NV IJJJJ
+  glVertexAttribL1ui64vNV IJ
+  glVertexAttribL2ui64vNV IJ
+  glVertexAttribL3ui64vNV IJ
+  glVertexAttribL4ui64vNV IJ
+  glGetVertexAttribLi64vNV IIJ
+  glGetVertexAttribLui64vNV IIJ
+  glVertexAttribLFormatNV IIII
+NVVertexBufferUnifiedMemory
+  glBufferAddressRangeNV IIJJ
+  glVertexFormatNV III
+  glNormalFormatNV II
+  glColorFormatNV III
+  glIndexFormatNV II
+  glTexCoordFormatNV III
+  glEdgeFlagFormatNV I
+  glSecondaryColorFormatNV III
+  glFogCoordFormatNV II
+  glVertexAttribFormatNV IIIZI
+  glVertexAttribIFormatNV IIII
+  glGetIntegerui64i_vNV IIJ
+NVVertexProgram
+  glExecuteProgramNV IIJ
+  glGetProgramParameterfvNV IIIJ
+  glGetProgramParameterdvNV IIIJ
+  glGetTrackMatrixivNV IIIJ
+  glGetVertexAttribfvNV IIJ
+  glGetVertexAttribdvNV IIJ
+  glGetVertexAttribivNV IIJ
+  glGetVertexAttribPointervNV IIJ L
+  glProgramParameter4fNV IIFFFF
+  glProgramParameter4dNV IIDDDD
+  glProgramParameters4fvNV IIIJ
+  glProgramParameters4dvNV IIIJ
+  glTrackMatrixNV IIII
+  glVertexAttribPointerNV IIIIJ
+  glVertexAttribPointerNVBO IIIIJ
+  glVertexAttrib1sNV IS
+  glVertexAttrib1fNV IF
+  glVertexAttrib1dNV ID
+  glVertexAttrib2sNV ISS
+  glVertexAttrib2fNV IFF
+  glVertexAttrib2dNV IDD
+  glVertexAttrib3sNV ISSS
+  glVertexAttrib3fNV IFFF
+  glVertexAttrib3dNV IDDD
+  glVertexAttrib4sNV ISSSS
+  glVertexAttrib4fNV IFFFF
+  glVertexAttrib4dNV IDDDD
+  glVertexAttrib4ubNV IBBBB
+  glVertexAttribs1svNV IIJ
+  glVertexAttribs1fvNV IIJ
+  glVertexAttribs1dvNV IIJ
+  glVertexAttribs2svNV IIJ
+  glVertexAttribs2fvNV IIJ
+  glVertexAttribs2dvNV IIJ
+  glVertexAttribs3svNV IIJ
+  glVertexAttribs3fvNV IIJ
+  glVertexAttribs3dvNV IIJ
+  glVertexAttribs4svNV IIJ
+  glVertexAttribs4fvNV IIJ
+  glVertexAttribs4dvNV IIJ
+NVVideoCapture
+  glBeginVideoCaptureNV I
+  glBindVideoCaptureStreamBufferNV IIIJ
+  glBindVideoCaptureStreamTextureNV IIIII
+  glEndVideoCaptureNV I
+  glGetVideoCaptureivNV IIJ
+  glGetVideoCaptureStreamivNV IIIJ
+  glGetVideoCaptureStreamfvNV IIIJ
+  glGetVideoCaptureStreamdvNV IIIJ
+  glVideoCaptureNV IJJ I
+  glVideoCaptureStreamParameterivNV IIIJ
+  glVideoCaptureStreamParameterfvNV IIIJ
+  glVideoCaptureStreamParameterdvNV IIIJ

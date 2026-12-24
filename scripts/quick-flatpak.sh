@@ -18,13 +18,18 @@ flatpak run --share=network --filesystem="$root" \
     --cwd="$root" org.freedesktop.Sdk//26.08 -c '
         set -e
         PATH=/usr/lib/sdk/rust-stable/bin:$PATH
-        cargo build --release --locked -j 2 -p frogspawn -p frogspawn-box
+        cargo build --release --locked -j 2 -p frogspawn -p frogspawn-box -p frogspawn-lwjgl
         echo | cc -shared -x c -Wl,-soname,libglfw.so -o target/quick/libglfw.so -
         cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o target/quick/libglfw-frogspawn.so \
-            native/glfw.c -Ltarget/quick -lglfw'
+            native/glfw.c -Ltarget/quick -lglfw
+        cc -shared -fPIC -DPIC -O2 -Wall -o target/quick/libasound-frogspawn.so \
+            native/sound.c -lasound'
 install -m755 "$root/target/quick/release/frogspawn" "$made/files/bin/"
 install -m755 "$root/target/quick/release/frogspawn-box" "$made/files/libexec/"
-install -m755 "$root/target/quick/libglfw-frogspawn.so" "$made/files/lib/frogspawn/"
+install -m755 "$root/target/quick/release/liblwjgl.so" "$made/files/lib/frogspawn/"
+install -m755 "$root/target/quick/libglfw-frogspawn.so" "$root/target/quick/libasound-frogspawn.so" \
+    "$made/files/lib/frogspawn/"
+install -m644 "$root/native/sound.conf" "$made/files/lib/frogspawn/"
 cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
 flatpak build-export "$root/target/quick-repo" "$made" >/dev/null
 flatpak build-bundle "$root/target/quick-repo" "$root/target/quick.flatpak" $app

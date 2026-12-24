@@ -1,0 +1,122 @@
+# The functions of OpenAL that LWJGL 2.9.4 calls, by its class, taken from its jar.
+# Each has what it's given and what it gives back, as Java's letters: I J F D S
+# B Z, L for a buffer, T for text, - for nothing. A small letter is what it puts
+# where it's told to, rather than gives back. build.rs makes the code.
+AL10
+  alEnable I
+  alDisable I
+  alIsEnabled I Z
+  alGetBoolean I Z
+  alGetInteger I I
+  alGetFloat I F
+  alGetDouble I D
+  alGetIntegerv IJ
+  alGetFloatv IJ
+  alGetDoublev IJ
+  alGetString I T
+  alGetError - I
+  alListeneri II
+  alListenerf IF
+  alListenerfv IJ
+  alListener3f IFFF
+  alGetListeneri I i
+  alGetListenerf I f
+  alGetListenerfv IJ
+  alGenSources IJ
+  alDeleteSources IJ
+  alIsSource I Z
+  alSourcei III
+  alSourcef IIF
+  alSourcefv IIJ
+  alSource3f IIFFF
+  alGetSourcei II i
+  alGetSourcef II f
+  alGetSourcefv IIJ
+  alSourcePlayv IJ
+  alSourcePausev IJ
+  alSourceStopv IJ
+  alSourceRewindv IJ
+  alSourcePlay I
+  alSourcePause I
+  alSourceStop I
+  alSourceRewind I
+  alGenBuffers IJ
+  alDeleteBuffers IJ
+  alIsBuffer I Z
+  alBufferData IIJII
+  alGetBufferi II i
+  alGetBufferf II f
+  alSourceQueueBuffers IIJ
+  alSourceUnqueueBuffers IIJ
+  alDistanceModel I
+  alDopplerFactor F
+  alDopplerVelocity F
+AL11
+  alListener3i IIII
+  alGetListeneriv IJ
+  alSource3i IIIII
+  alSourceiv IIJ
+  alBufferf IIF
+  alBuffer3f IIFFF
+  alBufferfv IIJ
+  alBufferi III
+  alBuffer3i IIIII
+  alBufferiv IIJ
+  alGetBufferi II i
+  alGetBufferiv IIJ
+  alGetBufferf II f
+  alGetBufferfv IIJ
+  alSpeedOfSound F
+ALC10
+  alcGetIntegerv JIIJ
+  alcOpenDevice J J
+  alcCloseDevice J Z
+  alcCreateContext JJ J
+  alcProcessContext J
+  alcGetCurrentContext - J
+  alcGetContextsDevice J J
+  alcSuspendContext J
+  alcDestroyContext J
+  alcGetError J I
+  alcIsExtensionPresent JJ Z
+  alcGetEnumValue JJ I
+ALC11
+  alcCaptureOpenDevice JIII J
+  alcCaptureCloseDevice J Z
+  alcCaptureStart J
+  alcCaptureStop J
+  alcCaptureSamples JJI
+EFX10
+  alGenAuxiliaryEffectSlots IJ
+  alDeleteAuxiliaryEffectSlots IJ
+  alIsAuxiliaryEffectSlot I Z
+  alAuxiliaryEffectSloti III
+  alAuxiliaryEffectSlotiv IIJ
+  alAuxiliaryEffectSlotf IIF
+  alAuxiliaryEffectSlotfv IIJ
+  alGetAuxiliaryEffectSloti II i
+  alGetAuxiliaryEffectSlotiv IIJ
+  alGetAuxiliaryEffectSlotf II f
+  alGetAuxiliaryEffectSlotfv IIJ
+  alGenEffects IJ
+  alDeleteEffects IJ
+  alIsEffect I Z
+  alEffecti III
+  alEffectiv IIJ
+  alEffectf IIF
+  alEffectfv IIJ
+  alGetEffecti II i
+  alGetEffectiv IIJ
+  alGetEffectf II f
+  alGetEffectfv IIJ
+  alGenFilters IJ
+  alDeleteFilters IJ
+  alIsFilter I Z
+  alFilteri III
+  alFilteriv IIJ
+  alFilterf IIF
+  alFilterfv IIJ
+  alGetFilteri II i
+  alGetFilteriv IIJ
+  alGetFilterf II f
+  alGetFilterfv IIJ

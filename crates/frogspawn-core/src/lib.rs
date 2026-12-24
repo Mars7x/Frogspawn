@@ -32,6 +32,7 @@ pub mod loader;
 pub mod modrinth;
 pub mod mods;
 pub mod nbt;
+pub mod old;
 pub mod packs;
 pub mod pictures;
 pub mod plan;

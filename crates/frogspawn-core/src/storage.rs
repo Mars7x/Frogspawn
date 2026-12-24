@@ -2,7 +2,7 @@
 
 use crate::installation::Installation;
 use crate::loader;
-use crate::plan::assets;
+use crate::plan::AssetIndex;
 use crate::prepare::kept;
 use crate::store::{Store, inside};
 use crate::version::Version;
@@ -97,13 +97,16 @@ fn unused(store: &Store, all: &[Installation]) -> Vec<PathBuf> {
     for version in &known {
         let name = format!("{}.json", version.asset_index.id);
         let list = inside(&name).and_then(|name| Ok(std::fs::read(indexes.join(name))?));
-        let Ok(files) = list.and_then(|list| assets(&list, store)) else {
+        let Ok(files) = list.and_then(|list| AssetIndex::read(&list)?.files(store)) else {
             return gone;
         };
         used.extend(files.into_iter().map(|file| file.path));
         names.insert(name);
     }
     gone.extend(others(&indexes, |name| names.contains(name)));
+    // The same again, by name: see `old.rs`.
+    let by_name = store.assets().join("virtual");
+    gone.extend(others(&by_name, |id| names.contains(&format!("{id}.json"))));
     for folder in others(&store.assets().join("objects"), |_| false) {
         gone.extend(
             others(&folder, |_| false)

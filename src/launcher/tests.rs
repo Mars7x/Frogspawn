@@ -268,7 +268,7 @@ fn someone_signs_in(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
-fn the_first_page_leads_into_the_game(cx: &mut TestAppContext) {
+fn the_first_page_leads_to_the_main_one(cx: &mut TestAppContext) {
     let mut tried = open_in(tempfile::tempdir().unwrap(), cx);
     tried.hear(News::Versions(Ok(vec!["26w51a".into(), "26.4.1".into()])));
     tried.choose("Sign in with Microsoft");
@@ -286,11 +286,8 @@ fn the_first_page_leads_into_the_game(cx: &mut TestAppContext) {
         .update(|_, cx| progress.read(cx).signs.clone().unwrap());
     let done = Step::Done(Ok(player()));
     tried.hear(News::SignIn(progress, done));
-    assert!(tried.has(|launcher| launcher.is_first() && launcher.all.is_empty()));
-    tried.choose("Play");
-    let made = tried.has(|launcher| launcher.all[0].clone());
-    assert_eq!(made.version, "26.4.1");
-    assert!(tried.has(|launcher| launcher.plays(&made.id) && !launcher.is_first()));
+    tried.choose("New installation");
+    assert!(tried.has(|launcher| matches!(launcher.open, Some(Open::Add))));
 }
 
 #[skaera::test]
@@ -637,4 +634,30 @@ fn what_a_friend_sent_is_opened(cx: &mut TestAppContext) {
     let rest = std::iter::from_fn(|| tried.asked.try_recv().ok())
         .any(|ask| matches!(ask, Ask::Pack(_, Wanted::Rest(rest), _) if rest.id == one.id));
     assert!(rest && tried.has(|launcher| launcher.game.is_none()));
+}
+
+#[skaera::test]
+fn the_microphone_is_asked_for(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    while tried.asked.try_recv().is_ok() {}
+    tried
+        .launcher
+        .update_in(tried.window, |launcher, window, cx| {
+            launcher.play(&id, window, cx);
+        });
+    let hears = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|asked| match asked {
+        Ask::Play { hears, .. } => Some(hears),
+        _ => None,
+    });
+    let hears = hears.expect("it wasn’t played");
+    tried.hear(News::WantsToHear);
+    // Keys meant for the game don't let it.
+    tried.press("enter");
+    assert!(tried.has(|launcher| launcher.open.is_none() && !launcher.all[0].hears));
+    tried.hear(News::WantsToHear);
+    tried.choose("Allow");
+    assert!(hears.load(Ordering::Relaxed));
+    assert!(tried.has(|launcher| launcher.all[0].hears));
 }

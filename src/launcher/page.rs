@@ -6,7 +6,7 @@ use skaera::widgets::navigation::back_button;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, Adjustment, HeaderBar, InlineViewSwitcher, NavigationPage, PreferencesGroup, Scale,
-    Style, ViewSwitcherItem,
+    Style, SwitchRow, ViewSwitcherItem,
 };
 use skaera::{Context, FontWeight, Window, div, prelude::*, px};
 
@@ -99,11 +99,19 @@ impl Launcher {
                     ),
             )
             .build(style);
+        let hears = SwitchRow::new("hears", "Microphone", one.hears).on_toggle(cx.listener({
+            let id = id.clone();
+            move |launcher, on: &bool, _, cx| {
+                launcher.let_hear(&id, *on, cx);
+                cx.notify();
+            }
+        }));
         let settings = PreferencesGroup::new()
             .row(name)
             .row(version)
             .rows(loader)
-            .row(memory);
+            .row(memory)
+            .row(hears.build(style));
         // Not while it's open: its files are in use.
         let delete = (!self.plays(&id)).then(|| {
             self.deleting(

@@ -14,7 +14,9 @@ command: frogspawn
 finish-args:
   - --socket=wayland
   - --device=dri
-  - --socket=pulseaudio
+  # Sound, by PipeWire alone. Games don't get this: they have a line of their
+  # own to Frogspawn (crates/frogspawn-sound).
+  - --filesystem=xdg-run/pipewire-0
   # Downloads, and playing with others.
   - --share=network
 
@@ -28,15 +30,21 @@ modules:
         CARGO_NET_OFFLINE: 'true'
     build-commands:
       # Two at a time, to be kind to a laptop's memory.
-      - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box
+      - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box -p frogspawn-lwjgl
       - install -Dm755 -t /app/bin target/release/frogspawn
       - install -Dm755 -t /app/libexec target/release/frogspawn-box
+      - install -Dm755 -t /app/lib/frogspawn target/release/liblwjgl.so
       # Linked to a stand-in with GLFW's name: the real one is the game's own.
       - |
         echo | cc -shared -x c -Wl,-soname,libglfw.so -o libglfw.so -
         cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o libglfw-frogspawn.so native/glfw.c -L. -lglfw
         install -Dm755 -t /app/lib/frogspawn libglfw-frogspawn.so
         rm libglfw.so libglfw-frogspawn.so
+      - |
+        cc -shared -fPIC -DPIC -O2 -Wall -o libasound-frogspawn.so native/sound.c -lasound
+        install -Dm755 -t /app/lib/frogspawn libasound-frogspawn.so
+        install -Dm644 -t /app/lib/frogspawn native/sound.conf
+        rm libasound-frogspawn.so
       - install -Dm644 -t /app/share/frogspawn/blocks data/blocks/*
       - install -Dm644 -t /app/share/applications data/io.github.Mars7x.Frogspawn.desktop
       - install -Dm644 -t /app/share/metainfo data/io.github.Mars7x.Frogspawn.metainfo.xml

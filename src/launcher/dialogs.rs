@@ -295,6 +295,34 @@ impl Launcher {
                 cx,
                 |launcher, _, _| launcher.kill_game(),
             ),
+            Open::Hears => {
+                let game = self.game.as_ref().and_then(|game| self.one(&game.id));
+                let (id, name) = game
+                    .map(|one| (one.id.clone(), one.name.clone()))
+                    .unwrap_or_default();
+                let answer = cx.listener(move |launcher, yes: &bool, _, cx| {
+                    launcher.close_dialog();
+                    if *yes {
+                        launcher.let_hear(&id, true, cx);
+                    }
+                    cx.notify();
+                });
+                AlertDialog::new("hears", format!("Let “{name}” use your microphone?"))
+                    .body("One of its mods wants to listen.")
+                    .response("no", "Don’t allow", ResponseAppearance::Default)
+                    .response("yes", "Allow", ResponseAppearance::Suggested)
+                    .close_response("no")
+                    // It comes up in the middle of a game, where Enter was
+                    // meant for that.
+                    .default_response("no")
+                    .focus_ring(&self.ring)
+                    .phase(phase)
+                    .on_response(move |response, window, cx| {
+                        answer(&(response.as_ref() == "yes"), window, cx);
+                    })
+                    .on_close(close)
+                    .into_any_element()
+            }
             Open::Leave => self.question(
                 "leave",
                 "Close the game too?".to_owned(),

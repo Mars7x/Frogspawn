@@ -5,6 +5,8 @@
 | `crates/frogspawn-core` | Versions, downloads, Java, installations, and the command that starts a game |
 | `crates/frogspawn-stage` | The small Wayland server a game draws to |
 | `crates/frogspawn-box` | The first program in a game's sandbox. It closes the last way out, then starts Java |
+| `crates/frogspawn-lwjgl` | The native half of LWJGL 2, for Minecraft 1.12.2 and older |
+| `native/lwjgl2` | The Java classes that go with it |
 | `native/glfw.c` | Stands in front of GLFW, for the few things that differ inside our window |
 | `src` | The window |
 
@@ -51,13 +53,25 @@ the Flatpak portal:
 
 - It can change its own installation's folder and read `shared/`. It sees no other
   installation, no settings and no account.
-- It has the graphics card, sound and the internet.
+- It has the graphics card and the internet.
 - It has no display but the connection it's given to our own, so it can't see other
   windows, read the clipboard or listen to the keyboard. There is no X11.
 - `frogspawn-box` uses Landlock to keep it from sockets that have no file, such as
   X11's.
 
-Sharing sound shares the microphone too, as in every Flatpak app that plays sound.
+## Sound
+
+PipeWire's socket would let a game hear and see far more than itself: a Flatpak app that
+says it manages sound is given everything, the camera and the screen among it. So only
+Frogspawn has that socket, and a game has a line to Frogspawn (`crates/frogspawn-sound`).
+
+- To the game the line is a sound device of ALSA's (`native/sound.c`), which OpenAL and
+  Java both find by themselves, in every version. The two sides share memory that the game
+  can't make smaller, and nothing it writes there is relied on.
+- Frogspawn plays what comes with PipeWire. There's no PulseAudio anywhere.
+- A game that opens the microphone hears silence, and Frogspawn asks whoever plays. Once
+  allowed it hears, without starting again. The answer is kept for that installation, and
+  can be changed on its page.
 
 ## Libraries with security holes
 
@@ -69,3 +83,21 @@ a mod that needs the old library wins, and the sandbox contains it.
 
 A game's pictures go from its graphics memory to the window without being copied.
 LWJGL 3.3.0 to 3.3.5 are replaced with 3.3.6, whose GLFW works on Wayland.
+
+Minecraft 1.12.2 and older use LWJGL 2, whose window needs X11 and which was never
+made for ARM. Mods use its Java half, so that stays as it is but for the few classes
+that make the window, in `native/lwjgl2`. Its native half is `crates/frogspawn-lwjgl`:
+the same GLFW for the window, and OpenGL and OpenAL passed on as they are, from lists
+of their functions. `old.rs` puts them together when such a version is made ready.
+
+Versions before 1.6 also want one of AWT's windows round theirs, and AWT needs X11
+too. `native/lwjgl2/frogspawn` has an AWT whose windows are never seen.
+
+The Java classes are kept compiled, in `lwjgl2.jar`, so that building Frogspawn takes
+no Java. After changing one, run `native/lwjgl2/build.sh`.
+
+## Pictures of worlds
+
+A world's picture is drawn from its save (`pictures/`): the land where the player was
+last, the buildings and animals near it, the time and the weather. All of it is shapes
+of our own, with none of Minecraft's pictures.

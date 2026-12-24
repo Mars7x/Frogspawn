@@ -1,0 +1,333 @@
+//! The window, the keyboard and the mouse, by GLFW. `LinuxDisplay.java` has
+//! the other half: it takes what happened from [`EVENTS`] and says it the way
+//! LWJGL 2 did.
+
+use crate::java::{self, Env, Object};
+use std::collections::VecDeque;
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::os::unix::ffi::OsStringExt;
+use std::sync::{Mutex, OnceLock};
+
+/// What happened, till Java asks: a kind, and what's told of it. The kinds
+/// are the ones in `LinuxDisplay.java`.
+static EVENTS: Mutex<VecDeque<[i64; 4]>> = Mutex::new(VecDeque::new());
+/// More than this and the game isn't listening.
+const MOST: usize = 4096;
+
+fn happened(kind: i64, told: [i64; 3]) {
+    let mut events = EVENTS.lock().unwrap_or_else(|broken| broken.into_inner());
+    if events.len() < MOST {
+        events.push_back([kind, told[0], told[1], told[2]]);
+    }
+}
+
+type Window = *mut c_void;
+
+/// GLFW with Frogspawn's own part in front (`native/glfw.c`), where the
+/// launcher says it is.
+fn library() -> usize {
+    static OPENED: OnceLock<usize> = OnceLock::new();
+    *OPENED.get_or_init(|| {
+        let path = std::env::var_os("FROGSPAWN_GLFW").unwrap_or_default();
+        let path = std::ffi::CString::new(path.into_vec()).unwrap_or_default();
+        unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) as usize }
+    })
+}
+
+/// Where GLFW's function `name` is. There's always one: `nInit` fails
+/// without GLFW, before anything else is called.
+fn find(name: &CStr) -> *mut c_void {
+    let found = unsafe { libc::dlsym(library() as *mut c_void, name.as_ptr()) };
+    assert!(!found.is_null(), "GLFW has no {name:?}");
+    found
+}
+
+macro_rules! glfw {
+    ($name:literal, fn($($kind:ty),*) $(-> $back:ty)?) => {{
+        static AT: OnceLock<usize> = OnceLock::new();
+        let at = *AT.get_or_init(|| find($name) as usize);
+        std::mem::transmute::<usize, unsafe extern "C" fn($($kind),*) $(-> $back)?>(at)
+    }};
+}
+
+const VISIBLE: c_int = 0x20004;
+const DEPTH_BITS: c_int = 0x21005;
+const STENCIL_BITS: c_int = 0x21006;
+const CURSOR: c_int = 0x33001;
+const CURSOR_NORMAL: c_int = 0x34001;
+const CURSOR_HELD: c_int = 0x34003;
+
+extern "C" fn failed(code: c_int, why: *const c_char) {
+    let why = unsafe { CStr::from_ptr(why) }.to_string_lossy();
+    eprintln!("GLFW {code}: {why}");
+}
+extern "C" fn sized(_: Window, width: c_int, height: c_int) {
+    happened(1, [width.into(), height.into(), 0]);
+}
+extern "C" fn focused(_: Window, focused: c_int) {
+    happened(2, [focused.into(), 0, 0]);
+}
+extern "C" fn closed(_: Window) {
+    happened(3, [0; 3]);
+}
+extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int) {
+    happened(4, [number.into(), action.into(), held.into()]);
+}
+extern "C" fn letter(_: Window, letter: c_uint) {
+    happened(5, [letter.into(), 0, 0]);
+}
+extern "C" fn moved(_: Window, x: f64, y: f64) {
+    happened(6, [x.to_bits() as i64, y.to_bits() as i64, 0]);
+}
+extern "C" fn button(_: Window, button: c_int, action: c_int, _: c_int) {
+    happened(7, [button.into(), action.into(), 0]);
+}
+extern "C" fn scrolled(_: Window, x: f64, y: f64) {
+    happened(8, [x.to_bits() as i64, y.to_bits() as i64, 0]);
+}
+extern "C" fn entered(_: Window, inside: c_int) {
+    happened(9, [inside.into(), 0, 0]);
+}
+
+/// A window that shares what's drawn with `other`, seen or not.
+unsafe fn open(width: i32, height: i32, title: &CStr, other: Window, seen: bool) -> Window {
+    type Open = unsafe extern "C" fn(c_int, c_int, *const c_char, *mut c_void, Window) -> Window;
+    unsafe {
+        let hint = glfw!(c"glfwWindowHint", fn(c_int, c_int));
+        hint(VISIBLE, seen.into());
+        hint(DEPTH_BITS, 24);
+        hint(STENCIL_BITS, 8);
+        let open: Open = std::mem::transmute(find(c"glfwCreateWindow"));
+        open(width, height, title.as_ptr(), std::ptr::null_mut(), other)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nInit(env: Env, _: Object) {
+    unsafe {
+        if library() == 0 {
+            return java::fail(env, c"There’s no GLFW");
+        }
+        glfw!(
+            c"glfwSetErrorCallback",
+            fn(extern "C" fn(c_int, *const c_char)) -> usize
+        )(failed);
+        if glfw!(c"glfwInit", fn() -> c_int)() == 0 {
+            java::fail(env, c"There’s no display");
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nWindow(
+    env: Env,
+    _: Object,
+    width: i32,
+    height: i32,
+    title: Object,
+) -> i64 {
+    macro_rules! listen {
+        ($($name:literal $to:ident($($kind:ty),*);)*) => {
+            |window: Window| { $(
+                glfw!($name, fn(Window, extern "C" fn(Window, $($kind),*)) -> usize)(window, $to);
+            )* }
+        };
+    }
+    unsafe {
+        let window = java::read(env, title, |title| {
+            open(width, height, title, std::ptr::null_mut(), true)
+        });
+        if window.is_null() {
+            return 0;
+        }
+        let listen = listen! {
+            c"glfwSetFramebufferSizeCallback" sized(c_int, c_int);
+            c"glfwSetWindowFocusCallback" focused(c_int);
+            c"glfwSetWindowCloseCallback" closed();
+            c"glfwSetKeyCallback" key(c_int, c_int, c_int, c_int);
+            c"glfwSetCharCallback" letter(c_uint);
+            c"glfwSetCursorPosCallback" moved(f64, f64);
+            c"glfwSetMouseButtonCallback" button(c_int, c_int, c_int);
+            c"glfwSetScrollCallback" scrolled(f64, f64);
+            c"glfwSetCursorEnterCallback" entered(c_int);
+        };
+        listen(window);
+        // The size it was really given.
+        glfw!(c"glfwPollEvents", fn())();
+        window as i64
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nShared(
+    _: Env,
+    _: Object,
+    other: i64,
+) -> i64 {
+    unsafe { open(16, 16, c"", other as Window, false) as i64 }
+}
+
+macro_rules! passed_on {
+    ($($java:ident $name:literal;)*) => { $(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $java(_: Env, _: Object, window: i64) {
+            unsafe { glfw!($name, fn(Window))(window as Window) }
+        }
+    )* };
+}
+passed_on! {
+    Java_org_lwjgl_opengl_LinuxDisplay_nDestroy c"glfwDestroyWindow";
+    Java_org_lwjgl_opengl_LinuxDisplay_nSwap c"glfwSwapBuffers";
+    Java_org_lwjgl_opengl_LinuxDisplay_nCurrent c"glfwMakeContextCurrent";
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nIsCurrent(
+    _: Env,
+    _: Object,
+    window: i64,
+) -> u8 {
+    let current = unsafe { glfw!(c"glfwGetCurrentContext", fn() -> Window)() };
+    (current as i64 == window).into()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nInterval(
+    _: Env,
+    _: Object,
+    pictures: i32,
+) {
+    unsafe { glfw!(c"glfwSwapInterval", fn(c_int))(pictures) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nTitle(
+    env: Env,
+    _: Object,
+    window: i64,
+    title: Object,
+) {
+    unsafe {
+        java::read(env, title, |title| {
+            glfw!(c"glfwSetWindowTitle", fn(Window, *const c_char))(
+                window as Window,
+                title.as_ptr(),
+            )
+        })
+    }
+}
+
+/// Holds the pointer, to look around, or lets it go.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nGrab(
+    _: Env,
+    _: Object,
+    window: i64,
+    held: u8,
+) {
+    let how = match held {
+        0 => CURSOR_NORMAL,
+        _ => CURSOR_HELD,
+    };
+    unsafe {
+        glfw!(c"glfwSetInputMode", fn(Window, c_int, c_int))(window as Window, CURSOR, how);
+    }
+}
+
+/// The width, above the height.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nSize(
+    _: Env,
+    _: Object,
+    window: i64,
+) -> i64 {
+    let (mut width, mut height) = (0, 0);
+    unsafe {
+        glfw!(
+            c"glfwGetFramebufferSize",
+            fn(Window, *mut c_int, *mut c_int)
+        )(window as Window, &mut width, &mut height);
+    }
+    i64::from(width) << 32 | i64::from(height)
+}
+
+/// Fills `into` with what happened since the last time, four numbers each.
+/// Returns how many.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nPoll(
+    env: Env,
+    _: Object,
+    into: Object,
+) -> i32 {
+    unsafe {
+        glfw!(c"glfwPollEvents", fn())();
+        let room = java::length(env, into) / 4;
+        let mut events = EVENTS.lock().unwrap_or_else(|broken| broken.into_inner());
+        let count = events.len().min(room);
+        let told: Vec<i64> = events.drain(..count).flatten().collect();
+        java::fill(env, into, &told);
+        count as i32
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_GLContext_ngetFunctionAddress(
+    _: Env,
+    _: Object,
+    name: isize,
+) -> i64 {
+    unsafe {
+        glfw!(c"glfwGetProcAddress", fn(*const c_char) -> *mut c_void)(name as *const c_char) as i64
+    }
+}
+
+/// What LWJGL asks of its native half before anything else.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_lwjgl_DefaultSysImplementation_getJNIVersion(
+    _: Env,
+    _: Object,
+) -> i32 {
+    19
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_lwjgl_DefaultSysImplementation_getPointerSize(
+    _: Env,
+    _: Object,
+) -> i32 {
+    size_of::<usize>() as i32
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_lwjgl_DefaultSysImplementation_setDebug(_: Env, _: Object, _: u8) {}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_lwjgl_opengl_GLContext_nLoadOpenGLLibrary(_: Env, _: Object) {}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_lwjgl_opengl_GLContext_nUnloadOpenGLLibrary(_: Env, _: Object) {}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_lwjgl_opengl_GLContext_resetNativeStubs(
+    _: Env,
+    _: Object,
+    _: Object,
+) {
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_BufferUtils_zeroBuffer0(
+    env: Env,
+    _: Object,
+    buffer: Object,
+    from: i64,
+    size: i64,
+) {
+    unsafe {
+        let at = java::address(env, buffer) as *mut u8;
+        at.add(from as usize).write_bytes(0, size as usize);
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_BufferUtils_getBufferAddress(
+    env: Env,
+    _: Object,
+    buffer: Object,
+) -> i64 {
+    unsafe { java::address(env, buffer) as i64 }
+}
