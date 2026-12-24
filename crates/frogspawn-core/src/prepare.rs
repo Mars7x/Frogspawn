@@ -3,10 +3,10 @@
 
 use crate::fetch::{Fetcher, File, Progress};
 use crate::loader::{self, Loader, Profile, Run};
-use crate::plan::{Plan, assets, plan};
+use crate::plan::{AssetIndex, Plan, plan};
 use crate::store::{Store, inside};
 use crate::version::{MANIFEST, Manifest, Version};
-use crate::{Arch, Error, Result, java};
+use crate::{Arch, Error, Result, java, old};
 use std::path::{Path, PathBuf};
 
 /// A version that's ready.
@@ -18,6 +18,8 @@ pub struct Ready {
     pub loader: Option<Profile>,
     /// The folder with the game's window library, where it's GLFW.
     pub glfw: Option<PathBuf>,
+    /// What it plays and says, by name.
+    pub assets: AssetIndex,
 }
 
 /// Mojang's list of versions: the newest, or the last one seen when there's
@@ -55,7 +57,8 @@ pub fn prepare(
         .assets()
         .join("indexes")
         .join(inside(&format!("{}.json", index.id))?);
-    let mut files = assets(&fetcher.kept(&index.url, &index.sha1, &list)?, store)?;
+    let assets = AssetIndex::read(&fetcher.kept(&index.url, &index.sha1, &list)?)?;
+    let mut files = assets.files(store)?;
     files.extend(plan.files.iter().cloned());
 
     let major = version.java();
@@ -76,6 +79,11 @@ pub fn prepare(
         files.and(java)
     })?;
 
+    old::prepare(store, &plan)?;
+    if assets.by_name && !assets.map_to_resources {
+        let to = old::named_assets(store, &assets, &index.id, Path::new(""));
+        old::name_assets(store, &assets, &to)?;
+    }
     if let Some(loader) = loader {
         loader::install(fetcher, store, loader, &version, progress, run)?;
     }
@@ -89,6 +97,7 @@ pub fn prepare(
         plan,
         loader: profile,
         glfw,
+        assets,
     })
 }
 
@@ -101,7 +110,7 @@ pub fn opens_worlds(store: &Store, id: &str) -> bool {
 /// The description of the version called `id`, if it's here.
 pub(crate) fn kept(store: &Store, id: &str) -> Option<Version> {
     inside(id).ok()?;
-    read(&std::fs::read(store.version(id).join("version.json")).ok()?).ok()
+    Version::read(&std::fs::read(store.version(id).join("version.json")).ok()?).ok()
 }
 
 /// The files still to download for `id`, for tests and for "how much is it".
@@ -129,7 +138,7 @@ fn describe(fetcher: &Fetcher, store: &Store, id: &str) -> Result<Version> {
             fetcher.kept(&listed.url, &listed.sha1, &path)?
         }
     };
-    let version: Version = read(&bytes)?;
+    let version = Version::read(&bytes).map_err(|error| Error::Unknown(error.to_string()))?;
     match version.id == id {
         true => Ok(version),
         false => Err(Error::Unknown(format!("{id} calls itself {}", version.id))),

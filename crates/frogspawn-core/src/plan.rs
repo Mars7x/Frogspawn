@@ -8,7 +8,7 @@ use crate::fetch::{Check, File};
 use crate::loader::Profile;
 use crate::store::{Store, inside};
 use crate::version::{Download, Version, allowed};
-use crate::{Arch, Error, Result};
+use crate::{Arch, Error, Result, old};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -51,6 +51,8 @@ pub struct Plan {
     pub classpath: Vec<PathBuf>,
     /// The jar the game's window library is in, where it's GLFW.
     pub glfw: Option<PathBuf>,
+    /// Whether it's from before 1.13: see `old.rs`.
+    pub old: bool,
 }
 
 /// A library's name in Maven: `group:artifact:version[:classifier][@ends]`.
@@ -128,13 +130,14 @@ pub fn plan(
         patchy.is_some_and(|version| version.starts_with("1."))
     });
     let mut glfw = None;
+    let old = version.libraries.iter().any(|one| old::is_lwjgl(&one.name));
     let mut seen = HashSet::new();
     let native = match arch {
         Arch::X86_64 => "natives-linux",
         Arch::Aarch64 => "natives-linux-arm64",
     };
     for library in &version.libraries {
-        if !allowed(&library.rules) {
+        if !allowed(&library.rules) || old::is_lwjgl(&library.name) {
             continue;
         }
         let Some(artifact) = &library.downloads.artifact else {
@@ -159,13 +162,7 @@ pub fn plan(
             let file = if wanted == name {
                 from_mojang(artifact, store.libraries().join(inside(&artifact.path)?))
             } else {
-                let path = wanted.path();
-                File {
-                    url: format!("{MAVEN}/{path}"),
-                    path: store.libraries().join(inside(&path)?),
-                    check: Check::Beside,
-                    size: None,
-                }
+                from_maven(&wanted, store)?
             };
             if wanted.artifact == "lwjgl-glfw" && wanted.classifier.as_deref() == Some(native) {
                 glfw = Some(file.path.clone());
@@ -173,6 +170,15 @@ pub fn plan(
             classpath.push(file.path.clone());
             files.push(file);
         }
+    }
+    if old {
+        let [lwjgl, util] = old::lwjgl(store);
+        classpath.extend([old::joined(store), util.path.clone()]);
+        // The one window library there is for all of them.
+        let name = Name::parse(&format!("org.lwjgl:lwjgl-glfw:{WINDOW}:{native}"))?;
+        let window = from_maven(&name, store)?;
+        glfw = Some(window.path.clone());
+        files.extend([lwjgl, util, window]);
     }
     let client = version
         .downloads
@@ -182,7 +188,9 @@ pub fn plan(
     let jar = store.version(&version.id).join("client.jar");
     files.push(from_mojang(client, jar.clone()));
     classpath.push(jar);
-    if let Some(logging) = version.logging.get("client") {
+    if let Some(logging) = version.logging.get("client")
+        && !old
+    {
         files.push(from_mojang(
             &logging.file,
             log_settings(&logging.file, store)?,
@@ -192,12 +200,23 @@ pub fn plan(
         files,
         classpath,
         glfw,
+        old,
     })
 }
 
 /// Where a version's logging settings are kept.
 pub fn log_settings(file: &Download, store: &Store) -> Result<PathBuf> {
     Ok(store.shared().join("logging").join(inside(&file.id)?))
+}
+
+fn from_maven(name: &Name, store: &Store) -> Result<File> {
+    let path = name.path();
+    Ok(File {
+        url: format!("{MAVEN}/{path}"),
+        path: store.libraries().join(inside(&path)?),
+        check: Check::Beside,
+        size: None,
+    })
 }
 
 fn from_mojang(download: &Download, path: PathBuf) -> File {
@@ -286,40 +305,56 @@ fn number(version: &str) -> [u32; 3] {
     [(); 3].map(|()| parts.next().unwrap_or(0))
 }
 
-#[derive(Deserialize)]
-struct AssetIndex {
-    objects: HashMap<String, Asset>,
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct AssetIndex {
+    pub(crate) objects: HashMap<String, Asset>,
+    /// Whether the game looks for them by name.
+    #[serde(default, rename = "virtual")]
+    pub(crate) by_name: bool,
+    /// Whether it does so in its own folder.
+    #[serde(default)]
+    pub(crate) map_to_resources: bool,
 }
 
-#[derive(Deserialize)]
-struct Asset {
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Asset {
     hash: String,
-    size: u64,
+    pub(crate) size: u64,
 }
 
-/// The sounds, languages and so on that an asset index lists.
-pub fn assets(index: &[u8], store: &Store) -> Result<Vec<File>> {
-    let index: AssetIndex =
-        serde_json::from_slice(index).map_err(|error| Error::Unknown(error.to_string()))?;
-    let folder = store.assets().join("objects");
-    let mut seen = HashSet::new();
-    let mut files = Vec::with_capacity(index.objects.len());
-    for asset in index.objects.into_values() {
-        let hash = asset.hash;
-        if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(Error::Unknown(format!("the asset “{hash}”")));
-        }
-        if seen.insert(hash.clone()) {
-            let path = format!("{}/{hash}", &hash[..2]);
-            files.push(File {
-                url: format!("{ASSETS}/{path}"),
-                path: folder.join(path),
-                check: Check::Sha1(hash),
-                size: Some(asset.size),
-            });
-        }
+impl Asset {
+    /// Where it's kept, once [`AssetIndex::files`] has looked at its sum.
+    pub(crate) fn path(&self, store: &Store) -> PathBuf {
+        let objects = store.assets().join("objects");
+        objects.join(&self.hash[..2]).join(&self.hash)
     }
-    Ok(files)
+}
+
+impl AssetIndex {
+    pub fn read(index: &[u8]) -> Result<AssetIndex> {
+        serde_json::from_slice(index).map_err(|error| Error::Unknown(error.to_string()))
+    }
+
+    /// The sounds, languages and so on that it lists.
+    pub fn files(&self, store: &Store) -> Result<Vec<File>> {
+        let mut seen = HashSet::new();
+        let mut files = Vec::with_capacity(self.objects.len());
+        for asset in self.objects.values() {
+            let hash = &asset.hash;
+            if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(Error::Unknown(format!("the asset “{hash}”")));
+            }
+            if seen.insert(hash) {
+                files.push(File {
+                    url: format!("{ASSETS}/{}/{hash}", &hash[..2]),
+                    path: asset.path(store),
+                    check: Check::Sha1(hash.clone()),
+                    size: Some(asset.size),
+                });
+            }
+        }
+        Ok(files)
+    }
 }
 
 #[cfg(test)]
@@ -402,6 +437,35 @@ mod tests {
     }
 
     #[test]
+    fn the_oldest_get_our_window() {
+        let version = Version::read(
+            br#"{"id":"1.8.9","type":"release","mainClass":"a","minecraftArguments":"a",
+            "assetIndex":{"id":"1.8","sha1":"","size":1,"url":""},
+            "downloads":{"client":{"sha1":"","size":1,"url":""}},"libraries":[
+            {"name":"org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+             "downloads":{"artifact":{"path":"theirs","sha1":"","size":1,"url":""}}},
+            {"name":"org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209","natives":{"linux":"natives-linux"}},
+            {"name":"org.apache.logging.log4j:log4j-core:2.0-beta9",
+             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}}],
+            "logging":{"client":{"argument":"-D${path}","file":{"id":"client-1.7.xml","sha1":"","size":1,"url":""}}}}"#,
+        )
+        .unwrap();
+        let store = Store::new("/s");
+        let made = plan(&version, None, &store, Arch::Aarch64).unwrap();
+        let name = |path: &PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
+        let jars: Vec<_> = made.classpath.iter().map(name).collect();
+        assert_eq!(jars[0], "log4j-core-2.17.2.jar");
+        assert!(jars[1].starts_with("lwjgl-") && jars[1] != jars[2]);
+        assert_eq!((jars.len(), jars[3].as_str()), (4, "client.jar"));
+        let files: Vec<_> = made.files.iter().map(|file| name(&file.path)).collect();
+        assert!(files.contains(&"lwjgl-glfw-3.3.6-natives-linux-arm64.jar".to_owned()));
+        assert!(
+            !files.contains(&"theirs".to_owned()) && !files.contains(&"client-1.7.xml".to_owned())
+        );
+        assert!(made.old && made.glfw.is_some());
+    }
+
+    #[test]
     fn mojangs_own_lwjgl_stays() {
         let name = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0";
         let natives = format!("{name}:natives-linux");
@@ -450,15 +514,10 @@ mod tests {
         let good =
             br#"{"objects":{"a":{"hash":"0123456789012345678901234567890123456789","size":3},
             "same":{"hash":"0123456789012345678901234567890123456789","size":3}}}"#;
-        let files = assets(good, &store).unwrap();
+        let read = |index| AssetIndex::read(index).and_then(|index| index.files(&store));
+        let files = read(good).unwrap();
         assert_eq!(files.len(), 1);
         assert!(files[0].path.starts_with("/s/shared/assets/objects/01"));
-        assert!(
-            assets(
-                br#"{"objects":{"a":{"hash":"../../../../etc/passwd","size":3}}}"#,
-                &store
-            )
-            .is_err()
-        );
+        assert!(read(br#"{"objects":{"a":{"hash":"../../../../etc/passwd","size":3}}}"#).is_err());
     }
 }

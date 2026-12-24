@@ -1,0 +1,139 @@
+package frogspawn;
+
+import java.awt.*;
+import java.awt.datatransfer.Clipboard;
+import java.awt.dnd.DragGestureEvent;
+import java.awt.dnd.InvalidDnDOperationException;
+import java.awt.dnd.peer.DragSourceContextPeer;
+import java.awt.font.TextAttribute;
+import java.awt.im.InputMethodHighlight;
+import java.awt.im.spi.InputMethodDescriptor;
+import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
+import java.awt.peer.*;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Map;
+import sun.awt.LightweightFrame;
+import sun.awt.SunToolkit;
+import sun.awt.datatransfer.DataTransferer;
+
+/**
+ * AWT with windows that are never seen, in place of the one that needs X11. The game draws in
+ * LWJGL's window; before 1.6 it only wants one of AWT's round it. Later ones use the clipboard,
+ * which here is the game's own.
+ *
+ * <p>Java finds this by its name, in {@code awt.toolkit}.
+ */
+public final class Windows extends SunToolkit {
+    private final Clipboard clipboard = new Clipboard("game");
+    private Window focusedWindow;
+    private Component focused;
+
+    /** A window or part of one that does nothing but say how large it is. */
+    private <P> P unseen(Class<P> kind, final Object of) {
+        InvocationHandler answers = new InvocationHandler() {
+            public Object invoke(Object self, Method method, Object[] given) {
+                Component part = of instanceof Component ? (Component) of : null;
+                switch (method.getName()) {
+                    case "equals": return self == given[0];
+                    case "hashCode": return System.identityHashCode(self);
+                    case "toString": return "unseen " + of;
+                    case "getLocationOnScreen": return new Point();
+                    case "getInsets": case "insets": return new Insets(0, 0, 0, 0);
+                    case "getGraphicsConfiguration": return Screen.ONE.getDefaultConfiguration();
+                    case "getColorModel": return ColorModel.getRGBdefault();
+                    case "getToolkit": return Windows.this;
+                    case "getGraphics": return new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).createGraphics();
+                    case "getFontMetrics": return getFontMetrics((Font) given[0]);
+                    case "getMinimumSize": case "getPreferredSize": case "minimumSize": case "preferredSize":
+                        return part == null ? new Dimension() : part.getSize();
+                    default: return nothing(method.getReturnType());
+                }
+            }
+        };
+        return kind.cast(Proxy.newProxyInstance(Windows.class.getClassLoader(), new Class<?>[] {kind}, answers));
+    }
+
+    private static Object nothing(Class<?> kind) {
+        if (kind == boolean.class) return false;
+        if (kind == int.class) return 0;
+        if (kind == long.class) return 0L;
+        if (kind == float.class) return 0f;
+        if (kind == double.class) return 0.;
+        return null;
+    }
+
+    public FramePeer createFrame(Frame of) { return unseen(FramePeer.class, of); }
+    public FramePeer createLightweightFrame(LightweightFrame of) { return unseen(FramePeer.class, of); }
+    public WindowPeer createWindow(Window of) { return unseen(WindowPeer.class, of); }
+    public DialogPeer createDialog(Dialog of) { return unseen(DialogPeer.class, of); }
+    public CanvasPeer createCanvas(Canvas of) { return unseen(CanvasPeer.class, of); }
+    public PanelPeer createPanel(Panel of) { return unseen(PanelPeer.class, of); }
+    public ButtonPeer createButton(Button of) { return unseen(ButtonPeer.class, of); }
+    public TextFieldPeer createTextField(TextField of) { return unseen(TextFieldPeer.class, of); }
+    public TextAreaPeer createTextArea(TextArea of) { return unseen(TextAreaPeer.class, of); }
+    public ChoicePeer createChoice(Choice of) { return unseen(ChoicePeer.class, of); }
+    public LabelPeer createLabel(Label of) { return unseen(LabelPeer.class, of); }
+    public ListPeer createList(List of) { return unseen(ListPeer.class, of); }
+    public CheckboxPeer createCheckbox(Checkbox of) { return unseen(CheckboxPeer.class, of); }
+    public ScrollbarPeer createScrollbar(Scrollbar of) { return unseen(ScrollbarPeer.class, of); }
+    public ScrollPanePeer createScrollPane(ScrollPane of) { return unseen(ScrollPanePeer.class, of); }
+    public FileDialogPeer createFileDialog(FileDialog of) { return unseen(FileDialogPeer.class, of); }
+    public MenuBarPeer createMenuBar(MenuBar of) { return unseen(MenuBarPeer.class, of); }
+    public MenuPeer createMenu(Menu of) { return unseen(MenuPeer.class, of); }
+    public PopupMenuPeer createPopupMenu(PopupMenu of) { return unseen(PopupMenuPeer.class, of); }
+    public MenuItemPeer createMenuItem(MenuItem of) { return unseen(MenuItemPeer.class, of); }
+    public CheckboxMenuItemPeer createCheckboxMenuItem(CheckboxMenuItem of) {
+        return unseen(CheckboxMenuItemPeer.class, of);
+    }
+
+    public Clipboard getSystemClipboard() {
+        return clipboard;
+    }
+
+    public KeyboardFocusManagerPeer getKeyboardFocusManagerPeer() {
+        return new KeyboardFocusManagerPeer() {
+            public void setCurrentFocusedWindow(Window window) { focusedWindow = window; }
+            public Window getCurrentFocusedWindow() { return focusedWindow; }
+            public void setCurrentFocusOwner(Component owner) { focused = owner; }
+            public Component getCurrentFocusOwner() { return focused; }
+            public void clearGlobalFocusOwner(Window window) {}
+        };
+    }
+
+    protected int getScreenWidth() { return Screen.WIDTH; }
+    protected int getScreenHeight() { return Screen.HEIGHT; }
+    public int getScreenResolution() { return 96; }
+    public ColorModel getColorModel() { return ColorModel.getRGBdefault(); }
+    public FontPeer getFontPeer(String name, int style) { return null; }
+    public void beep() {}
+    public void sync() {}
+    protected boolean syncNativeQueue(long wait) { return false; }
+    public void grab(Window window) {}
+    public void ungrab(Window window) {}
+    public Map<TextAttribute, ?> mapInputMethodHighlight(InputMethodHighlight highlight) { return null; }
+    public InputMethodDescriptor getInputMethodAdapterDescriptor() { return null; }
+
+    // What there isn't.
+
+    public boolean isDesktopSupported() { return false; }
+    public boolean isTraySupported() { return false; }
+    public boolean isModalityTypeSupported(Dialog.ModalityType kind) { return false; }
+    public boolean isModalExclusionTypeSupported(Dialog.ModalExclusionType kind) { return false; }
+    public DataTransferer getDataTransferer() { return null; }
+    public PrintJob getPrintJob(Frame of, String title, java.util.Properties how) { return null; }
+
+    public DragSourceContextPeer createDragSourceContextPeer(DragGestureEvent of) {
+        throw new InvalidDnDOperationException();
+    }
+
+    protected DesktopPeer createDesktopPeer(Desktop of) { throw new HeadlessException(); }
+    public TrayIconPeer createTrayIcon(TrayIcon of) { throw new HeadlessException(); }
+    public SystemTrayPeer createSystemTray(SystemTray of) { throw new HeadlessException(); }
+
+    public RobotPeer createRobot(Robot of, GraphicsDevice screen) throws AWTException {
+        throw new AWTException("There’s no robot");
+    }
+}

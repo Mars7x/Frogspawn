@@ -28,6 +28,7 @@ use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// The pack to make an installation from.
 #[derive(Clone, Debug)]
@@ -54,6 +55,8 @@ pub enum Ask {
         place: Place,
         /// The room there is, in pixels.
         size: (i32, i32),
+        /// Whether it may listen to the microphone, now or once that changes.
+        hears: Arc<AtomicBool>,
         progress: Arc<Progress>,
     },
     Delete(Installation),
@@ -121,6 +124,8 @@ pub enum News {
     Ready(String, Result<(), Stopped>),
     /// The game's display is open.
     Opened(Stage),
+    /// The game wants the microphone, and may not have it.
+    WantsToHear,
     /// Something from the running game.
     Game(Event),
     /// It ended, by itself or as asked: whether it went well.
@@ -212,12 +217,22 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             member,
             place,
             size,
+            hears,
             progress,
         } => {
             if carry && let Err(error) = controls::give(store, &installation) {
                 log::warn!("The controls weren’t carried over: {error}");
             }
-            let ended = game(store, &installation, &member, &place, size, &progress, tell);
+            let ended = game(
+                store,
+                &installation,
+                &member,
+                &place,
+                size,
+                hears,
+                &progress,
+                tell,
+            );
             if carry && let Err(error) = controls::keep(store, &installation) {
                 log::info!("The controls weren’t kept: {error}");
             }
@@ -505,12 +520,14 @@ fn own_looks(store: &Store) -> News {
 }
 
 /// Runs the game to its end, telling how it goes.
+#[allow(clippy::too_many_arguments)]
 fn game(
     store: &Store,
     one: &Installation,
     member: &Member,
     place: &Place,
     size: (i32, i32),
+    hears: Arc<AtomicBool>,
     progress: &Arc<Progress>,
     tell: &Sender<News>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -537,5 +554,10 @@ fn game(
             }
         }
     });
-    play::run(store, one, &ready, &player, place, display, progress)
+    let asking = tell.clone();
+    let asks = Box::new(move || {
+        let _ = asking.try_send(News::WantsToHear);
+    });
+    let hears = (hears, asks as Box<_>);
+    play::run(store, one, &ready, &player, place, display, hears, progress)
 }

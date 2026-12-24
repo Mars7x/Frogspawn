@@ -5,7 +5,7 @@ use crate::plan::log_settings;
 use crate::prepare::Ready;
 use crate::store::Store;
 use crate::version::{Argument, Arguments, QUICK_SERVER, QUICK_WORLD, Version, words};
-use crate::{Result, java};
+use crate::{Result, java, old};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -88,6 +88,8 @@ pub fn command(
         .join(":");
     let assets = store.assets();
     let libraries = store.libraries();
+    let named_assets = old::named_assets(store, &ready.assets, &version.asset_index.id, &folder);
+    let session = format!("token:{}:{}", player.token, player.id);
     // The game's own jar is called after what `named` gives.
     let fill = |word: &str, named: &str| {
         let values = [
@@ -95,9 +97,12 @@ pub fn command(
             ("version_name", named),
             ("game_directory", &folder.to_string_lossy()),
             ("assets_root", &assets.to_string_lossy()),
+            ("game_assets", &named_assets.to_string_lossy()),
             ("assets_index_name", version.asset_index.id.as_str()),
             ("auth_uuid", player.id.as_str()),
             ("auth_access_token", player.token.as_str()),
+            ("auth_session", session.as_str()),
+            ("user_properties", "{}"),
             ("clientid", "0"),
             ("auth_xuid", "0"),
             ("user_type", "msa"),
@@ -135,12 +140,20 @@ pub fn command(
     args.push(temporary);
     let mut env = vec![("SDL_VIDEO_DRIVER", OsString::from("wayland"))];
     if let Some(glfw) = &ready.glfw {
-        let mut name = OsString::from("-Dorg.lwjgl.glfw.libname=");
-        name.push(window_library);
-        args.push(name);
+        if ready.plan.old {
+            let (words, setting) = old::words(store, window_library);
+            args.extend(words);
+            env.push(setting);
+        } else {
+            let mut name = OsString::from("-Dorg.lwjgl.glfw.libname=");
+            name.push(window_library);
+            args.push(name);
+        }
         env.push(("LD_LIBRARY_PATH", glfw.clone().into_os_string()));
     }
-    if let Some(logging) = version.logging.get("client") {
+    if let Some(logging) = version.logging.get("client")
+        && !ready.plan.old
+    {
         let path = log_settings(&logging.file, store)?;
         args.push(
             logging
@@ -164,6 +177,9 @@ pub fn command(
     let rest = of(|all| &all.game).into_iter();
     args.extend(rest.map(|word| fill(word, &version.id)));
     args.extend(goes_to(place, version));
+    if ready.assets.map_to_resources {
+        old::name_assets(store, &ready.assets, &named_assets)?;
+    }
     Ok(Command {
         program: java::program(store, version.java()),
         args,
@@ -208,6 +224,7 @@ mod tests {
             loader: None,
             version,
             glfw: None,
+            assets: Default::default(),
         };
         // A name that looks like a place to fill in is left as it is.
         let player = Player {

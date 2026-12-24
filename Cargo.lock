@@ -1232,6 +1232,7 @@ dependencies = [
  "async-channel",
  "env_logger",
  "frogspawn-core",
+ "frogspawn-sound",
  "frogspawn-stage",
  "image",
  "jiff",
@@ -1266,6 +1267,22 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "frogspawn-lwjgl"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "frogspawn-sound"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "log",
+ "tempfile",
 ]
 
 [[package]]

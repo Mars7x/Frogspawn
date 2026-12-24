@@ -92,6 +92,7 @@ mod tests {
             coming: None,
             wants: None,
             memory: 4,
+            hears: false,
             created: 0,
             played: None,
             joined: Default::default(),

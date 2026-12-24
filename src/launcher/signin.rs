@@ -1,13 +1,10 @@
-//! Signing in with Microsoft: on the first page there is, along the bottom of
-//! its picture, and in a dialog after that.
+//! Signing in with Microsoft: on the first page there is, and in a dialog after
+//! that.
 
-use super::{Launcher, Open, Versions, newest};
-use crate::blocks::free;
+use super::{Launcher, Open};
 use crate::settings::Account;
 use crate::work::Ask;
 use frogspawn_core::fetch::Progress;
-use frogspawn_core::installation::{self, free_name};
-use frogspawn_core::launch::Place;
 use frogspawn_core::signin::{Code, Refused};
 use skaera::widgets::motion::{self, Phase};
 use skaera::widgets::style::{radius, space, text};
@@ -20,24 +17,14 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 const GET_IT: &str = "https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc";
-/// From this wide, the first page's bar has its buttons beside its words.
-const BESIDE: f32 = 860.;
-/// How high that bar is, and how far from the window's edges.
-const BAR: f32 = 116.;
-const ROUND: f32 = space::L;
-/// How long someone who's signed in takes to land in the picture, and from how
-/// far up.
-const LAND: f32 = 0.45;
-const DROP: f32 = 28.;
+/// How wide the first page's buttons are, and from how narrow a window its
+/// code is smaller.
+const BUTTONS: f32 = 320.;
+const NARROW: f32 = 640.;
 
-/// The first page, from before anyone's signed in till there's something to play.
+/// What the first page shows, and since when, where it showed something before.
 #[derive(Default)]
-pub(super) struct First {
-    /// Whether it's been shown.
-    shown: bool,
-    /// What its bar has, and since when.
-    has: Option<(u8, Instant)>,
-}
+pub(super) struct First(Option<(u8, Option<Instant>)>);
 
 /// How far signing in has got.
 #[derive(Default)]
@@ -263,15 +250,6 @@ impl Launcher {
             .on_close(Self::act(cx, |launcher, _, _| launcher.close_dialog()))
     }
 
-    /// Whether the first page is the one to show: nobody's signed in, or
-    /// someone just did and has nothing to play yet.
-    pub(super) fn is_first(&self) -> bool {
-        self.settings.accounts.is_empty()
-            || (self.first.shown
-                && self.all.is_empty()
-                && !matches!(self.versions, Versions::Unknown(_)))
-    }
-
     /// Goes back from the code to where signing in starts.
     pub(super) fn sign_in_back(&mut self) -> bool {
         let going = !matches!(self.signing, Signing::Not);
@@ -282,27 +260,7 @@ impl Launcher {
         back
     }
 
-    /// Makes the first installation, of the newest version, and opens it.
-    fn play_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Versions::Known(known) = &self.versions else {
-            return;
-        };
-        let Some(version) = newest(known) else {
-            return;
-        };
-        let name = free_name("My Minecraft", &self.all);
-        match installation::create(&self.store, &name, free(&self.all), &version) {
-            Ok(one) => {
-                let id = one.id.clone();
-                self.all.insert(0, one);
-                self.play_at(&id, Place::Title, window, cx);
-            }
-            Err(error) => self.fail("It couldn’t be made", error, cx),
-        }
-    }
-
-    /// The first page there is: a picture, and along its bottom who plays.
-    /// Once they've signed in they're in the picture, with Play beside them.
+    /// The first page there is, till someone's signed in.
     pub(super) fn welcome_page(
         &mut self,
         room: f32,
@@ -310,206 +268,105 @@ impl Launcher {
         window: &Window,
         cx: &Context<Self>,
     ) -> NavigationPage {
-        let beside = room >= BESIDE;
-        let here = !self.settings.accounts.is_empty();
         let has = match &self.signing {
-            _ if here => 5,
             Signing::Not => 0,
             Signing::Asking => 1,
             Signing::Shown(_) => 2,
             Signing::Entering => 3,
             Signing::Refused(_) => 4,
         };
-        let animate = motion::animate(cx);
-        let now = Instant::now();
-        // The first there is stands there already.
-        let was = self.first.has.filter(|(was, _)| *was == has);
-        let changed = self.first.shown && animate;
-        let (_, since) = was.unwrap_or((has, now));
-        self.first.shown = true;
-        self.first.has = Some((has, since));
-        let moved = |seconds: f32| match changed {
-            true => motion::progress(since, seconds),
-            false => (1., false),
+        // The first there is stands there already; the rest come in.
+        let since = match self.first.0 {
+            Some((was, since)) if was == has => since,
+            before => before.map(|_| Instant::now()),
         };
-        let (come, coming) = moved(motion::ENTER);
-        let (landed, landing) = moved(LAND);
-        if coming || (here && landing) {
+        self.first.0 = Some((has, since));
+        let (come, coming) = match since.filter(|_| motion::animate(cx)) {
+            Some(since) => motion::progress(since, motion::ENTER),
+            None => (1., false),
+        };
+        if coming {
             motion::next_frame(window);
         }
 
-        let raised = skaera::widgets::dialog::content_palette(style);
-        let bar = self.first_bar(here, beside, &raised, cx).opacity(come);
-        let someone = here.then(|| self.me_drawn()).flatten().map(|picture| {
-            let (wide, tall) = if beside { (116., 184.) } else { (87., 138.) };
-            // Their feet are a little above where their picture ends.
-            let on = BAR + ROUND - 8.;
-            img(picture)
-                .absolute()
-                .left(px(if beside { 56. } else { 24. }))
-                .when(beside, |someone| someone.bottom(px(on)))
-                .when(!beside, |someone| someone.top(px(-tall + 8. - space::XL)))
-                .mb(px(DROP * (1. - motion::ease_out(landed))))
-                .opacity(landed)
-                .w(px(wide))
-                .h(px(tall))
-        });
-        let mut header = self.header("welcome-header", cx).palette(&raised);
-        if matches!(has, 1..=4) {
+        let mut header = self.header("welcome-header", cx);
+        if has != 0 {
             let back = Button::new("sign-in-back")
                 .size(ButtonSize::Icon)
                 .icon("go-previous")
                 .label("Back");
-            header =
-                header.back(
-                    self.button("sign-in-back", back, &raised, cx, |launcher, _, _| {
-                        launcher.sign_in_back();
-                    }),
-                );
+            header = header.back(
+                self.button("sign-in-back", back, style, cx, |launcher, _, _| {
+                    launcher.sign_in_back();
+                }),
+            );
         }
-        let above = if beside { BAR + 2. * ROUND } else { 200. };
-        let picture = super::home::picture(free(&[]), 0.).pb(px(above));
-        // nothing-custom: block, what's said over the picture, as a dialog is.
-        let bar = div()
-            .absolute()
-            .left(px(ROUND))
-            .right(px(ROUND))
-            .bottom(px(ROUND))
-            .rounded(px(radius::SURFACE))
-            .bg(raised.surface)
-            .text_color(raised.text)
-            .when(beside, |bar| bar.h(px(BAR)).px(px(32.)))
-            .when(!beside, |bar| bar.p(px(space::XL)))
-            .child(bar);
-        let (over, inside) = match beside {
-            true => (someone, None),
-            false => (None, someone),
-        };
-        let inside = div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(picture)
-            .children(over)
-            .child(bar.children(inside))
-            .child(div().absolute().top_0().left_0().right_0().child(header));
-        NavigationPage::new("welcome", "Welcome")
-            // It has its own, over the picture.
-            .no_header()
-            .background(style.main)
-            .content(inside)
-    }
-
-    /// What the first page's bar has: words, and buttons after them, or under
-    /// them where it's narrow.
-    fn first_bar(&self, here: bool, beside: bool, style: &Style, cx: &Context<Self>) -> Div {
-        let title = |words: String| {
-            div()
-                .id("welcome")
-                .role(Role::Heading)
-                .aria_level(1)
-                .aria_label(words.clone())
-                .text_size(text::LARGE_TITLE.px())
-                .line_height(text::LARGE_TITLE.line_px())
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(words)
-        };
-        let (said, mut buttons) = match here {
-            true => self.first_parts(title(self.me().name), beside, style, cx),
-            false => {
-                let (said, buttons) = self.signing_parts(style, cx);
-                let said = match self.signing {
-                    Signing::Shown(_) if beside => div()
-                        .flex()
-                        .items_center()
-                        .gap(px(space::XL))
-                        .children(said),
-                    Signing::Shown(_) => div().flex().flex_col().gap(px(space::L)).children(said),
-                    _ => {
-                        let words = div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(space::XS));
-                        let icon = img(crate::APP_ICON).size(px(64.)).flex_none();
-                        let words = words.child(title("Welcome".to_owned())).children(said);
+        let (said, buttons) = self.signing_parts(style, cx);
+        let words = match &self.signing {
+            Signing::Shown(code) => {
+                let size = if room < NARROW { 40. } else { 72. };
+                let letters = code.code.chars().map(|letter| letter.to_string());
+                div()
+                    .child(
                         div()
+                            .id("code")
+                            .role(Role::Label)
+                            .aria_label(code.code.clone())
                             .flex()
-                            .items_center()
-                            .gap(px(space::XL))
-                            .child(icon)
-                            .child(words)
-                    }
-                };
-                (said, buttons)
+                            .justify_center()
+                            .gap(px(size * 0.14))
+                            .text_size(px(size))
+                            .line_height(px(size * 1.17))
+                            .font_weight(FontWeight::BOLD)
+                            .children(letters),
+                    )
+                    // The other one is the code again, as a dialog has it.
+                    .children(said.into_iter().skip(1))
+            }
+            _ => {
+                let title = "Welcome to Frogspawn";
+                div()
+                    .child(img(crate::APP_ICON).size(px(104.)))
+                    .child(
+                        div()
+                            .id("welcome")
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(title)
+                            .text_size(text::LARGE_TITLE.px())
+                            .line_height(text::LARGE_TITLE.line_px())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .children(said)
             }
         };
-        // The main one ends a row, and starts a column.
-        if beside {
-            buttons.reverse();
-        }
-        let row = div().flex().gap(px(space::S));
-        let row = match beside {
-            true => row.flex_none(),
-            false => row.flex_col(),
-        };
-        let bar = div().size_full().flex().gap(px(space::XL));
-        let bar = match beside {
-            true => bar.items_center().justify_between(),
-            false => bar.flex_col(),
-        };
-        bar.child(said.min_w_0())
-            .children((!buttons.is_empty()).then(|| row.children(buttons)))
-    }
-
-    /// Who's signed in, and what they can play.
-    fn first_parts(
-        &self,
-        name: impl IntoElement,
-        beside: bool,
-        style: &Style,
-        cx: &Context<Self>,
-    ) -> (Div, Vec<AnyElement>) {
-        let version = match &self.versions {
-            Versions::Known(known) => newest(known),
-            _ => None,
-        };
-        let play = Button::new("play-first")
-            .primary()
-            .size(ButtonSize::Large)
-            .icon("play")
-            .label("Play")
-            .disabled(version.is_none());
-        let play = self.button("play-first", play, style, cx, |launcher, window, cx| {
-            launcher.play_first(window, cx);
-        });
-        let others = Button::new("other-versions")
-            .size(ButtonSize::Large)
-            .label("Other versions");
-        let others = self.button(
-            "other-versions",
-            others,
-            style,
-            cx,
-            |launcher, window, cx| {
-                launcher.show_dialog(Open::Add, window, cx);
-            },
-        );
-        let version =
-            version.map(|version| super::home::small(style).child(format!("Minecraft {version}")));
-        let said = div()
+        let inside = div()
+            .size_full()
+            .px(px(space::XL))
+            // As far from the middle as the header is high.
+            .pb(px(48.))
             .flex()
             .flex_col()
-            .gap(px(space::XS))
-            // Room for who's standing on the bar.
-            .when(beside, |said| said.pl(px(156.)))
-            .child(name)
-            .children(version);
-        (
-            said,
-            vec![play.into_any_element(), others.into_any_element()],
-        )
+            .items_center()
+            .justify_center()
+            .gap(px(28.))
+            .text_center()
+            .opacity(come)
+            .child(words.flex().flex_col().items_center().gap(px(space::L)))
+            .children((!buttons.is_empty()).then(|| {
+                div()
+                    .w(px(BUTTONS))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S))
+                    .children(buttons)
+            }));
+        NavigationPage::new("welcome", "Welcome")
+            .header(header)
+            .background(style.main)
+            .content(inside)
     }
 
     /// Microsoft wants to know again who they are, before `place` opens.

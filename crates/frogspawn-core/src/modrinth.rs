@@ -32,12 +32,19 @@ impl Sort {
     }
 }
 
+/// Text with its line breaks and runs of spaces as single spaces.
+fn one_line<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<String, D::Error> {
+    let text = String::deserialize(from)?;
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// One that was found.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Hit {
     #[serde(rename = "project_id")]
     pub id: String,
     pub title: String,
+    #[serde(deserialize_with = "one_line")]
     pub description: String,
     pub author: String,
     #[serde(default)]
@@ -60,6 +67,7 @@ pub struct Project {
     pub id: String,
     pub slug: String,
     pub title: String,
+    #[serde(deserialize_with = "one_line")]
     pub description: String,
     pub project_type: String,
     #[serde(default)]

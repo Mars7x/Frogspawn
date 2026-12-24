@@ -56,11 +56,7 @@ impl Launcher {
                 Some((one, spot)) => self.spot_page(&one, &spot, room, style, cx),
                 None => self.gone_page(style, cx),
             },
-            None if self.is_first()
-                && (self.tab == Tab::Play || self.settings.accounts.is_empty()) =>
-            {
-                self.welcome_page(room, style, window, cx)
-            }
+            None if self.settings.accounts.is_empty() => self.welcome_page(room, style, window, cx),
             None if self.tab == Tab::Skins => self.skins_page(room, style, window, cx),
             None if self.tab == Tab::Screenshots => self.screenshots_page(room, style, window, cx),
             None => self.home_page(room, style, window, cx),

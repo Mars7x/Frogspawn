@@ -1,6 +1,6 @@
 [workspace]
-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box"]
-default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box"]
+members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-lwjgl", "crates/frogspawn-sound"]
+default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-lwjgl", "crates/frogspawn-sound"]
 resolver = "3"
 
 [workspace.package]
@@ -40,6 +40,7 @@ workspace = true
 [dependencies]
 frogspawn-core = { path = "crates/frogspawn-core" }
 frogspawn-stage = { path = "crates/frogspawn-stage" }
+frogspawn-sound = { path = "crates/frogspawn-sound" }
 # Skaera, the UI toolkit. After changing its release, here and below, run
 # scripts/sync-cargo-sources.py.
 skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.24" }
