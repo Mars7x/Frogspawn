@@ -5,6 +5,7 @@ What changed in Frogspawn, newest first.
 ## Unreleased
 
 - Make installations of any version of Minecraft, and play them.
+- F11 fills the screen in every version.
 - The game opens inside the window. Move to the top edge to show the launcher, with
   the game still open.
 - Each game runs in a sandbox of its own, and sees only its own files.

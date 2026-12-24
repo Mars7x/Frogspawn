@@ -1,9 +1,12 @@
 package org.lwjgl.opengl;
 
+import frogspawn.Windows;
 import java.awt.Canvas;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Window;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -32,6 +35,8 @@ final class LinuxDisplay implements DisplayImplementation {
     static native void nGrab(long window, boolean held);
     /** The width, above the height. */
     static native long nSize(long window);
+    /** Draws the picture as large as the window has room for. Returns its size, as nSize does, or 0. */
+    static native long nFit(long window);
     /** Fills with what happened since the last time, four numbers each. Returns how many. */
     static native int nPoll(long[] into);
 
@@ -46,6 +51,16 @@ final class LinuxDisplay implements DisplayImplementation {
     private String title = "Minecraft";
     private Canvas parent;
     private int width, height, resized;
+    /** The size of a game that never asks for another, or 0. */
+    private static int fixedWidth, fixedHeight;
+
+    /** Before a picture is shown. */
+    static void fit() {
+        long size = fixedWidth == 0 ? 0 : nFit(window);
+        if (size == 0) return;
+        fixedWidth = (int) (size >> 32);
+        fixedHeight = (int) size;
+    }
     private boolean focused, inside, close, dirty;
 
     private EventQueue keys = new EventQueue(Keyboard.EVENT_SIZE), mice = new EventQueue(Mouse.EVENT_SIZE);
@@ -67,27 +82,34 @@ final class LinuxDisplay implements DisplayImplementation {
 
     public DisplayMode init() throws LWJGLException {
         nInit();
-        return new DisplayMode(1280, 720, 32, 60);
+        Dimension room = Windows.room();
+        return new DisplayMode(room.width, room.height, 32, 60);
     }
 
     public void createWindow(DrawableLWJGL drawable, DisplayMode mode, Canvas parent, int atX, int atY)
             throws LWJGLException {
         this.parent = parent;
-        window = nWindow(mode.getWidth(), mode.getHeight(), title);
+        // The first versions draw in what's there from the start.
+        Dimension room = Windows.room();
+        if (window == 0) window = nWindow(room.width, room.height, title);
         if (window == 0) throw new LWJGLException("Could not create the window");
         long size = nSize(window);
         sized((int) (size >> 32), (int) size);
+        tell("current_mode", new DisplayMode(width, height, 32, 60));
+        if (Boolean.getBoolean("frogspawn.fixed")) {
+            fixedWidth = width;
+            fixedHeight = height;
+        }
         close = false;
     }
 
-    public void destroyWindow() {
-        if (window != 0) nDestroy(window);
-        window = 0;
-    }
+    /** It stays: filling the screen, a game does away with it and makes another, and what it drew with is its. */
+    public void destroyWindow() {}
 
     private void sized(int width, int height) {
         this.width = width;
         this.height = height;
+        if (fixedWidth != 0) return;
         resized = TOLD;
         dirty = true;
         tell("initial_mode", new DisplayMode(width, height, 32, 60));
@@ -106,6 +128,9 @@ final class LinuxDisplay implements DisplayImplementation {
         try {
             Field field = Display.class.getDeclaredField(name);
             field.setAccessible(true);
+            Field modifiers = Field.class.getDeclaredField("modifiers");
+            modifiers.setAccessible(true);
+            modifiers.setInt(field, field.getModifiers() & ~Modifier.FINAL);
             field.set(null, value);
         } catch (ReflectiveOperationException e) {
             System.err.println("Display." + name + ": " + e);
@@ -159,11 +184,11 @@ final class LinuxDisplay implements DisplayImplementation {
     }
 
     public int getWidth() {
-        return width;
+        return fixedWidth != 0 ? fixedWidth : width;
     }
 
     public int getHeight() {
-        return height;
+        return fixedHeight != 0 ? fixedHeight : height;
     }
 
     public int getX() {
@@ -402,6 +427,15 @@ final class LinuxDisplay implements DisplayImplementation {
     // The mouse. LWJGL counts from the bottom, and tells how far it went while the game holds it.
 
     private void moved(double toX, double toY, long now) {
+        int width = this.width, height = this.height;
+        if (fixedWidth != 0) {
+            // As nFit has it.
+            double scale = Math.min((double) width / fixedWidth, (double) height / fixedHeight);
+            toX = (toX - (width - fixedWidth * scale) / 2) / scale;
+            toY = (toY - (height - fixedHeight * scale) / 2) / scale;
+            width = fixedWidth;
+            height = fixedHeight;
+        }
         if (!known) {
             known = true;
             lastX = toX;

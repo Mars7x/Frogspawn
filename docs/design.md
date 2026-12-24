@@ -90,6 +90,11 @@ that make the window, in `native/lwjgl2`. Its native half is `crates/frogspawn-l
 the same GLFW for the window, and OpenGL and OpenAL passed on as they are, from lists
 of their functions. `old.rs` puts them together when such a version is made ready.
 
+The first versions (`rd-` and `c0.`) take their size once, as they start. They're told
+how much room there is then, and after that their picture is drawn larger or smaller to
+fit (`nFit`). The one window is kept when a game closes and opens its own, as many do for
+full screen.
+
 Versions before 1.6 also want one of AWT's windows round theirs, and AWT needs X11
 too. `native/lwjgl2/frogspawn` has an AWT whose windows are never seen.
 

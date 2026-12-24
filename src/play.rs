@@ -39,7 +39,7 @@ pub fn run(
     ready: &Ready,
     player: &Player,
     place: &Place,
-    display: OwnedFd,
+    (display, (wide, high)): (OwnedFd, (i32, i32)),
     hears: Hears,
     progress: &Progress,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -76,6 +76,7 @@ pub fn run(
         .arg(format!("--forward-fd={number}"))
         .args(["--unset-env=DISPLAY", "--unset-env=WAYLAND_DISPLAY"])
         .arg("--env=XDG_SESSION_TYPE=wayland")
+        .arg(format!("--env=FROGSPAWN_SIZE={wide}x{high}"))
         .arg(path("--env=FROGSPAWN_SOUND=", &game.natives.join(SOUND)))
         .arg(format!("--env=ALSA_CONFIG_PATH={SOUND_DEVICES}"))
         // OpenAL would look for others first.

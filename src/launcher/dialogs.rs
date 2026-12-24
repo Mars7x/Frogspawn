@@ -354,6 +354,7 @@ impl Launcher {
                     .item(ShortcutsItem::new("New installation", "ctrl-n"))
                     .item(ShortcutsItem::new("Settings", "ctrl-,"))
                     .item(ShortcutsItem::new("Back", "alt-left").or("escape"))
+                    .item(ShortcutsItem::new("Full screen", "f11"))
                     .item(ShortcutsItem::new("Keyboard shortcuts", "ctrl-?"))
                     .item(ShortcutsItem::new("Close window", "ctrl-w"))
                     .item(ShortcutsItem::new("Quit", "ctrl-q"))])

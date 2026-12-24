@@ -113,6 +113,7 @@ fn join(theirs: &[u8], ours: &[u8]) -> Result<Vec<u8>> {
 /// front of GLFW, with our half of LWJGL beside it.
 pub(crate) fn words(
     store: &Store,
+    version: &str,
     window_library: &Path,
 ) -> (Vec<OsString>, (&'static str, OsString)) {
     let with = |start: &str, path: &Path| {
@@ -121,7 +122,7 @@ pub(crate) fn words(
         word
     };
     let beside = window_library.parent().unwrap_or(Path::new("/"));
-    let words = vec![
+    let mut words = vec![
         with("-Dorg.lwjgl.librarypath=", beside),
         with("-Dlog4j.configurationFile=", &logging(store)),
         // Java's own windows, without X11.
@@ -129,6 +130,10 @@ pub(crate) fn words(
         "-Dawt.toolkit=frogspawn.Windows".into(),
         "-Djava.awt.graphicsenv=frogspawn.Screen".into(),
     ];
+    // The first ones never look at their size again.
+    if version.starts_with("rd-") || version.starts_with("c0.") {
+        words.push("-Dfrogspawn.fixed=true".into());
+    }
     (words, ("FROGSPAWN_GLFW", window_library.into()))
 }
 

@@ -979,10 +979,15 @@ requests!(
         use xdg_toplevel::Request;
         match request {
             // Whatever size it asks for, it has all the room there is.
-            Request::SetFullscreen { .. }
-            | Request::UnsetFullscreen
-            | Request::SetMaximized
-            | Request::UnsetMaximized => state.configure(),
+            Request::SetFullscreen { .. } => {
+                state.tell(Event::Fill(true));
+                state.configure();
+            }
+            Request::UnsetFullscreen => {
+                state.tell(Event::Fill(false));
+                state.configure();
+            }
+            Request::SetMaximized | Request::UnsetMaximized => state.configure(),
             Request::Destroy
                 if state
                     .window

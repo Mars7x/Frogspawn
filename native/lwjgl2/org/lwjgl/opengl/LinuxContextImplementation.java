@@ -20,6 +20,7 @@ final class LinuxContextImplementation implements ContextImplementation {
     }
 
     public void swapBuffers() throws LWJGLException {
+        LinuxDisplay.fit();
         LinuxDisplay.nSwap(ContextGL.getCurrentContext().getHandle().getLong(0));
     }
 
