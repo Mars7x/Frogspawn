@@ -25,4 +25,4 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 # A server's picture, in the game's list of them.
 base64 = "0.22"
-zip = { version = "6", default-features = false, features = ["deflate"] }
+zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
