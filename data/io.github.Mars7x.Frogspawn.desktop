@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Frogspawn
+GenericName=Minecraft Launcher
+Comment=Play Minecraft: Java Edition
+Exec=frogspawn
+Icon=io.github.Mars7x.Frogspawn
+Terminal=false
+Categories=Game;
+Keywords=minecraft;java;game;launcher;blocks;
+StartupNotify=true
+StartupWMClass=io.github.Mars7x.Frogspawn

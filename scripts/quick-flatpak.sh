@@ -1,0 +1,31 @@
+#!/bin/sh
+# Puts what changed since the last scripts/install-flatpak.sh into the Flatpak
+# that made, for trying things out. Compiled files are kept between runs, in
+# target/quick, so only what changed is compiled again. What's released always
+# comes from install-flatpak.sh.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+app=io.github.Mars7x.Frogspawn
+made=$root/target/flatpak-build
+[ -d "$made/files" ] || { echo "Run scripts/install-flatpak.sh once first."; exit 1; }
+
+# The same compiler and libraries as the full build's, without its last round
+# of optimizing across crates. Two at a time, to be kind to a laptop's memory.
+flatpak run --share=network --filesystem="$(dirname "$root")" \
+    --filesystem="$HOME/.cargo/registry:create" --command=sh \
+    --env=CARGO_HOME="$HOME/.cargo" --env=CARGO_TARGET_DIR="$root/target/quick" \
+    --env=CARGO_PROFILE_RELEASE_LTO=off --env=CARGO_PROFILE_RELEASE_INCREMENTAL=true \
+    --cwd="$root" org.freedesktop.Sdk//26.08 -c '
+        PATH=/usr/lib/sdk/rust-stable/bin:$PATH
+        cargo build --release --locked -j 2 -p frogspawn -p frogspawn-box
+        echo | cc -shared -x c -Wl,-soname,libglfw.so -o target/quick/libglfw.so -
+        cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o target/quick/libglfw-frogspawn.so \
+            native/glfw.c -Ltarget/quick -lglfw'
+install -m755 "$root/target/quick/release/frogspawn" "$made/files/bin/"
+install -m755 "$root/target/quick/release/frogspawn-box" "$made/files/libexec/"
+install -m755 "$root/target/quick/libglfw-frogspawn.so" "$made/files/lib/frogspawn/"
+cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
+flatpak build-export "$root/target/quick-repo" "$made" >/dev/null
+flatpak build-bundle "$root/target/quick-repo" "$root/target/quick.flatpak" $app
+flatpak install --user --noninteractive --reinstall --bundle "$root/target/quick.flatpak"
+echo "Installed what changed."

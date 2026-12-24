@@ -1,0 +1,67 @@
+[workspace]
+members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box"]
+default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+async-channel = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+[package]
+name = "frogspawn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+frogspawn-core = { path = "crates/frogspawn-core" }
+frogspawn-stage = { path = "crates/frogspawn-stage" }
+# Skaera, the UI toolkit, checked out beside this.
+skaera = { path = "../skaera/crates/skaera" }
+async-channel.workspace = true
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Small copies of screenshots, for the page of them.
+image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
+log.workspace = true
+env_logger = "0.11"
+rustix = { version = "1", features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+skaera = { path = "../skaera/crates/skaera", features = ["test-support"] }
+tempfile.workspace = true
+
+# Optimised across crates, the lighter way: as one program ("fat") it needs
+# more than 4 GB of memory to build.
+[profile.release]
+lto = "thin"
+
+# Dependencies are optimised in debug builds too, so a debug window starts
+# and scrolls as it should.
+[profile.dev.package."*"]
+opt-level = 2

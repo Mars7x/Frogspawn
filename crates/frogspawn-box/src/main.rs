@@ -1,0 +1,72 @@
+//! Starts a program that can't reach the sockets that have no file.
+//!
+//! A game runs in a sandbox of its own, but one with the internet can still
+//! reach the desktop's X11 socket, which is found by name and not by file. So
+//! this runs inside the sandbox first: it gives up that reach for good
+//! (Landlock's "abstract socket" scope), then becomes the game.
+//!
+//! `frogspawn-box SOCKET PROGRAM ARGS...`: SOCKET is the number of the open
+//! file that's the game's only way to a display.
+
+use std::io::{Error, Result};
+use std::os::unix::process::CommandExt;
+
+/// Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
+const ABSTRACT_SOCKETS: u64 = 1;
+
+/// `struct landlock_ruleset_attr`.
+#[repr(C)]
+struct Rules {
+    files: u64,
+    network: u64,
+    scoped: u64,
+}
+
+fn succeeded(result: libc::c_long) -> Result<libc::c_long> {
+    match result {
+        -1 => Err(Error::last_os_error()),
+        result => Ok(result),
+    }
+}
+
+/// Gives up reaching abstract sockets from outside, for this program and all
+/// that it starts.
+fn give_up_abstract_sockets() -> Result<()> {
+    let rules = Rules {
+        files: 0,
+        network: 0,
+        scoped: ABSTRACT_SOCKETS,
+    };
+    // SAFETY: plain system calls. `rules` outlives the first, which reads
+    // exactly its size; the others take only numbers.
+    unsafe {
+        let set = succeeded(libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &raw const rules,
+            size_of::<Rules>(),
+            0,
+        ))?;
+        succeeded(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0).into())?;
+        succeeded(libc::syscall(libc::SYS_landlock_restrict_self, set, 0))?;
+        libc::close(set as i32);
+    }
+    Ok(())
+}
+
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let (Some(socket), Some(program)) = (args.next(), args.next()) else {
+        eprintln!("It’s frogspawn-box SOCKET PROGRAM ARGS...");
+        std::process::exit(2);
+    };
+    // Linux before 6.12 can't do it: the game still starts, in its sandbox.
+    if let Err(error) = give_up_abstract_sockets() {
+        eprintln!("Abstract sockets stay in reach: {error}");
+    }
+    let error = std::process::Command::new(&program)
+        .args(args)
+        .env("WAYLAND_SOCKET", socket)
+        .exec();
+    eprintln!("Couldn’t start {}: {error}", program.display());
+    std::process::exit(1);
+}

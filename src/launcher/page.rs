@@ -1,0 +1,193 @@
+//! An installation's own page: play it, and change what it's made of.
+
+use super::{Launcher, Open, Pane, column, page_room};
+use frogspawn_core::installation::{Installation, MEMORY};
+use skaera::widgets::navigation::back_button;
+use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::{
+    ActionRow, Adjustment, HeaderBar, InlineViewSwitcher, NavigationPage, PreferencesGroup, Scale,
+    Style, ViewSwitcherItem,
+};
+use skaera::{Context, FontWeight, Window, div, prelude::*, px};
+
+impl Launcher {
+    pub(super) fn installation_page(
+        &mut self,
+        one: &Installation,
+        room: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let (side, width) = page_room(room, 760.);
+        let phone = room < 550.;
+        let id = one.id.clone();
+        let edit = Self::act(cx, {
+            let id = id.clone();
+            move |launcher, window, cx| launcher.show_dialog(Open::Edit(id.clone()), window, cx)
+        });
+        let name = ActionRow::new("Name and block")
+            .id("name-and-block")
+            .value(one.name.clone())
+            .on_click(move |_, window, cx| edit(window, cx))
+            .build(style);
+        let free = !self.plays(&id) && !self.busy(&id) && !self.getting.contains_key(&id);
+        let change = |id: &'static str, title: &'static str, value: String, open: Open| {
+            let row = ActionRow::new(title).id(id).value(value);
+            // Not while it's open, or being changed.
+            if !free {
+                return row.build(style);
+            }
+            let show = Self::act(cx, move |launcher, window, cx| {
+                launcher.show_dialog(open.clone(), window, cx);
+            });
+            row.on_click(move |_, window, cx| show(window, cx))
+                .build(style)
+        };
+        let version = change(
+            "version",
+            "Version",
+            one.version.clone(),
+            Open::Version(id.clone()),
+        );
+        let loader = one.loader.as_ref().map(|loader| {
+            let name = loader.kind.name().to_owned();
+            change("loader", "Mod loader", name, Open::Loader(id.clone()))
+        });
+        let launcher = cx.entity().downgrade();
+        let memory = Scale::new(
+            "memory",
+            Adjustment::new(
+                f64::from(one.memory),
+                f64::from(*MEMORY.start()),
+                f64::from(*MEMORY.end()),
+            )
+            .step(1.)
+            .page(2.),
+        )
+        .label("Memory")
+        .format(|value| format!("{value:.0} GB").into())
+        .focus_ring(&self.ring)
+        .on_change({
+            let id = id.clone();
+            move |value, _, cx| {
+                let memory = value.round() as u32;
+                let _ = launcher.update(cx, |launcher, cx| {
+                    if launcher.one(&id).is_some_and(|one| one.memory != memory) {
+                        launcher.change(&id, cx, |one| one.memory = memory);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .build(style, window, cx);
+        let memory = ActionRow::new("Memory")
+            .suffix(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::M))
+                    .child(div().w(px(if phone { 130. } else { 260. })).child(memory))
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .text_right()
+                            .text_size(text::SECONDARY.px())
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(style.muted)
+                            .child(format!("{} GB", one.memory)),
+                    ),
+            )
+            .build(style);
+        let settings = PreferencesGroup::new()
+            .row(name)
+            .row(version)
+            .rows(loader)
+            .row(memory);
+        // Not while it's open: its files are in use.
+        let delete = (!self.plays(&id)).then(|| {
+            self.deleting(
+                "delete-this",
+                "Delete this installation",
+                style,
+                cx,
+                move |launcher, window, _| launcher.delete(&id, window),
+            )
+        });
+        let panes = [Pane::Mods, Pane::Holds, Pane::Settings];
+        let mods = self.holds.get(&one.id).map_or(0, |held| held.mods.len());
+        let held = self.holds.get(&one.id);
+        let count = held.map_or(0, |held| held.worlds.len() + held.servers.len());
+        let tabs = InlineViewSwitcher::new("panes")
+            .item(
+                ViewSwitcherItem::new("pane-mods", "Mods")
+                    .icon("package")
+                    .badge(mods),
+            )
+            .item(
+                ViewSwitcherItem::new("pane-holds", "Worlds and servers")
+                    .icon("globe")
+                    .badge(count),
+            )
+            .item(ViewSwitcherItem::new("pane-settings", "Settings").icon("settings"))
+            .label("Installation")
+            .active(
+                panes
+                    .iter()
+                    .position(|pane| *pane == self.pane)
+                    .unwrap_or(0),
+            )
+            .on_activate(cx.listener(move |launcher, at: &usize, _, cx| {
+                launcher.pane = panes[(*at).min(2)];
+                cx.notify();
+            }))
+            .build_with(style, |at, tab| {
+                self.ring
+                    .control(tab, ("pane", at).into(), radius::BUTTON, cx)
+            });
+        let pane = match self.pane {
+            Pane::Mods => self.mods_pane(one, phone, style, cx),
+            Pane::Holds => self.holds_pane(one, style, cx),
+            Pane::Settings => div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XL))
+                .child(settings.build(style))
+                .children(delete),
+        };
+        let inside = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XL))
+            .child(self.hero(one, false, phone, style, window, cx))
+            .child(tabs)
+            .child(pane);
+        NavigationPage::new(format!("installation-{}", one.id), one.name.clone())
+            .header(self.back_header("installation-header", style, cx))
+            .background(style.main)
+            .scroll(&self.page_scroll)
+            .content(column(
+                "installation",
+                &self.page_scroll,
+                side,
+                width,
+                inside,
+            ))
+    }
+
+    /// A header with the way back to the page before.
+    pub(super) fn back_header(
+        &self,
+        id: &'static str,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> HeaderBar {
+        let back = back_button("back", Some(&self.ring), "go-previous", false, style, cx).on_click(
+            cx.listener(|launcher, _, window, cx| {
+                launcher.back(window);
+                cx.notify();
+            }),
+        );
+        self.header(id, cx).back(back)
+    }
+}

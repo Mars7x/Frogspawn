@@ -1,0 +1,634 @@
+//! Worlds and servers: on the page to play from, on an installation's, and
+//! each on a page of its own.
+
+use super::home::{bold_title, clock, day_of};
+use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
+use crate::blocks::block;
+use crate::holds::{Change, HeldServer, HeldWorld, View};
+use crate::work::Ask;
+use frogspawn_core::installation::Installation;
+use frogspawn_core::launch::Place;
+use frogspawn_core::worlds::Mode;
+use skaera::widgets::icons::icon;
+use skaera::widgets::style::{space, text};
+use skaera::widgets::{
+    ActionRow, Button, ButtonSize, NavigationPage, PreferencesGroup, StatusPage, Style, Toast,
+};
+use skaera::{
+    AnyElement, ClipboardItem, Context, Div, FontWeight, ObjectFit, PathPromptOptions, Window, div,
+    img, prelude::*, px, rgb, white,
+};
+use std::path::PathBuf;
+
+/// One to play straight from the launcher.
+#[derive(Clone)]
+pub(super) enum Spot {
+    World(HeldWorld),
+    Server(HeldServer),
+}
+
+impl Spot {
+    pub fn name(&self) -> &str {
+        match self {
+            Spot::World(held) => &held.world.name,
+            Spot::Server(held) => &held.server.name,
+        }
+    }
+
+    /// What sets it apart from the others in its installation.
+    pub fn key(&self) -> &str {
+        match self {
+            Spot::World(held) => &held.world.folder,
+            Spot::Server(held) => &held.server.address,
+        }
+    }
+
+    pub fn place(&self) -> Place {
+        match self {
+            Spot::World(held) => Place::World(held.world.folder.clone()),
+            Spot::Server(held) => Place::Server(held.server.address.clone()),
+        }
+    }
+
+    pub fn page(&self, of: &Installation) -> Page {
+        match self {
+            Spot::World(held) => Page::World(of.id.clone(), held.world.folder.clone()),
+            Spot::Server(held) => Page::Server(of.id.clone(), held.server.address.clone()),
+        }
+    }
+
+    /// When it was last played, or made, to put the newest first.
+    pub fn newest(&self, of: &Installation) -> u64 {
+        match self {
+            Spot::World(held) => held.world.played,
+            Spot::Server(held) => of.joined.get(&held.server.address).copied().unwrap_or(0),
+        }
+    }
+
+    /// "played yesterday", or that it hasn't been.
+    pub fn played(&self, of: &Installation) -> String {
+        let fresh = matches!(self, Spot::World(held) if held.world.fresh);
+        match self.newest(of) {
+            0 => "not played yet".to_owned(),
+            _ if fresh => "not played yet".to_owned(),
+            at => format!("played {}", day_of(at)),
+        }
+    }
+
+    /// Its picture, filling what it's in.
+    pub fn picture(&self, size: f32, corners: f32) -> Div {
+        let (view, symbol, tint) = match self {
+            Spot::World(held) => (&held.view, "globe", 0x3f6f4f),
+            Spot::Server(held) => (&held.view, "server", 0x4a5f86),
+        };
+        scene(view.as_ref(), symbol, tint, size, corners)
+    }
+}
+
+/// A small picture, `size` across, on itself spread out soft. Without one, a
+/// symbol on a plain colour.
+pub(super) fn scene(
+    view: Option<&View>,
+    symbol: &'static str,
+    tint: u32,
+    size: f32,
+    corners: f32,
+) -> Div {
+    // nothing-custom: block, a world's or server's picture on its colours.
+    let scene = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(corners))
+        .bg(rgb(tint))
+        .flex()
+        .items_center()
+        .justify_center();
+    match view {
+        Some(view) => scene
+            .child(
+                img(view.back.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(corners))
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(
+                img(view.front.clone())
+                    .relative()
+                    .size(px(size))
+                    .rounded(px(size / 8.)),
+            ),
+        None => scene.child(icon(symbol, size * 0.6).text_color(white().opacity(0.85))),
+    }
+}
+
+impl Launcher {
+    pub(super) fn spot(&self, page: &Page) -> Option<(Installation, Spot)> {
+        let (id, key) = match page {
+            Page::World(id, key) | Page::Server(id, key) => (id, key),
+            _ => return None,
+        };
+        let holds = self.holds.get(id)?;
+        let spot = match page {
+            Page::Server(..) => holds
+                .servers
+                .iter()
+                .find(|held| held.server.address == *key)
+                .map(|held| Spot::Server(held.clone())),
+            _ => holds
+                .worlds
+                .iter()
+                .find(|held| held.world.folder == *key)
+                .map(|held| Spot::World(held.clone())),
+        };
+        Some((self.one(id)?.clone(), spot?))
+    }
+
+    /// All that can be played straight from here, the last played first.
+    pub(super) fn spots(&self) -> Vec<(Installation, Spot)> {
+        let ready = self.all.iter().filter(|one| {
+            !self.getting.contains_key(&one.id) && !self.stopped.contains_key(&one.id)
+        });
+        let mut all: Vec<(Installation, Spot)> = ready
+            .filter_map(|one| Some((one, self.holds.get(&one.id)?)))
+            .flat_map(|(one, holds)| {
+                let worlds = holds.worlds.iter().filter(|_| holds.opens);
+                let worlds = worlds.cloned().map(Spot::World);
+                let servers = holds.servers.iter().cloned().map(Spot::Server);
+                worlds.chain(servers).map(|spot| (one.clone(), spot))
+            })
+            .collect();
+        all.sort_by_key(|(one, spot)| std::cmp::Reverse(spot.newest(one)));
+        all
+    }
+
+    /// What the button that plays `spot` says.
+    pub(super) fn spot_words(&self, one: &Installation, spot: &Spot) -> &'static str {
+        match self.plays_at(&one.id, &spot.place()) {
+            true => "Go back in",
+            false => "Play",
+        }
+    }
+
+    /// Its installation's block and name, and when it was played.
+    pub(super) fn spot_line(&self, one: &Installation, words: String) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .child(
+                img(block(&one.block).picture())
+                    .flex_none()
+                    .size(px(18.))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .child(div().min_w_0().truncate().child(words))
+            .into_any_element()
+    }
+
+    /// The button that plays `spot`, under the name `id`.
+    pub(super) fn play_spot(
+        &self,
+        id: String,
+        button: Button,
+        one: &Installation,
+        spot: &Spot,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (of, place) = (one.id.clone(), spot.place());
+        self.button(
+            id,
+            button.label(self.spot_words(one, spot)),
+            style,
+            cx,
+            move |launcher, window, cx| launcher.play_at(&of, place.clone(), window, cx),
+        )
+        .into_any_element()
+    }
+
+    /// An installation's worlds and servers, on its page.
+    pub(super) fn holds_pane(&self, one: &Installation, style: &Style, cx: &Context<Self>) -> Div {
+        let id = one.id.clone();
+        let add = self.button(
+            "add-world-file",
+            Button::new("add-world-file")
+                .size(ButtonSize::Small)
+                .icon("folder")
+                .label("Add from a file"),
+            style,
+            cx,
+            move |launcher, window, cx| launcher.pick_world(&id, window, cx),
+        );
+        let holds = self.holds.get(&one.id);
+        let row = |spot: Spot, plays: bool| {
+            let page = spot.page(one);
+            let open = Self::act(cx, move |launcher, window, _| {
+                launcher.go(page.clone(), window);
+            });
+            let key = spot.key().to_owned();
+            let words = match &spot {
+                Spot::World(held) => {
+                    format!("{}, {}", mode_words(held.world.mode), spot.played(one))
+                }
+                Spot::Server(_) => capital(&spot.played(one)),
+            };
+            let play = plays.then(|| {
+                let id = format!("play-row-{key}");
+                let button = Button::new(id.clone()).size(ButtonSize::Small);
+                div()
+                    .occlude()
+                    .child(self.play_spot(id, button, one, &spot, style, cx))
+            });
+            let shown = div()
+                .relative()
+                .w(px(64.))
+                .h(px(40.))
+                .flex_none()
+                .child(spot.picture(28., space::S));
+            ActionRow::new(spot.name().to_owned())
+                .id(format!("row-{key}"))
+                .subtitle(words)
+                .prefix(shown)
+                .suffix(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::M))
+                        .children(play)
+                        .child(icon("go-next", 16.).text_color(style.muted)),
+                )
+                .on_click(move |_, window, cx| open(window, cx))
+                .build(style)
+        };
+        let worlds = holds.map(|holds| &holds.worlds[..]).unwrap_or_default();
+        let opens = holds.is_some_and(|holds| holds.opens);
+        let servers = holds.map(|holds| &holds.servers[..]).unwrap_or_default();
+        let list = match worlds.is_empty() {
+            true => div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(style.muted)
+                .child("No worlds yet")
+                .into_any_element(),
+            false => PreferencesGroup::new()
+                .rows(
+                    worlds
+                        .iter()
+                        .map(|held| row(Spot::World(held.clone()), opens)),
+                )
+                .build(style)
+                .into_any_element(),
+        };
+        // Older ones open worlds from their own menu alone.
+        let known = holds.is_some() && !self.getting.contains_key(&one.id);
+        let hint = (known && !opens && !worlds.is_empty()).then(|| {
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .text_size(text::SECONDARY.px())
+                .text_color(style.muted)
+                .child(format!(
+                    "Version {} can only open worlds from the game’s own menu.",
+                    one.version
+                ))
+        });
+        let servers = (!servers.is_empty()).then(|| {
+            let rows = servers
+                .iter()
+                .map(|held| row(Spot::Server(held.clone()), true));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::M))
+                .mt(px(space::M))
+                .child(bold_title("servers", "Servers"))
+                .child(PreferencesGroup::new().rows(rows).build(style))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(bold_title("worlds", "Worlds"))
+                    .child(add),
+            )
+            .child(list)
+            .children(hint)
+            .children(servers)
+    }
+
+    /// One world's or server's own page.
+    pub(super) fn spot_page(
+        &self,
+        one: &Installation,
+        spot: &Spot,
+        room: f32,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let (side, width) = page_room(room, 640.);
+        // nothing-custom: block, its picture at the top of its page.
+        let shown = div()
+            .relative()
+            .w_full()
+            .h(px((width * 0.36).clamp(120., 220.)))
+            .rounded(px(HERO_RADIUS))
+            .overflow_hidden()
+            .child(spot.picture(96., HERO_RADIUS));
+        // Which installation, where that isn't the page before.
+        let of = (self.pages.len() < 2).then(|| {
+            let page = Page::Installation(one.id.clone());
+            let open = Self::act(cx, move |launcher, window, _| {
+                launcher.go(page.clone(), window);
+            });
+            let row = ActionRow::new("Installation")
+                .id("spot-installation")
+                .value(one.name.clone())
+                .on_click(move |_, window, cx| open(window, cx))
+                .build(style);
+            PreferencesGroup::new().row(row).build(style)
+        });
+        let parts = match spot {
+            Spot::World(held) => self.world_parts(one, held, style, cx),
+            Spot::Server(held) => self.server_parts(one, held, style, cx),
+        };
+        let inside = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XL))
+            .child(shown)
+            .children(of)
+            .children(parts);
+        let name = spot.name().to_owned();
+        NavigationPage::new(format!("spot-{}-{}", one.id, spot.key()), name.clone())
+            .header(self.back_header("spot-header", style, cx).title(
+                skaera::widgets::navigation::page_title("spot-title", name, style),
+            ))
+            .background(style.main)
+            .scroll(&self.spot_scroll)
+            .content(column("spot", &self.spot_scroll, side, width, inside))
+    }
+
+    fn world_parts(
+        &self,
+        one: &Installation,
+        held: &HeldWorld,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let world = &held.world.folder;
+        // Its files are in use while its game is open.
+        let free = !self.plays(&one.id);
+        let now = {
+            let (of, world) = (one.clone(), world.clone());
+            let button = Button::new("back-up")
+                .size(ButtonSize::Small)
+                .label("Back up now")
+                .disabled(!free);
+            self.button("back-up", button, style, cx, move |launcher, _, _| {
+                launcher.alter(&of, Change::BackUp(world.clone()));
+            })
+        };
+        let rows = held.backups.iter().enumerate().map(|(at, backup)| {
+            let (of, world, back) = (one.id.clone(), world.clone(), backup.clone());
+            let id = format!("go-back-{at}");
+            let button = Button::new(id.clone())
+                .size(ButtonSize::Small)
+                .label("Go back to this")
+                .disabled(!free);
+            let button = self.button(id, button, style, cx, move |launcher, window, cx| {
+                let open = Open::GoBack(of.clone(), world.clone(), back.clone());
+                launcher.show_dialog(open, window, cx);
+            });
+            ActionRow::new(capital(&format!(
+                "{}, {}",
+                day_of(backup.made),
+                clock(backup.made)
+            )))
+            .subtitle(format!("{}, {}", backup.why, size_words(backup.size)))
+            .suffix(button)
+            .build(style)
+        });
+        let list = match held.backups.is_empty() {
+            true => div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(style.muted)
+                .child("No backups yet")
+                .into_any_element(),
+            false => PreferencesGroup::new()
+                .rows(rows)
+                .build(style)
+                .into_any_element(),
+        };
+        let backups = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(bold_title("backups", "Backups"))
+                    .child(now),
+            )
+            .child(list);
+        let link = |id: &'static str, title: &'static str| ActionRow::new(title).id(id);
+        let mut group = PreferencesGroup::new();
+        if self.all.len() > 1 && free {
+            let (of, world) = (one.id.clone(), world.clone());
+            let ask = Self::act(cx, move |launcher, window, cx| {
+                launcher.show_dialog(Open::MoveWorld(of.clone(), world.clone()), window, cx);
+            });
+            group = group.row(
+                link("move-world", "Move to another installation")
+                    .on_click(move |_, window, cx| ask(window, cx))
+                    .build(style),
+            );
+        }
+        let save = {
+            let (of, world, name) = (one.clone(), world.clone(), held.world.name.clone());
+            Self::act(cx, move |launcher, window, cx| {
+                launcher.save_world(&of, &world, &name, window, cx);
+            })
+        };
+        group = group.row(
+            link("save-world", "Save as a file")
+                .on_click(move |_, window, cx| save(window, cx))
+                .build(style),
+        );
+        let (of, world) = (one.clone(), world.clone());
+        let delete = self.deleting("delete-world", "Delete this world", style, cx, {
+            move |launcher, window, _| {
+                launcher.back(window);
+                launcher.alter(&of, Change::DeleteWorld(world.clone()));
+            }
+        });
+        let mut parts = vec![
+            backups.into_any_element(),
+            group.build(style).into_any_element(),
+        ];
+        parts.extend(free.then_some(delete));
+        parts
+    }
+
+    fn server_parts(
+        &self,
+        one: &Installation,
+        held: &HeldServer,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let address = held.server.address.clone();
+        let button = Button::new("copy-address")
+            .flat()
+            .size(ButtonSize::Icon)
+            .icon("edit-copy")
+            .label("Copy the address");
+        let copied = address.clone();
+        let copy = self.button("copy-address", button, style, cx, move |launcher, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            launcher.say("Address copied", cx);
+        });
+        let row = ActionRow::new("Address")
+            .value(address)
+            .suffix(copy)
+            .build(style);
+        let mut parts = vec![
+            PreferencesGroup::new()
+                .row(row)
+                .build(style)
+                .into_any_element(),
+        ];
+        if !self.plays(&one.id) {
+            let (of, server) = (one.clone(), held.server.clone());
+            parts.push(self.deleting(
+                "remove-server",
+                "Remove this server",
+                style,
+                cx,
+                move |launcher, window, _| {
+                    launcher.back(window);
+                    launcher.alter(&of, Change::RemoveServer(server.clone()));
+                },
+            ));
+        }
+        parts
+    }
+
+    /// The red button at a page's end.
+    pub(super) fn deleting(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        style: &Style,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
+    ) -> AnyElement {
+        let button = Button::new(id)
+            .destructive()
+            .size(ButtonSize::Large)
+            .label(label);
+        div()
+            .flex()
+            .child(self.button(id, button, style, cx, act))
+            .into_any_element()
+    }
+
+    /// Asks for a change to what `one` holds.
+    pub(super) fn alter(&self, one: &Installation, change: Change) {
+        self.ask(Ask::Change(one.clone(), change, self.settings.keep));
+    }
+
+    pub(super) fn say(&self, words: impl Into<skaera::SharedString>, cx: &mut Context<Self>) {
+        let toast = Toast::new(words);
+        self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
+    }
+
+    fn pick_world(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(one) = self.one(id).cloned() else {
+            return;
+        };
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn_in(window, async move |launcher, cx| {
+            let chosen = chosen.await;
+            let _ = launcher.update(cx, |launcher, cx| match chosen {
+                Ok(Ok(Some(files))) => files
+                    .into_iter()
+                    .for_each(|file| launcher.alter(&one, Change::AddWorld(file))),
+                Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    fn save_world(
+        &self,
+        one: &Installation,
+        world: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (one, world) = (one.clone(), world.to_owned());
+        let name = format!("{}.zip", name.replace('/', "_"));
+        let chosen = cx.prompt_for_new_path(&PathBuf::new(), Some(&name));
+        cx.spawn_in(window, async move |launcher, cx| {
+            let chosen = chosen.await;
+            let _ = launcher.update(cx, |launcher, cx| match chosen {
+                Ok(Ok(Some(file))) => launcher.alter(&one, Change::SaveAs(world, file)),
+                Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    /// The page a world or server had, once it's gone.
+    pub(super) fn gone_page(&self, style: &Style, cx: &mut Context<Self>) -> NavigationPage {
+        NavigationPage::new("gone", "")
+            .header(self.back_header("gone-header", style, cx))
+            .background(style.main)
+            .content(StatusPage::new("gone", "It isn’t here any more").build(style))
+    }
+}
+
+pub(super) fn mode_words(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Survival => "Survival",
+        Mode::Creative => "Creative",
+        Mode::Adventure => "Adventure",
+        Mode::Spectator => "Spectator",
+        Mode::Hardcore => "Hardcore",
+    }
+}
+
+/// `words` with a capital at the front.
+pub(super) fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+/// "24 MB", "1.3 GB".
+pub(super) fn size_words(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1e6;
+    match megabytes {
+        1000.0.. => format!("{:.1} GB", megabytes / 1000.),
+        1.0.. => format!("{megabytes:.0} MB"),
+        _ => format!("{:.0} KB", (bytes as f64 / 1e3).max(1.)),
+    }
+}

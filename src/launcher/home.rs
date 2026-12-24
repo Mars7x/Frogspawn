@@ -1,0 +1,770 @@
+//! The page to play from: the last played installation large at the top, the
+//! others as cards under it.
+
+use super::worlds::Spot;
+use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
+use crate::blocks::block;
+use frogspawn_core::installation::Installation;
+use frogspawn_core::modrinth::Sort;
+use frogspawn_core::mods::Added;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use skaera::widgets::navigation::breakpoints::switcher_at_foot;
+use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::{
+    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, ProgressBar,
+    StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
+};
+use skaera::{
+    AnyElement, Context, Div, ElementId, FontWeight, ObjectFit, Role, SharedString, Stateful,
+    Window, black, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, white,
+};
+
+pub(super) const WIDEST: f32 = 1040.;
+const CARD: f32 = 230.;
+const GAP: f32 = 16.;
+
+/// In the order they're shown.
+const TABS: [Tab; 3] = [Tab::Play, Tab::Screenshots, Tab::Skins];
+
+impl Launcher {
+    /// `page`, or the one to play from.
+    pub(super) fn page_of(
+        &mut self,
+        page: Option<&Page>,
+        room: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        match page {
+            Some(Page::Installation(id)) => match self.one(id).cloned() {
+                Some(one) => self.installation_page(&one, room, style, window, cx),
+                None => self.gone_page(style, cx),
+            },
+            Some(Page::Browse(id)) => {
+                let one = self.one(id).cloned();
+                self.browse_page(one.as_ref(), room, style, cx)
+            }
+            Some(Page::Packs) => self.browse_page(None, room, style, cx),
+            Some(Page::Project(id, key)) => {
+                let one = id.as_deref().and_then(|id| self.one(id)).cloned();
+                self.project_page(one.as_ref(), key, room, style, cx)
+            }
+            Some(page) => match self.spot(page) {
+                Some((one, spot)) => self.spot_page(&one, &spot, room, style, cx),
+                None => self.gone_page(style, cx),
+            },
+            None if self.settings.accounts.is_empty() => self.welcome_page(room, style, cx),
+            None if self.tab == Tab::Skins => self.skins_page(room, style, window, cx),
+            None if self.tab == Tab::Screenshots => self.screenshots_page(room, style, window, cx),
+            None => self.home_page(room, style, window, cx),
+        }
+    }
+
+    fn home_page(
+        &mut self,
+        room: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let page = self.tab_page("home", room, style, window, cx);
+        let Some(first) = self.all.first().cloned() else {
+            let add = self.button(
+                "first-installation",
+                Button::new("first-installation")
+                    .primary()
+                    .size(ButtonSize::Large)
+                    .label("New installation"),
+                style,
+                cx,
+                |launcher, window, cx| launcher.show_dialog(Open::Add, window, cx),
+            );
+            return page.content(
+                StatusPage::new("no-installations", "Ready when you are")
+                    .icon("cube")
+                    .narrow(room < 550.)
+                    .child(add)
+                    .build(style),
+            );
+        };
+        let (side, width) = page_room(room, WIDEST);
+        let phone = room < 550.;
+        let across = match phone {
+            true => 1,
+            false => ((width + GAP) / (CARD + GAP)).floor().max(1.) as usize,
+        };
+        let card = (width - GAP * (across as f32 - 1.)) / across as f32;
+        // What was played last: a world or server, or an installation from its
+        // own first screen. With a game open, that.
+        let mut spots = self.spots();
+        let open = self.game.as_ref().map(|game| (&game.id, &game.place));
+        let last = match open {
+            Some((id, place)) => spots
+                .iter()
+                .position(|(one, spot)| one.id == *id && spot.place() == *place),
+            None => spots
+                .first()
+                .filter(|(one, spot)| spot.newest(one) >= first.played.unwrap_or(0))
+                .map(|_| 0),
+        };
+        let last = last.map(|at| spots.remove(at));
+        let first = match open.filter(|_| last.is_none()) {
+            Some((id, _)) => self.one(id).cloned().unwrap_or(first),
+            None => first,
+        };
+        let top = match &last {
+            Some((one, spot)) => self.spot_hero(one, spot, phone, style, window, cx),
+            None => self.hero(&first, true, phone, style, window, cx),
+        };
+        spots.truncate(4);
+        let others: Vec<Installation> = self
+            .all
+            .iter()
+            .filter(|one| last.is_some() || one.id != first.id)
+            .cloned()
+            .collect();
+        let more = |id: &'static str, label: &'static str, open: Open| {
+            let button = Button::new(id)
+                .size(ButtonSize::Small)
+                .icon("list-add")
+                .label(label);
+            let button = match open {
+                Open::Add => button.shortcut("ctrl-n"),
+                _ => button,
+            };
+            self.button(id, button, style, cx, move |launcher, window, cx| {
+                launcher.show_dialog(open.clone(), window, cx);
+            })
+        };
+        let new_world = self
+            .can_hold_worlds()
+            .next()
+            .is_some()
+            .then(|| more("new-world", "New world", Open::NewWorld));
+        let new_server = self
+            .ready()
+            .next()
+            .is_some()
+            .then(|| more("add-server", "Add server", Open::AddServer));
+        let news = [new_world, new_server].into_iter().flatten();
+        let add = more("new-installation", "New installation", Open::Add);
+        let servers = |spot: &Spot| matches!(spot, Spot::Server(_));
+        let called = match (
+            spots.iter().all(|(_, spot)| servers(spot)),
+            spots.iter().any(|(_, spot)| servers(spot)),
+        ) {
+            (true, _) => "Servers",
+            (_, true) => "Worlds and servers",
+            _ => "Worlds",
+        };
+        let section = |title: Option<Stateful<Div>>, buttons: Vec<Stateful<Div>>| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(space::S))
+                .mt(px(28.))
+                .mb(px(space::M))
+                .child(div().children(title))
+                .child(div().flex().flex_wrap().gap(px(space::S)).children(buttons))
+        };
+        let grid = || div().flex().flex_wrap().gap(px(GAP));
+        let mut inside = div().flex().flex_col().child(top);
+        let mut buttons: Vec<Stateful<Div>> = news.collect();
+        if !spots.is_empty() {
+            let title = Some(bold_title("spots", called));
+            let cards = spots
+                .iter()
+                .map(|(one, spot)| self.spot_card(one, spot, card, phone, style, cx));
+            inside = inside
+                .child(section(title, std::mem::take(&mut buttons)))
+                .child(grid().children(cards));
+        }
+        buttons.push(add);
+        let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
+        let cards = others
+            .iter()
+            .map(|one| self.card(one, card, phone, style, cx));
+        let inside = inside
+            .child(section(title, buttons))
+            .child(grid().children(cards));
+        page.scroll(&self.home_scroll).content(column(
+            "home",
+            &self.home_scroll,
+            side,
+            width,
+            inside,
+        ))
+    }
+
+    /// The world or server last played, large.
+    fn spot_hero(
+        &self,
+        one: &Installation,
+        spot: &Spot,
+        phone: bool,
+        style: &Style,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let words = match self.plays_at(&one.id, &spot.place()) {
+            true => format!("{}, still open", one.name),
+            false => format!("{}, {}", one.name, spot.played(one)),
+        };
+        let button = Button::new("play-spot")
+            .primary()
+            .pill()
+            .size(ButtonSize::Large)
+            .icon("play");
+        let action = self.play_spot("play-spot".to_owned(), button, one, spot, style, cx);
+        self.hero_frame(
+            "hero-spot",
+            spot.name().to_owned(),
+            spot.picture(112., HERO_RADIUS),
+            self.spot_line(one, words),
+            action,
+            Some(spot.page(one)),
+            phone,
+            window,
+            cx,
+        )
+    }
+
+    fn spot_card(
+        &self,
+        one: &Installation,
+        spot: &Spot,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = format!("{}-{}", one.id, spot.key());
+        let id = format!("play-{key}");
+        let button = Button::new(id.clone()).size(ButtonSize::Medium);
+        let play = self.play_spot(id, button, one, spot, style, cx);
+        let line = small(style).child(self.spot_line(one, one.name.clone()));
+        self.card_frame(
+            &key,
+            spot.name().to_owned(),
+            spot.picture(if phone { 40. } else { 72. }, radius::ROW),
+            line,
+            Some(play),
+            spot.page(one),
+            width,
+            phone,
+            style,
+            cx,
+        )
+    }
+
+    /// One of the tabs' pages: who plays at the start of its header, the tabs
+    /// in the middle, or along the foot of a narrow window.
+    pub(super) fn tab_page(
+        &self,
+        tag: &'static str,
+        room: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let foot = switcher_at_foot(room);
+        let accounts = self.accounts(style, window, cx);
+        let tab = |name: &'static str, icon| ViewSwitcherItem::new(name, name).icon(icon);
+        let (play, shots) = (tab("Play", "play"), tab("Screenshots", "image"));
+        let skins = tab("Skins", "system-users");
+        let active = TABS.iter().position(|tab| *tab == self.tab).unwrap_or(0);
+        let show = cx.listener(|launcher, at: &usize, _, cx| {
+            launcher.show_tab(TABS[(*at).min(2)], cx);
+            cx.notify();
+        });
+        let ring = |at: usize, tab| {
+            self.ring
+                .control(tab, ("tab", at).into(), radius::BUTTON, cx)
+        };
+        let mut header = self.header("tabs-header", cx).start(accounts);
+        let mut page = NavigationPage::new(tag, tag).background(style.main);
+        if foot {
+            let tabs = ViewSwitcherBar::new("tabs")
+                .item(play)
+                .item(shots)
+                .item(skins)
+                .label("Pages")
+                .active(active)
+                .reveal(true)
+                .on_activate(show)
+                .build_with(style, ring);
+            page = page.bottom_bar(tabs);
+        } else {
+            let tabs = ViewSwitcher::new("tabs")
+                .item(play)
+                .item(shots)
+                .item(skins)
+                .label("Pages")
+                .active(active)
+                .on_activate(show)
+                .build_with(style, ring);
+            header = header.title(tabs);
+        }
+        page.header(header.end(self.main_menu(style, window, cx)))
+    }
+
+    /// A page's header, whose Close asks first with a game open.
+    pub(super) fn header(&self, id: &'static str, cx: &Context<Self>) -> HeaderBar {
+        HeaderBar::new(id).on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
+    }
+
+    fn main_menu(
+        &self,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let shortcuts = MenuItem::new("menu-shortcuts", "Keyboard shortcuts")
+            .shortcut("ctrl-?")
+            .on_activate(Self::act(cx, |launcher, window, cx| {
+                launcher.show_dialog(Open::Shortcuts, window, cx);
+            }));
+        let about = MenuItem::new("menu-about", "About Frogspawn")
+            .on_activate(Self::act(cx, |launcher, window, cx| {
+                launcher.show_dialog(Open::About, window, cx)
+            }));
+        MenuButton::new("main-menu")
+            .icon("open-menu")
+            .label("Menu")
+            .menu(Menu::new().item(shortcuts).item(about))
+            .focus_ring(&self.ring)
+            .build(style, window, cx)
+    }
+
+    /// "Fabric", "Fabric and 12 mods": what `id` has besides the game.
+    fn mods_in(&self, id: &str) -> Option<String> {
+        let loader = self.one(id)?.loader.as_ref()?.kind.name();
+        let on = |added: &&Added| added.on && added.sort == Sort::Mod;
+        Some(match self.holds_of(id).mods.iter().filter(on).count() {
+            0 => loader.to_owned(),
+            1 => format!("{loader} and 1 mod"),
+            mods => format!("{loader} and {mods} mods"),
+        })
+    }
+
+    /// Its version, its mods and when it was played.
+    fn about(&self, one: &Installation) -> String {
+        let mods = self.mods_in(&one.id);
+        let mods = mods.map_or(String::new(), |mods| format!(", {mods}"));
+        match one.played {
+            Some(at) => format!("Version {}{mods}, played {}", one.version, day_of(at)),
+            None => format!("Version {}{mods}, not played yet", one.version),
+        }
+    }
+
+    /// What the button that plays `one` says.
+    fn play_words(&self, one: &Installation) -> &'static str {
+        match self.plays(&one.id) {
+            true => "Go back in",
+            false => "Open Minecraft",
+        }
+    }
+
+    /// `one` large, with what's happening to it and the button that plays it.
+    /// It opens its page where `opens`.
+    pub(super) fn hero(
+        &self,
+        one: &Installation,
+        opens: bool,
+        phone: bool,
+        style: &Style,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = one.id.clone();
+        let line: SharedString = if self.getting.contains_key(&id) {
+            "Getting it ready".into()
+        } else if let Some(why) = self.stopped.get(&id) {
+            format!("Download stopped. {why}").into()
+        } else {
+            self.about(one).into()
+        };
+        let action = match self.getting.get(&id) {
+            Some(progress) => div()
+                .w(px(180.))
+                .h(px(40.))
+                .flex()
+                .items_center()
+                .child(self.bar("hero-progress", progress.fraction(), style))
+                .into_any_element(),
+            None => {
+                let stopped = self.stopped.contains_key(&id);
+                // The page and the one it slides over both have one.
+                let name = if opens { "play-last" } else { "play-this" };
+                let button = Button::new(name).primary().pill().size(ButtonSize::Large);
+                let button = match stopped {
+                    true => button.label("Try again"),
+                    false => button.icon("play").label(self.play_words(one)),
+                };
+                self.button(
+                    name,
+                    button,
+                    style,
+                    cx,
+                    move |launcher, window, cx| match stopped {
+                        true => launcher.get_ready(&id, cx),
+                        false => launcher.play(&id, window, cx),
+                    },
+                )
+                .into_any_element()
+            }
+        };
+        let page = opens.then(|| Page::Installation(one.id.clone()));
+        self.hero_frame(
+            if opens { "hero-last" } else { "hero-this" },
+            one.name.clone(),
+            picture(&one.block, HERO_RADIUS),
+            div().truncate().child(line).into_any_element(),
+            action,
+            page,
+            phone,
+            window,
+            cx,
+        )
+    }
+
+    /// A large picture with a name and a line on it, and what plays it. All
+    /// of it opens `page`.
+    #[allow(clippy::too_many_arguments)]
+    fn hero_frame(
+        &self,
+        id: &'static str,
+        name: String,
+        shown: Div,
+        line: AnyElement,
+        action: AnyElement,
+        page: Option<Page>,
+        phone: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let tall = f32::from(window.viewport_size().height) * 0.42;
+        let words = div()
+            .absolute()
+            .left(px(24.))
+            .right(px(if phone { 24. } else { 210. }))
+            .bottom(px(if phone { 80. } else { 22. }))
+            .text_color(white())
+            .child(
+                div()
+                    .id("hero-name")
+                    .role(Role::Heading)
+                    .aria_level(if page.is_some() { 2 } else { 1 })
+                    .aria_label(name.clone())
+                    .text_size(text::TITLE_1.px())
+                    .line_height(text::TITLE_1.line_px())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(white().opacity(0.86))
+                    .child(line),
+            );
+        // nothing-custom: block, a picture with a name on it.
+        div()
+            .id(id)
+            .relative()
+            .w_full()
+            .h(px(tall.clamp(200., 316.)))
+            .rounded(px(HERO_RADIUS))
+            .overflow_hidden()
+            .child(shown)
+            // nothing-custom: block, shade under the name, to read it by.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(HERO_RADIUS))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(black().opacity(0.), 0.35),
+                        linear_color_stop(black().opacity(0.62), 1.),
+                    )),
+            )
+            .children(page.map(|page| self.opener("open-hero", name, page, HERO_RADIUS, cx)))
+            .child(words)
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(24.))
+                    .when(phone, |action| action.left(px(24.)))
+                    .when(!phone, |action| action.right(px(24.)))
+                    .occlude()
+                    .child(action),
+            )
+    }
+
+    fn bar(&self, id: &'static str, fraction: f32, style: &Style) -> Div {
+        ProgressBar::new(fraction)
+            .id(id)
+            .label("Download")
+            .height(6.)
+            .track(white().opacity(0.3))
+            .fill(white())
+            .glide(ElementId::Name(format!("{id}-glide").into()))
+            .build(style)
+    }
+
+    /// What opens a page: all of its picture or card, under
+    /// the buttons on it.
+    fn opener(
+        &self,
+        id: impl Into<SharedString>,
+        name: String,
+        page: Page,
+        corners: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id: SharedString = id.into();
+        let open = Self::act(cx, move |launcher, window, _| {
+            launcher.go(page.clone(), window);
+        });
+        let area = div()
+            .id(ElementId::Name(id.clone()))
+            .size_full()
+            .tab_index(0)
+            .role(Role::Button)
+            .aria_label(name)
+            .aria_description("Open its page")
+            .on_click(move |_, window, cx| open(window, cx));
+        div()
+            .id(ElementId::Name(format!("{id}-place").into()))
+            .absolute()
+            .inset_0()
+            .child(self.ring.control(area, ElementId::Name(id), corners, cx))
+    }
+
+    fn card(
+        &self,
+        one: &Installation,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = one.id.clone();
+        let line = match self.getting.get(&id) {
+            Some(progress) => div()
+                .h(text::SECONDARY.line_px())
+                .flex()
+                .items_center()
+                .child(
+                    ProgressBar::new(progress.fraction())
+                        .id(ElementId::Name(format!("progress-{id}").into()))
+                        .label(format!("Download of {}", one.name))
+                        .build(style),
+                ),
+            None => small(style).truncate().child(
+                match (self.plays(&id), self.stopped.contains_key(&id)) {
+                    (true, _) => "Still open".to_owned(),
+                    (_, true) => "Download stopped".to_owned(),
+                    _ => match self.mods_in(&id) {
+                        Some(mods) => format!("{}, {mods}", one.version),
+                        None => one.version.clone(),
+                    },
+                },
+            ),
+        };
+        let retry = self.stopped.contains_key(&id).then(|| {
+            let name = format!("retry-{id}");
+            let id = id.clone();
+            let button = Button::new(name.clone())
+                .size(ButtonSize::Small)
+                .label("Try again");
+            self.button(name, button, style, cx, move |launcher, _, cx| {
+                launcher.get_ready(&id, cx);
+            })
+            .into_any_element()
+        });
+        self.card_frame(
+            &id,
+            one.name.clone(),
+            picture(&one.block, radius::ROW),
+            line,
+            retry,
+            Page::Installation(id.clone()),
+            width,
+            phone,
+            style,
+            cx,
+        )
+    }
+
+    /// A picture, a name and a line under it, and a button, opening `page`.
+    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn card_frame(
+        &self,
+        id: &str,
+        name: String,
+        picture: Div,
+        line: Div,
+        end: Option<AnyElement>,
+        page: Page,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let inner = radius::ROW;
+        let shown = div()
+            .relative()
+            .flex_none()
+            .overflow_hidden()
+            .rounded(px(inner))
+            .child(picture);
+        let shown = match phone {
+            true => shown.w(px(104.)).h(px(65.)),
+            false => shown.w_full().h(px((width - 12.) * 9. / 16.)),
+        };
+        // nothing-custom: block, a picture on its card.
+        div()
+            .id(ElementId::Name(format!("card-{id}").into()))
+            .relative()
+            .w(px(width))
+            .rounded(px(radius::SURFACE))
+            .bg(style.inset)
+            .child(self.opener(
+                format!("open-{id}"),
+                name.clone(),
+                page,
+                radius::SURFACE,
+                cx,
+            ))
+            .child(
+                div()
+                    .p(px(6.))
+                    .flex()
+                    .when(phone, |card| card.items_center())
+                    .when(!phone, |card| card.flex_col())
+                    .child(shown)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::S))
+                            .min_w_0()
+                            .when(phone, |foot| foot.flex_1())
+                            .px(px(10.))
+                            .py(px(space::S))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().child(name))
+                                    .child(line),
+                            )
+                            .children(end.map(|end| div().occlude().child(end))),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// A heading over part of a page.
+pub(super) fn bold_title(id: &'static str, words: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(words)
+        .text_size(text::TITLE.px())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(words)
+}
+
+/// The line under a card's name.
+pub(super) fn small(style: &Style) -> Div {
+    div()
+        .text_size(text::SECONDARY.px())
+        .line_height(text::SECONDARY.line_px())
+        .font_weight(FontWeight::NORMAL)
+        .text_color(style.muted)
+}
+
+/// The block called `id` on its own colour, filling what it's in.
+pub(super) fn picture(id: &str, corners: f32) -> Div {
+    let block = block(id);
+    // nothing-custom: block, a picture of a block on its colour.
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(corners))
+        .bg(rgb(block.tint))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            img(block.picture())
+                .size_full()
+                .object_fit(ObjectFit::Contain),
+        )
+}
+
+fn moment(seconds: u64) -> Timestamp {
+    let seconds = i64::try_from(seconds).ok();
+    seconds
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+/// The day so many seconds after 1970 began.
+pub(super) fn day_of(seconds: u64) -> String {
+    day(moment(seconds))
+}
+
+/// The time then, here: "14:05".
+pub(super) fn clock(seconds: u64) -> String {
+    let here = moment(seconds).to_zoned_datetime(TimeZone::system());
+    here.strftime("%H:%M").to_string()
+}
+
+/// The day `at` was, here, as it's said today.
+pub(super) fn day(at: Timestamp) -> String {
+    let zone = TimeZone::system();
+    let now = Timestamp::now().to_zoned_datetime(zone.clone());
+    day_words(&at.to_zoned_datetime(zone), &now)
+}
+
+/// The day `then` was, said on `now`.
+fn day_words(then: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    let since = (now.date() - then.date()).get_days();
+    let format = match since {
+        ..=0 => return "today".to_owned(),
+        1 => return "yesterday".to_owned(),
+        2..=6 => "%A",
+        _ if then.year() == now.year() => "%B %-d",
+        _ => "%B %-d, %Y",
+    };
+    then.strftime(format).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_are_said_as_people_say_them() {
+        let at = |words: &str| -> ZonedDateTime { format!("{words}T12:00[UTC]").parse().unwrap() };
+        let now = at("2026-12-24");
+        for (day, words) in [
+            ("2026-12-24", "today"),
+            ("2026-12-23", "yesterday"),
+            ("2026-12-20", "Sunday"),
+            ("2026-12-12", "December 12"),
+            ("2025-12-31", "December 31, 2025"),
+        ] {
+            assert_eq!(day_words(&at(day), &now), words);
+        }
+    }
+}

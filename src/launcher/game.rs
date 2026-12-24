@@ -1,0 +1,634 @@
+//! The game in the window. Its block grows out of the page to fill the window
+//! as it starts, and its own picture takes over from there. At the top edge a
+//! bar comes down to go back to the launcher, with the game still open.
+
+use super::home::picture;
+use super::{HERO_RADIUS, Launcher, Open, Tab};
+use crate::holds::Change;
+use crate::work::Ask;
+use frogspawn_core::fetch::Progress;
+use frogspawn_core::installation::{self, now};
+use frogspawn_core::launch::Place;
+use frogspawn_core::signin::Member;
+use frogspawn_stage::{Event, Input, Picture, Stage};
+use skaera::widgets::motion::{self, Track, ease_in_out};
+use skaera::widgets::navigation::breakpoints;
+use skaera::widgets::style::space;
+use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
+use skaera::{
+    AnyElement, Bounds, Context, CursorStyle, DmaBufFrame, FocusHandle, Hsla, KeyDownEvent,
+    KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, ScrollDelta, Window, black,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+/// How near the top edge brings the bar, and how far away keeps it.
+const NEAR: f32 = 46.;
+const AWAY: f32 = 70.;
+/// How long the block takes to fill the window.
+const GROW: f32 = 0.42;
+/// How long a game may take to close by itself before it's stopped.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+pub(super) struct Game {
+    pub id: String,
+    pub place: Place,
+    /// When it was opened, in seconds since 1970.
+    began: u64,
+    progress: Arc<Progress>,
+    stage: Option<Rc<Stage>>,
+    /// When its display opened: from then on it's starting.
+    since: Option<Instant>,
+    picture: Option<Picture>,
+    /// Whether it shows no pointer, or holds it to look around.
+    hidden: bool,
+    locked: bool,
+    /// Whether it's what the window shows, and how far it's come.
+    shown: bool,
+    grown: Track,
+    bar: bool,
+    focus: FocusHandle,
+    /// Where it's drawn.
+    area: Rc<Cell<Bounds<Pixels>>>,
+    /// What's to happen once it's closed.
+    then: Then,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Then {
+    /// It wasn't asked to close.
+    Nothing,
+    Stay,
+    Quit,
+    Play(String, Place),
+}
+
+impl Game {
+    /// Whether it's still to show its first picture.
+    pub fn is_starting(&self) -> bool {
+        self.picture.is_none()
+    }
+
+    /// Whether it's over the launcher.
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    fn tell(&self, input: Input) {
+        if let Some(stage) = &self.stage {
+            stage.send(input);
+        }
+    }
+
+    fn step(&self) -> &'static str {
+        match self.since {
+            _ if self.then != Then::Nothing => "Closing",
+            None if self.progress.total.load(Ordering::Relaxed) > 0 => "Getting it ready",
+            None => "Checking your files",
+            Some(since) if since.elapsed() < Duration::from_secs(5) => "Starting Minecraft",
+            Some(_) => "Nearly there",
+        }
+    }
+}
+
+impl Launcher {
+    /// Opens `id` at its own first screen, or shows it if it's open.
+    pub(super) fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.game.as_ref().filter(|game| game.id == id);
+        let place = open.map_or(Place::Title, |game| game.place.clone());
+        self.play_at(id, place, window, cx);
+    }
+
+    /// Opens `id` at `place`, or shows it if it went there.
+    pub(super) fn play_at(
+        &mut self,
+        id: &str,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let animate = motion::animate(cx);
+        if let Some(game) = &mut self.game {
+            if game.id != id || game.place != place {
+                self.show_dialog(Open::Instead(id.to_owned(), place), window, cx);
+                return;
+            }
+            game.shown = true;
+            game.grown.set(true, animate);
+            window.focus(&game.focus);
+            self.tell_focus(window);
+            return;
+        }
+        let Some(one) = self.one(id).cloned() else {
+            return;
+        };
+        // Play is for those who've signed in with an account that owns the game.
+        let me = self.me();
+        let Some(member) = me.member else {
+            self.show_dialog(Open::Again(id.to_owned(), place), window, cx);
+            return;
+        };
+        let progress = Arc::new(Progress::default());
+        // The game's room is the window without the shadow round it: it lays
+        // out its first screen by this, and not again.
+        let mut room = window.viewport_size();
+        let shadow = room.width - px(breakpoints::available_width(window));
+        room.width -= shadow;
+        room.height -= shadow;
+        let scale = window.scale_factor();
+        let pixels = |length: Pixels| (f32::from(length) * scale).round().max(1.) as i32;
+        self.ask(Ask::Play {
+            installation: one,
+            member: Member {
+                id: member,
+                name: me.name,
+                skin: None,
+            },
+            place: place.clone(),
+            size: (pixels(room.width), pixels(room.height)),
+            progress: progress.clone(),
+        });
+        let mut grown = Track::new(GROW, GROW, 0.);
+        grown.set(true, animate);
+        let game = Game {
+            id: id.to_owned(),
+            place,
+            began: now(),
+            progress,
+            stage: None,
+            since: None,
+            picture: None,
+            hidden: false,
+            locked: false,
+            shown: true,
+            grown,
+            bar: false,
+            focus: cx.focus_handle(),
+            area: Rc::default(),
+            then: Then::Nothing,
+        };
+        window.focus(&game.focus);
+        self.game = Some(game);
+        self.watch(cx);
+    }
+
+    pub(super) fn opened(&mut self, stage: Stage, window: &Window) {
+        if let Some(game) = &mut self.game {
+            game.stage = Some(Rc::new(stage));
+            game.since = Some(Instant::now());
+        }
+        self.tell_focus(window);
+    }
+
+    /// Tells the game whether the keyboard is its own.
+    pub(super) fn tell_focus(&self, window: &Window) {
+        if let Some(game) = &self.game {
+            let on = game.shown && window.is_window_active() && game.focus.is_focused(window);
+            game.tell(Input::Focus(on && self.open.is_none()));
+        }
+    }
+
+    pub(super) fn game_says(&mut self, event: Event, window: &Window, cx: &mut Context<Self>) {
+        let Some(game) = &mut self.game else {
+            return;
+        };
+        match event {
+            Event::Picture(picture) => {
+                let first = game.picture.replace(picture).is_none();
+                if first {
+                    let id = game.id.clone();
+                    let place = game.place.clone();
+                    self.change(&id, cx, |one| {
+                        one.played = Some(now());
+                        if let Place::Server(address) = place {
+                            one.joined.insert(address, now());
+                        }
+                    });
+                    installation::sort(&mut self.all);
+                    self.tell_focus(window);
+                }
+            }
+            Event::Pointer { hidden, locked } => {
+                game.hidden = hidden;
+                game.locked = locked;
+                game.bar &= !locked;
+            }
+            // Its program ends next, which is heard on its own.
+            Event::Gone => {}
+        }
+    }
+
+    pub(super) fn ended(
+        &mut self,
+        ended: Result<bool, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(game) = self.game.take() else {
+            return;
+        };
+        if self.open == Some(Open::Leave) || matches!(self.open, Some(Open::Instead(..))) {
+            self.close_dialog();
+        }
+        window.focus(&self.surface);
+        // What was played is backed up, and shown as it is now.
+        let one = self.one(&game.id).cloned();
+        let backs_up = self.settings.back_up && game.picture.is_some();
+        match one {
+            Some(one) if backs_up => self.alter(&one, Change::Played(game.began)),
+            Some(one) => self.look_at(&one.id),
+            None => {}
+        }
+        match game.then {
+            Then::Quit if backs_up => self.quitting = true,
+            Then::Quit => cx.quit(),
+            Then::Play(next, place) => self.play_at(&next, place, window, cx),
+            Then::Stay => {}
+            Then::Nothing => match ended {
+                Ok(true) => {}
+                Ok(false) => self.fail(
+                    "Minecraft closed unexpectedly",
+                    "Open it again to go on playing.",
+                    cx,
+                ),
+                Err(why) => self.fail("Minecraft didn’t open", why, cx),
+            },
+        }
+    }
+
+    /// Asks the game to close, and stops it if it doesn't.
+    fn close_game(&mut self, then: Then) {
+        let Some(game) = &mut self.game else {
+            return;
+        };
+        let asked = game.then != Then::Nothing;
+        game.then = then;
+        if game.stage.is_none() || game.picture.is_none() {
+            // Nothing to save yet.
+            game.progress.stop.store(true, Ordering::Relaxed);
+        } else if !asked {
+            game.tell(Input::Close);
+            let progress = game.progress.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(PATIENCE);
+                progress.stop.store(true, Ordering::Relaxed);
+            });
+        }
+    }
+
+    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+        match self.game {
+            Some(_) => self.close_game(Then::Quit),
+            None => cx.quit(),
+        }
+    }
+
+    pub(super) fn play_instead(&mut self, id: &str, place: Place) {
+        self.close_game(Then::Play(id.to_owned(), place));
+    }
+
+    pub(super) fn show_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(game) = &mut self.game {
+            game.shown = false;
+            game.bar = false;
+            game.grown.set(false, motion::animate(cx));
+        }
+        if let Some(game) = &self.game {
+            self.look_at(&game.id);
+        }
+        if self.tab == Tab::Screenshots {
+            self.show_tab(self.tab, cx);
+        }
+        window.focus(&self.surface);
+        self.tell_focus(window);
+    }
+
+    /// The game over everything, while it's shown or on its way.
+    pub(super) fn game_view(
+        &mut self,
+        floating: bool,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let game = self.game.as_ref()?;
+        let (come, moving) = game.grown.sample();
+        if come == 0. && !moving {
+            return None;
+        }
+        if moving {
+            motion::next_frame(window);
+        }
+        let one = self.one(&game.id)?;
+        let (name, block) = (one.name.clone(), one.block.clone());
+        let eased = ease_in_out(come);
+        let corners = if floating {
+            HERO_RADIUS
+        } else {
+            HERO_RADIUS * (1. - eased)
+        };
+        // Out of the page's picture, a little in from the window's edges.
+        let edge = |whole: f32| px(whole * (1. - eased));
+        let playing = game.picture.clone().filter(|_| !game.is_starting());
+        let inside = match playing {
+            Some(shown) => self.playing(game, shown, corners, window, cx),
+            None => self.starting(game, &block, corners, style, cx),
+        };
+        let bar = game.bar.then(|| {
+            let back = self.button(
+                "show-launcher",
+                Button::new("show-launcher")
+                    .size(ButtonSize::Small)
+                    .label("Show launcher"),
+                style,
+                cx,
+                Self::show_launcher,
+            );
+            let full = window.is_fullscreen();
+            let screen = self.button(
+                "full-screen",
+                Button::new("full-screen")
+                    .flat()
+                    .size(ButtonSize::Icon)
+                    .icon(if full {
+                        "window-restore"
+                    } else {
+                        "window-maximize"
+                    })
+                    .label(if full {
+                        "Leave full screen"
+                    } else {
+                        "Full screen"
+                    }),
+                style,
+                cx,
+                |_, window, _| window.toggle_fullscreen(),
+            );
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .occlude()
+                .bg(style.main)
+                .child(
+                    self.header("game-bar", cx)
+                        .start(back)
+                        .title(div().truncate().child(name))
+                        .end(screen),
+                )
+        });
+        Some(
+            div()
+                .id("game")
+                .absolute()
+                .top(edge(56.))
+                .left(edge(28.))
+                .right(edge(28.))
+                .bottom(edge(220.))
+                .overflow_hidden()
+                .rounded(px(corners))
+                .opacity(motion::stage(come, 0., 0.3))
+                .occlude()
+                .child(inside)
+                .children(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// Its block, how far it's got, and Cancel.
+    fn starting(
+        &self,
+        game: &Game,
+        block: &str,
+        corners: f32,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let step = game.step();
+        let fraction = match game.since {
+            None => game.progress.fraction() * 0.6,
+            Some(since) => {
+                let waited = since.elapsed().as_secs_f32();
+                0.6 + 0.35 * (1. - (-waited / 6.).exp())
+            }
+        };
+        let cancel = (game.then == Then::Nothing).then(|| {
+            self.button(
+                "cancel-start",
+                Button::new("cancel-start")
+                    .size(ButtonSize::Large)
+                    .label("Cancel"),
+                style,
+                cx,
+                |launcher, window, cx| {
+                    launcher.close_game(Then::Stay);
+                    launcher.show_launcher(window, cx);
+                },
+            )
+        });
+        // nothing-custom: block, the game's block as it opens, shaded to read by.
+        let shade = div()
+            .absolute()
+            .inset_0()
+            .rounded(px(corners))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(black().opacity(0.), 0.35),
+                linear_color_stop(black().opacity(0.62), 1.),
+            ));
+        div()
+            .id("starting")
+            .track_focus(&game.focus)
+            .size_full()
+            .child(picture(block, corners))
+            .child(shade)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(24.))
+                    .right(px(24.))
+                    .bottom(px(24.))
+                    .flex()
+                    .items_end()
+                    .gap(px(space::XL))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::S))
+                            .text_color(white())
+                            .child(
+                                div()
+                                    .id("step")
+                                    .role(skaera::Role::Status)
+                                    .aria_label(step)
+                                    .child(step),
+                            )
+                            .child(
+                                ProgressBar::new(fraction)
+                                    .id("start-progress")
+                                    .label("Opening Minecraft")
+                                    .height(6.)
+                                    .track(white().opacity(0.3))
+                                    .fill(white())
+                                    .glide("start-glide")
+                                    .build(style),
+                            ),
+                    )
+                    .children(cancel),
+            )
+            .into_any_element()
+    }
+
+    /// Its own picture, with the keyboard and the mouse going to it.
+    fn playing(
+        &self,
+        game: &Game,
+        shown: Picture,
+        corners: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(stage) = game.stage.clone() else {
+            return div().into_any_element();
+        };
+        let scale = window.scale_factor();
+        let area = game.area.clone();
+        let at = {
+            let area = area.clone();
+            move |point: Point<Pixels>| {
+                let within = point - area.get().origin;
+                Input::Motion(
+                    f64::from(f32::from(within.x) * scale),
+                    f64::from(f32::from(within.y) * scale),
+                )
+            }
+        };
+        let settled = !game.grown.sample().1;
+        let drawn = {
+            let stage = stage.clone();
+            let buffer = shown.buffer;
+            let frame = DmaBufFrame {
+                fd: buffer.fd,
+                key: buffer.key,
+                width: buffer.width,
+                height: buffer.height,
+                stride: buffer.stride,
+                offset: buffer.offset,
+                modifier: buffer.modifier,
+            };
+            // nothing-custom: game, the picture the game draws.
+            canvas(
+                move |bounds, _, _| area.set(bounds),
+                move |bounds, (), window, _| {
+                    // Not the sizes it goes through on its way.
+                    if settled {
+                        let pixels = |length: Pixels| (f32::from(length) * scale).round() as i32;
+                        stage.send(Input::Size(
+                            pixels(bounds.size.width).max(1),
+                            pixels(bounds.size.height).max(1),
+                        ));
+                    }
+                    window.paint_dma_buf(bounds, frame);
+                    stage.send(Input::Drawn(shown.number));
+                },
+            )
+            .size_full()
+        };
+        let focus = game.focus.clone();
+        let (pressing, letting_go, held) = (stage.clone(), stage.clone(), stage.clone());
+        let (down, up, wheel) = (stage.clone(), stage.clone(), stage.clone());
+        let moved = at.clone();
+        // nothing-custom: game, what's behind its picture.
+        div()
+            .id("playing")
+            .track_focus(&game.focus)
+            .role(skaera::Role::Image)
+            .aria_label("Minecraft")
+            .size_full()
+            .rounded(px(corners))
+            .bg(Hsla::from(black()))
+            .when(game.hidden || game.locked, |view| {
+                view.cursor(CursorStyle::None)
+            })
+            // Every key is the game's, the launcher's own shortcuts too.
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                if let Some(code) = event.keycode {
+                    if !event.is_held {
+                        pressing.send(Input::Key(code.saturating_sub(8), true));
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .on_key_up(move |event: &KeyUpEvent, _, cx| {
+                if let Some(code) = event.keycode {
+                    letting_go.send(Input::Key(code.saturating_sub(8), false));
+                    cx.stop_propagation();
+                }
+            })
+            .on_modifiers_changed(move |event: &ModifiersChangedEvent, _, _| {
+                let on = event.modifiers;
+                held.send(Input::Modifiers {
+                    held: u32::from(on.shift)
+                        | u32::from(on.control) << 2
+                        | u32::from(on.alt) << 3
+                        | u32::from(on.platform) << 6,
+                    locked: u32::from(event.capslock.on) << 1,
+                });
+            })
+            .on_mouse_move(
+                cx.listener(move |launcher, event: &skaera::MouseMoveEvent, _, cx| {
+                    let Some(game) = &mut launcher.game else {
+                        return;
+                    };
+                    game.tell(moved(event.position));
+                    let from_top = f32::from(event.position.y - game.area.get().origin.y);
+                    let near = if game.bar { AWAY } else { NEAR };
+                    let bar = !game.locked && from_top <= near;
+                    if game.bar != bar {
+                        game.bar = bar;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_any_mouse_down(cx.listener(
+                move |launcher, event: &skaera::MouseDownEvent, window, _| {
+                    window.focus(&focus);
+                    launcher.tell_focus(window);
+                    down.send(at(event.position));
+                    down.send(Input::Button(button_code(event.button), true));
+                },
+            ))
+            // Let go anywhere, or the game would hold on to it.
+            .capture_any_mouse_up(move |event, _, _| {
+                up.send(Input::Button(button_code(event.button), false));
+            })
+            .on_scroll_wheel(move |event, _, _| {
+                let steps = match event.delta {
+                    ScrollDelta::Lines(lines) => (lines.x, lines.y),
+                    ScrollDelta::Pixels(by) => (f32::from(by.x) / 40., f32::from(by.y) / 40.),
+                };
+                wheel.send(Input::Scroll(f64::from(-steps.0), f64::from(-steps.1)));
+            })
+            .child(drawn)
+            .into_any_element()
+    }
+}
+
+/// A mouse button by its Linux number.
+fn button_code(button: MouseButton) -> u32 {
+    use skaera::NavigationDirection::{Back, Forward};
+    match button {
+        MouseButton::Left => 0x110,
+        MouseButton::Right => 0x111,
+        MouseButton::Middle => 0x112,
+        MouseButton::Navigate(Back) => 0x113,
+        MouseButton::Navigate(Forward) => 0x114,
+    }
+}
