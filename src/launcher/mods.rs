@@ -582,9 +582,25 @@ impl Launcher {
             2,
             &self.browse_scroll.0,
             |at| {
-                let row = hits.chunks(across as usize).nth(at).unwrap_or_default();
-                let tiles = row.iter().map(|hit| self.tile(of, hit, wide, style, cx));
-                div().flex().gap(px(GAP)).children(tiles).into_any_element()
+                // Each is recorded, for when others come in beside it.
+                let (first, id) = (at * across as usize, of.map(|one| one.id.clone()));
+                let same = (self.same(style), wide.to_bits(), first);
+                Self::still_in(
+                    cx,
+                    ("found", at),
+                    same,
+                    style,
+                    move |launcher, style, cx| {
+                        let of = id.as_deref().and_then(|id| launcher.one(id));
+                        let hits = match &launcher.finds.results {
+                            Some(Ok(results)) => results.found.hits.iter(),
+                            _ => [].iter(),
+                        };
+                        let tiles = hits.skip(first).take(across as usize);
+                        let tiles = tiles.map(|hit| launcher.tile(of, hit, wide, style, cx));
+                        div().flex().gap(px(GAP)).children(tiles).into_any_element()
+                    },
+                )
             },
         );
         let more = (hits.len() < results.found.total && hits.len() >= PAGE).then(|| {
