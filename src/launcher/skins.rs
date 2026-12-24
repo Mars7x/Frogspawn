@@ -63,6 +63,32 @@ struct Choice {
     picture: Option<Arc<RenderImage>>,
 }
 
+/// A skin as it's worn, with slim arms or not, or a cape, to choose.
+#[derive(Clone)]
+enum Look {
+    Skin(String, bool),
+    Cape(String),
+}
+
+impl Look {
+    fn key(&self) -> String {
+        match self {
+            Look::Skin(id, slim) => format!("skin-{id}-{slim}"),
+            Look::Cape(id) => format!("cape-{id}"),
+        }
+    }
+
+    fn draw(&self, store: &Store) -> Option<RgbaImage> {
+        Some(swapped(match self {
+            Look::Skin(id, slim) => {
+                let skin = doll::open_skin(&skins::skin(store, id, *slim)?)?;
+                Dressed::new(&skin, *slim, None).draw(doll::Pose::small(), 116, 184)
+            }
+            Look::Cape(id) => doll::cloth(&doll::open_cape(&skins::cape(store, id)?)?, 70, 112),
+        }))
+    }
+}
+
 /// Pictures of heads, skins and capes, each worked out once.
 #[derive(Default)]
 pub(super) struct Drawn(RefCell<HashMap<String, Option<Arc<RenderImage>>>>);
@@ -77,6 +103,22 @@ impl Drawn {
         kept.entry(name)
             .or_insert_with(|| draw().map(shown))
             .clone()
+    }
+
+    /// Those of `looks` still to be drawn.
+    fn missing(&self, looks: impl Iterator<Item = Look>) -> Vec<Look> {
+        let kept = self.0.borrow();
+        looks
+            .filter(|look| !kept.contains_key(&look.key()))
+            .collect()
+    }
+
+    /// `drawn` meanwhile, unless the page came first.
+    fn keep(&self, drawn: Vec<(Look, Arc<RenderImage>)>) {
+        let mut kept = self.0.borrow_mut();
+        for (look, picture) in drawn {
+            kept.entry(look.key()).or_insert(Some(picture));
+        }
     }
 
     /// Those that weren't there to be drawn may be now.
@@ -436,6 +478,7 @@ impl Launcher {
         if let Some(back) = back {
             self.figure.update(cx, |figure, cx| figure.face(back, cx));
         }
+        self.draw_looks(cx);
     }
 
     fn remove_account(&mut self, cx: &mut Context<Self>) {
@@ -936,13 +979,35 @@ impl Launcher {
         .build(style, window, cx)
     }
 
-    /// The skin `id`, worn.
-    fn worn(&self, id: &str, slim: bool) -> Option<Arc<RenderImage>> {
-        self.drawn.get(format!("skin-{id}-{slim}"), || {
-            let path = skins::skin(&self.store, id, slim)?;
-            let dressed = Dressed::new(&doll::open_skin(&path)?, slim, None);
-            Some(swapped(dressed.draw(doll::Pose::small(), 116, 184)))
+    /// The picture of one to choose.
+    fn look(&self, look: &Look) -> Option<Arc<RenderImage>> {
+        self.drawn.get(look.key(), || look.draw(&self.store))
+    }
+
+    /// Draws what there is to choose beside everything else, so that it's
+    /// there when its page opens.
+    pub(super) fn draw_looks(&self, cx: &mut Context<Self>) {
+        let me = self.me();
+        let skins = self.own_skins.iter().map(String::as_str).chain(BUILT_IN);
+        let skins = skins.map(|id| Look::Skin(id.to_owned(), me.slim));
+        let theirs = me.capes.iter().map(|cape| &cape.picture);
+        let capes = theirs.chain(self.capes.iter().map(|(_, id)| id));
+        let capes = capes.chain(&self.own_capes).cloned().map(Look::Cape);
+        let missing = self.drawn.missing(skins.chain(capes));
+        if missing.is_empty() {
+            return;
+        }
+        let store = self.store.clone();
+        let drawing = cx.background_spawn(async move {
+            let each = missing.into_iter();
+            each.filter_map(|look| look.draw(&store).map(|picture| (look, shown(picture))))
+                .collect()
+        });
+        cx.spawn(async move |launcher, cx| {
+            let drawn = drawing.await;
+            let _ = launcher.update(cx, |launcher, _| launcher.drawn.keep(drawn));
         })
+        .detach();
     }
 
     fn skin_choice(&self, id: &str, me: &Account) -> Choice {
@@ -957,17 +1022,12 @@ impl Launcher {
         Choice {
             id: Some(id.to_owned()),
             name,
-            picture: self.worn(id, me.slim),
+            picture: self.look(&Look::Skin(id.to_owned(), me.slim)),
         }
     }
 
     fn cape_choice(&self, id: Option<&str>, name: &str) -> Choice {
-        let picture = id.and_then(|id| {
-            self.drawn.get(format!("cape-{id}"), || {
-                let cape = doll::open_cape(&skins::cape(&self.store, id)?)?;
-                Some(swapped(doll::cloth(&cape, 70, 112)))
-            })
-        });
+        let picture = id.and_then(|id| self.look(&Look::Cape(id.to_owned())));
         Choice {
             id: id.map(str::to_owned),
             name: name.to_owned(),
