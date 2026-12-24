@@ -1,6 +1,6 @@
 //! Settings for the whole launcher: a dialog of pages.
 
-use super::home::picture;
+use super::home::small_picture;
 use super::{Launcher, Open};
 use crate::settings::{Look, Settings};
 use crate::work::Ask;
@@ -101,26 +101,26 @@ impl Launcher {
             2 => self.speed(style, cx),
             _ => self.storage(style, cx),
         };
-        let content = div()
-            .id("settings-content")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.settings_scroll)
-            .px(px(20.))
-            .pb(px(20.))
-            .child(div().flex().flex_col().gap(px(space::L)).children(page));
+        let page = div().flex().flex_col().gap(px(space::L)).children(page);
+        // The dialog has the shadows.
+        let content = self
+            .settings_scroll
+            .area("settings-content")
+            .shadows(false, false)
+            .child(page.px(px(20.)).pb(px(20.)))
+            .build(style);
         let shut = Self::act(cx, |launcher, _, _| launcher.close_dialog());
         PreferencesDialog::new("settings", "Settings")
             .pages(PAGES.map(|(id, title, icon)| PageTab::new(id, title, icon)))
             .shown(self.settings_page)
             .sheet(is_sheet(window))
-            .scroll(&self.settings_scroll)
+            .scroll(&self.settings_scroll.0)
             .focus_ring(&self.ring)
             .phase(phase)
             .content(content)
             .on_page(cx.listener(|launcher, page: &usize, _, cx| {
                 launcher.settings_page = *page;
-                launcher.settings_scroll.set_offset(Default::default());
+                launcher.settings_scroll.to_top();
                 if PAGES[(*page).min(PAGES.len() - 1)].1 == "Storage" {
                     launcher.measure(false);
                 }
@@ -266,7 +266,9 @@ impl Launcher {
         each.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
         let each = each.iter().filter_map(|(id, size)| {
             let one = self.one(id)?;
-            let block = div().size(px(28.)).child(picture(&one.block, space::S));
+            let block = div()
+                .size(px(28.))
+                .child(small_picture(&one.block, space::S));
             let row = ActionRow::new(one.name.clone()).prefix(block);
             Some(row.value(sized(*size)).build(style).into_any_element())
         });

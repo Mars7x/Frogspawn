@@ -1242,6 +1242,7 @@ dependencies = [
  "serde_json",
  "skaera",
  "tempfile",
+ "zip",
 ]
 
 [[package]]

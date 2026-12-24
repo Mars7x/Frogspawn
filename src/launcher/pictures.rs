@@ -64,7 +64,7 @@ impl Launcher {
         let moved = launcher.clone();
         let grid = GridView::new(
             "screenshots",
-            Windowing::in_page(&self.shots_rows, &self.shots_scroll),
+            Windowing::in_page(&self.shots_rows, &self.shots_scroll.0),
             shown.len(),
             GridLayout::fixed(across as usize, wide, tall + WORDS, GAP),
             move |at, _, _| {
@@ -123,12 +123,13 @@ impl Launcher {
             .gap(px(space::M))
             .children(self.shot_choices(all, style, cx))
             .child(grid);
-        page.scroll(&self.shots_scroll).content(column(
+        page.scroll(&self.shots_scroll.0).content(column(
             "screenshots-page",
             &self.shots_scroll,
             side,
             width,
             inside,
+            style,
         ))
     }
 

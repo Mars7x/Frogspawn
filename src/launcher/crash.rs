@@ -202,13 +202,10 @@ impl Launcher {
                 launcher.show_dialog(Open::Crashed, window, cx);
             }))
             .child(
-                div()
-                    .id("report-text")
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
+                self.report_scroll
+                    .hold("report-text", 360., div().children(lines), style)
                     .font_family("DejaVu Sans Mono")
-                    .text_size(text::SECONDARY.px())
-                    .children(lines),
+                    .text_size(text::SECONDARY.px()),
             )
             .child(div().flex().justify_end().mt(px(space::M)).child(copy))
             .into_any_element()

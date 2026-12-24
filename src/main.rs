@@ -48,7 +48,7 @@ impl AssetSource for Pictures {
             return Ok(Some(Cow::Borrowed(include_bytes!("../data/head.svg"))));
         }
         if path.starts_with("blocks/") {
-            return Ok(Some(Cow::Owned(std::fs::read(blocks::data().join(path))?)));
+            return Ok(Some(Cow::Owned(blocks::load(path)?)));
         }
         skaera::widgets::icons::Assets.load(path)
     }

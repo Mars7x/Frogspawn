@@ -5,6 +5,10 @@
 #
 #   - a raw fill that answers hover or a press (`press_fill`, `hover_fill`,
 #     `rimmed_*`): a hand-built button or row;
+#   - a hover or press look given by hand (`.hover(|`, `.active(|`);
+#   - a scroll area put together by hand (`.overflow_y_scroll(`,
+#     `.track_scroll(`): Skaera's `ScrolledWindow` has the shared scroll bar
+#     and the shadows;
 #   - painting on a canvas (`canvas(`);
 #   - a rounded box with a fill of its own (`.rounded*` and `.bg(` on one
 #     element): a hand-built pill, badge, button or card;
@@ -59,6 +63,10 @@ function check(file,    i, j, from, to, found, line) {
         why = ""
         if (line ~ /(press_fill|hover_fill|rimmed_[a-z_]*)[ \t]*\(/) {
             why = "a raw hover or press fill: use a widget (Button, a row, ListView)"
+        } else if (line ~ /\.(hover|active)\(\|/) {
+            why = "a hover or press look by hand: use a widget (Button, a row, GridView)"
+        } else if (line ~ /\.overflow(_[xy])?_scroll\(|\.track_scroll\(/) {
+            why = "a scroll area by hand: use Skaera ScrolledWindow, with its scroll bar and shadows"
         } else if (line ~ /canvas[ \t]*\(/) {
             why = "painting on a canvas: use a widget"
         } else if (line ~ /(header_shadow|footer_shadow|scroll_shadow|linear_gradient)[ \t]*\(/) {

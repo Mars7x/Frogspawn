@@ -1,9 +1,9 @@
 //! What opens over the page.
 
-use super::home::{clock, day_of, picture};
+use super::home::{clock, day_of, small_picture};
 use super::worlds::mode_words;
 use super::{Launcher, MODES, Open, Page, Versions};
-use crate::blocks::{BLOCKS, Block};
+use crate::blocks::{self, Block};
 use crate::holds::Change;
 use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
@@ -12,19 +12,20 @@ use frogspawn_core::version::is_snapshot;
 use frogspawn_sound::Sense;
 use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_details};
 use skaera::widgets::dialog::{self, is_sheet};
+use skaera::widgets::feedback::warning;
 use skaera::widgets::icons::icon;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item, Menu,
-    MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance, SearchEntry,
-    SelectionMode, ShortcutsDialog, ShortcutsItem, ShortcutsSection, Spinner, Style, SwitchRow,
-    Toggle, ToggleGroup,
+    MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance, ScrolledWindow,
+    SearchEntry, SelectionMode, ShortcutsDialog, ShortcutsItem, ShortcutsSection, Spinner, Style,
+    SwitchRow, Toggle, ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, Focusable, FontWeight, Role, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    prelude::*, px, retain_all,
 };
 use std::rc::Rc;
 
@@ -43,7 +44,6 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let close = Self::act(cx, |launcher, _, _| launcher.close_dialog());
-        let initial = self.name.focus_handle(cx);
         let agree = Self::act(cx, Self::agree);
         let ring = self.ring.clone();
         let shut = Self::act(cx, |launcher, _, _| launcher.close_dialog());
@@ -55,7 +55,6 @@ impl Launcher {
                     .action("agree", does, ResponseAppearance::Suggested)
                     .action_enabled(enabled)
                     .on_action(agree)
-                    .initial_focus(&initial)
                     .focus_ring(&ring)
                     .phase(phase)
                     .on_close(shut)
@@ -162,9 +161,7 @@ impl Launcher {
                             .flex_col()
                             .gap(px(space::M))
                             .child(choices)
-                            // Its room is there from the start: the buttons
-                            // don't move from under the pointer.
-                            .child(div().min_h(px(44.)).children(costs))
+                            .children(costs)
                             .children(instead)
                             .children(wait)
                             .children(versions.then(|| self.snapshots(style, cx))),
@@ -598,15 +595,10 @@ impl Launcher {
         let rows = PreferencesGroup::new()
             .rows(rows.collect::<Vec<_>>())
             .build(style);
-        div()
-            .id("versions")
+        self.versions_scroll
+            .hold("versions", 300., rows, style)
             .role(Role::RadioGroup)
             .aria_label("Version")
-            .h(px(300.))
-            .rounded(px(radius::SURFACE))
-            .overflow_y_scroll()
-            .track_scroll(&self.versions_scroll)
-            .child(rows)
             .into_any_element()
     }
 
@@ -710,29 +702,11 @@ impl Launcher {
         if costs.is_empty() {
             return None;
         }
-        let lines = costs.into_iter().map(|cost| div().child(cost));
-        // nothing-custom: block, what a choice costs, beside it.
-        Some(
-            div()
-                .flex()
-                .gap(px(space::M))
-                .p(px(space::M))
-                .rounded(px(radius::ROW))
-                .bg(style.inset)
-                .child(
-                    icon("dialog-warning", 18.)
-                        .text_color(skaera::widgets::feedback::warning(style)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(space::XS))
-                        .children(lines),
-                ),
-        )
+        let sign = || icon("dialog-warning", 18.).text_color(warning(style));
+        let rows = costs
+            .into_iter()
+            .map(|cost| ActionRow::new(cost).prefix(sign()).build(style));
+        Some(PreferencesGroup::new().rows(rows).build(style))
     }
 
     /// The version a world was last played in.
@@ -829,15 +803,10 @@ impl Launcher {
             .gap(px(space::S))
             .child(label("Version"))
             .child(
-                div()
-                    .id("versions")
+                self.versions_scroll
+                    .hold("versions", 260., rows, style)
                     .role(Role::RadioGroup)
-                    .aria_label("Version")
-                    .h(px(260.))
-                    .rounded(px(radius::SURFACE))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.versions_scroll)
-                    .child(rows),
+                    .aria_label("Version"),
             )
             .into_any_element()
     }
@@ -845,7 +814,7 @@ impl Launcher {
     fn blocks(&self, style: &Style, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let query = self.search.read(cx).text().trim().to_lowercase();
         let found: Rc<Vec<&'static Block>> = Rc::new(
-            BLOCKS
+            blocks::all()
                 .iter()
                 .filter(|block| block.name.to_lowercase().contains(&query))
                 .collect(),
@@ -879,15 +848,17 @@ impl Launcher {
                 GridLayout::fixed(columns as usize, each, each, BETWEEN),
                 move |at, _, _| {
                     let block = shown[at];
-                    let content = div()
-                        .p(px(GAP / 2.))
-                        .size_full()
-                        .child(div().relative().size_full().child(picture(block.id, 12.)));
+                    let content = div().p(px(GAP / 2.)).size_full().child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(small_picture(block.id, 12.)),
+                    );
                     Item::new(block.name, content).selected(block.id == chosen)
                 },
             )
             .label("Block")
-            .padding(0., 0., dialog::PADDING)
+            .padding(0., dialog::PADDING, dialog::PADDING)
             .mode(SelectionMode::Single)
             .cursor(found.iter().position(|block| block.id == chosen))
             .focus(&self.blocks_focus)
@@ -907,7 +878,16 @@ impl Launcher {
             })
             .build(style, window, cx);
             // They scroll on to the dialog's edge, past the room round the rest.
-            let list = div().mb(px(-dialog::PADDING)).child(grid);
+            let scroll = self.blocks_scroll.0.borrow().base_handle.clone();
+            // Nothing's below them to have a shadow.
+            let area = ScrolledWindow::new("blocks-area", &scroll, &self.blocks_bar);
+            let area = area.shadows(true, false);
+            // Their pictures go when the dialog does: there are many.
+            let list = div()
+                .image_cache(retain_all("block-pictures"))
+                .mx(px(-dialog::PADDING))
+                .mb(px(-dialog::PADDING))
+                .child(area.list(grid).build(style));
             match is_sheet(window) {
                 true => list.flex_1().min_h_0(),
                 // Half a row says there are more.

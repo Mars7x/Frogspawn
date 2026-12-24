@@ -7,7 +7,7 @@ use crate::work::Ask;
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::signin::{Code, Refused};
 use skaera::widgets::motion::{self, Phase};
-use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::style::{space, text};
 use skaera::widgets::{Button, ButtonSize, Dialog, NavigationPage, Spinner, Style};
 use skaera::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, Role, Window, div, img, prelude::*, px,
@@ -179,15 +179,10 @@ impl Launcher {
                     launcher.say("Code copied", cx);
                 });
                 let said = vec![
-                    // nothing-custom: block, a code to read from across a room.
                     div()
                         .id("code")
                         .role(Role::Label)
                         .aria_label(code.code.clone())
-                        .px(px(space::XL))
-                        .py(px(space::L))
-                        .rounded(px(radius::ROW))
-                        .bg(style.fill)
                         .flex()
                         .justify_center()
                         .text_size(text::LARGE_TITLE.px())

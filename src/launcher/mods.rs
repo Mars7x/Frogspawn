@@ -321,7 +321,7 @@ impl Launcher {
             ..Finds::default()
         };
         self.words.update(cx, |words, cx| words.clear(cx));
-        self.browse_scroll.set_offset(Default::default());
+        self.browse_scroll.to_top();
         self.go(id.map_or(Page::Packs, Page::Browse), window);
         window.focus(&skaera::Focusable::focus_handle(&self.words, cx));
         self.seek(false, cx);
@@ -398,7 +398,7 @@ impl Launcher {
             }
             return;
         }
-        self.browse_scroll.set_offset(Default::default());
+        self.browse_scroll.to_top();
         self.finds.results = Some(results);
     }
 
@@ -487,8 +487,15 @@ impl Launcher {
                 skaera::widgets::navigation::page_title("browse-title", title, style),
             ))
             .background(style.main)
-            .scroll(&self.browse_scroll)
-            .content(column("browse", &self.browse_scroll, side, width, inside))
+            .scroll(&self.browse_scroll.0)
+            .content(column(
+                "browse",
+                &self.browse_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
     }
 
     fn results(
@@ -1180,8 +1187,15 @@ impl Launcher {
         NavigationPage::new(format!("project-{key}"), name)
             .header(self.back_header("project-header", style, cx))
             .background(style.main)
-            .scroll(&self.spot_scroll)
-            .content(column("project", &self.spot_scroll, side, width, inside))
+            .scroll(&self.spot_scroll.0)
+            .content(column(
+                "project",
+                &self.spot_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
     }
 
     /// Its first pictures.
