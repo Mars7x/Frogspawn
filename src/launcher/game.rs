@@ -77,6 +77,12 @@ enum Then {
     Play(String, Place),
 }
 
+/// F11, by itself.
+pub(super) fn fills(event: &KeyDownEvent) -> bool {
+    let stroke = &event.keystroke;
+    stroke.key == "f11" && !stroke.modifiers.modified() && !event.is_held
+}
+
 impl Game {
     /// Whether it's still to show its first picture.
     pub fn is_starting(&self) -> bool {
@@ -293,7 +299,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn game_says(&mut self, event: Event, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn game_says(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let Some(game) = &mut self.game else {
             return;
         };
@@ -317,6 +323,12 @@ impl Launcher {
                 game.hidden = hidden;
                 game.locked = locked;
                 game.bar &= !locked;
+            }
+            Event::Fill(on) => {
+                if game.shown && window.is_fullscreen() != on {
+                    window.toggle_fullscreen();
+                    game.filled = on;
+                }
             }
             Event::Frozen(true) => {
                 if game.shown && self.open.is_none() {
@@ -687,8 +699,14 @@ impl Launcher {
             .when(game.hidden || game.locked, |view| {
                 view.cursor(CursorStyle::None)
             })
-            // Every key is the game's, the launcher's own shortcuts too.
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            // Every key is the game's, the launcher's own shortcuts too. But
+            // for one: it's the window that fills the screen, not the game.
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if fills(event) {
+                    window.toggle_fullscreen();
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(code) = event.keycode {
                     if !event.is_held {
                         pressing.send(Input::Key(code.saturating_sub(8), true));

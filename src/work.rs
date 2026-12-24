@@ -559,5 +559,14 @@ fn game(
         let _ = asking.try_send(News::WantsToHear);
     });
     let hears = (hears, asks as Box<_>);
-    play::run(store, one, &ready, &player, place, display, hears, progress)
+    play::run(
+        store,
+        one,
+        &ready,
+        &player,
+        place,
+        (display, size),
+        hears,
+        progress,
+    )
 }

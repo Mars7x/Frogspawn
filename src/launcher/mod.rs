@@ -1085,6 +1085,11 @@ impl Launcher {
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
+        if game::fills(event) {
+            window.toggle_fullscreen();
+            cx.stop_propagation();
+            return;
+        }
         // The pages hear these only once the keyboard is on something in them.
         let back = match event.keystroke.key.as_str() {
             "escape" => !modifiers.modified(),

@@ -141,7 +141,7 @@ pub fn command(
     let mut env = vec![("SDL_VIDEO_DRIVER", OsString::from("wayland"))];
     if let Some(glfw) = &ready.glfw {
         if ready.plan.old {
-            let (words, setting) = old::words(store, window_library);
+            let (words, setting) = old::words(store, &version.id, window_library);
             args.extend(words);
             env.push(setting);
         } else {

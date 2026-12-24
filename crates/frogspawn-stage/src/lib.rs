@@ -51,6 +51,8 @@ pub enum Event {
         hidden: bool,
         locked: bool,
     },
+    /// Whether it wants the whole screen.
+    Fill(bool),
     /// Whether it has stopped answering, for a good while.
     Frozen(bool),
     /// The game's last connection closed.

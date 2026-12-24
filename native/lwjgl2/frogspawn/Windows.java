@@ -32,6 +32,13 @@ public final class Windows extends SunToolkit {
     private Component focused;
 
     /** A window or part of one that does nothing but say how large it is. */
+    /** The room there is as the game starts. */
+    public static Dimension room() {
+        String[] size = String.valueOf(System.getenv("FROGSPAWN_SIZE")).split("x");
+        if (size.length != 2) return new Dimension(1280, 720);
+        return new Dimension(Integer.parseInt(size[0]), Integer.parseInt(size[1]));
+    }
+
     private <P> P unseen(Class<P> kind, final Object of) {
         InvocationHandler answers = new InvocationHandler() {
             public Object invoke(Object self, Method method, Object[] given) {
@@ -65,7 +72,11 @@ public final class Windows extends SunToolkit {
         return null;
     }
 
-    public FramePeer createFrame(Frame of) { return unseen(FramePeer.class, of); }
+    /** Before 1.6 the game reads its size off this as it starts, and some never again. */
+    public FramePeer createFrame(Frame of) {
+        of.setPreferredSize(room());
+        return unseen(FramePeer.class, of);
+    }
     public FramePeer createLightweightFrame(LightweightFrame of) { return unseen(FramePeer.class, of); }
     public WindowPeer createWindow(Window of) { return unseen(WindowPeer.class, of); }
     public DialogPeer createDialog(Dialog of) { return unseen(DialogPeer.class, of); }

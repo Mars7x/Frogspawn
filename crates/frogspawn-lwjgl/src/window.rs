@@ -251,6 +251,108 @@ pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nSize(
     i64::from(width) << 32 | i64::from(height)
 }
 
+/// Draws the game's picture, which it put at the bottom left, as large as
+/// there's room for: the first versions never hear that there's more. Returns
+/// its size, the width above the height, or 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nFit(
+    _: Env,
+    _: Object,
+    window: i64,
+) -> i64 {
+    macro_rules! gl {
+        ($name:literal, fn($($kind:ty),*)) => {{
+            static AT: OnceLock<usize> = OnceLock::new();
+            let at = *AT.get_or_init(|| {
+                glfw!(c"glfwGetProcAddress", fn(*const c_char) -> *mut c_void)($name.as_ptr())
+                    as usize
+            });
+            std::mem::transmute::<usize, unsafe extern "C" fn($($kind),*)>(at)
+        }};
+    }
+    const TEXTURE: u32 = 0x0DE1;
+    const RGB: u32 = 0x1907;
+    const EVERYTHING: u32 = 0x000F_FFFF;
+    const MODELVIEW: u32 = 0x1700;
+    const PROJECTION: u32 = 0x1701;
+    const TEXTURED: u32 = 0x1702;
+    let (mut wide, mut high) = (0, 0);
+    unsafe {
+        glfw!(
+            c"glfwGetFramebufferSize",
+            fn(Window, *mut c_int, *mut c_int)
+        )(window as Window, &mut wide, &mut high);
+        let mut drawn = [0; 4];
+        gl!(c"glGetIntegerv", fn(u32, *mut i32))(0x0BA2, drawn.as_mut_ptr());
+        let [left, bottom, width, height] = drawn;
+        if (left, bottom) != (0, 0) || width <= 0 || height <= 0 {
+            return 0;
+        }
+        let size = i64::from(width) << 32 | i64::from(height);
+        if (wide, high) == (width, height) {
+            return size;
+        }
+        let scale = (f64::from(wide) / f64::from(width)).min(f64::from(high) / f64::from(height));
+        let part = |full: i32, of: i32| {
+            let shown = (f64::from(of) * scale).round() as i32;
+            ((full - shown) / 2, shown)
+        };
+        let ((left, across), (bottom, up)) = (part(wide, width), part(high, height));
+
+        gl!(c"glPushAttrib", fn(u32))(EVERYTHING);
+        let mode = gl!(c"glMatrixMode", fn(u32));
+        for one in [TEXTURED, PROJECTION, MODELVIEW] {
+            mode(one);
+            gl!(c"glPushMatrix", fn())();
+            gl!(c"glLoadIdentity", fn())();
+        }
+        // Depth, seeing through, fog, light, the sides that are left out,
+        // and edges.
+        for off in [0x0B71, 0x0BE2, 0x0BC0, 0x0B60, 0x0B50, 0x0B44, 0x0C11] {
+            gl!(c"glDisable", fn(u32))(off);
+        }
+        let mut copy = 0;
+        gl!(c"glGenTextures", fn(i32, *mut u32))(1, &mut copy);
+        gl!(c"glBindTexture", fn(u32, u32))(TEXTURE, copy);
+        // Smooth, and not from the other side at its edges.
+        for (what, how) in [
+            (0x2800, 0x2601),
+            (0x2801, 0x2601),
+            (0x2802, 0x812F),
+            (0x2803, 0x812F),
+        ] {
+            gl!(c"glTexParameteri", fn(u32, u32, i32))(TEXTURE, what, how);
+        }
+        gl!(
+            c"glCopyTexImage2D",
+            fn(u32, i32, u32, i32, i32, i32, i32, i32)
+        )(TEXTURE, 0, RGB, 0, 0, width, height, 0);
+        gl!(c"glViewport", fn(i32, i32, i32, i32))(0, 0, wide, high);
+        gl!(c"glColorMask", fn(u8, u8, u8, u8))(1, 1, 1, 1);
+        gl!(c"glClearColor", fn(f32, f32, f32, f32))(0., 0., 0., 1.);
+        gl!(c"glClear", fn(u32))(0x4000);
+        gl!(c"glViewport", fn(i32, i32, i32, i32))(left, bottom, across, up);
+        gl!(c"glEnable", fn(u32))(TEXTURE);
+        gl!(c"glColor4f", fn(f32, f32, f32, f32))(1., 1., 1., 1.);
+        gl!(c"glPolygonMode", fn(u32, u32))(0x0408, 0x1B02);
+        // The picture's colours, and nothing of what was drawn last.
+        gl!(c"glTexEnvi", fn(u32, u32, i32))(0x2300, 0x2200, 0x1E01);
+        gl!(c"glBegin", fn(u32))(7);
+        for (x, y) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+            gl!(c"glTexCoord2f", fn(f32, f32))(x, y);
+            gl!(c"glVertex2f", fn(f32, f32))(x * 2. - 1., y * 2. - 1.);
+        }
+        gl!(c"glEnd", fn())();
+        gl!(c"glDeleteTextures", fn(i32, *const u32))(1, &copy);
+        for one in [MODELVIEW, PROJECTION, TEXTURED] {
+            mode(one);
+            gl!(c"glPopMatrix", fn())();
+        }
+        gl!(c"glPopAttrib", fn())();
+        size
+    }
+}
+
 /// Fills `into` with what happened since the last time, four numbers each.
 /// Returns how many.
 #[unsafe(no_mangle)]
