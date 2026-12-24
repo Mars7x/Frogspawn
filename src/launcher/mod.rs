@@ -636,6 +636,7 @@ impl Launcher {
                 (self.own_skins, self.own_capes) = (skins, capes);
                 self.capes = frogspawn_core::skins::known_capes(&self.store);
                 self.drawn.try_again();
+                self.draw_looks(cx);
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
             }
             News::Shown(_, Ok(())) => {}
