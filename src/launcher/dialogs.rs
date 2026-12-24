@@ -286,7 +286,7 @@ impl Launcher {
             Open::Send(ref id) => self.send_dialog(id, phase, style, cx),
             Open::Newer(ref sent) => self.newer_dialog(sent, phase, style, cx),
             Open::Trouble(ref id, ref place) => self.trouble_dialog(id, place, phase, style, cx),
-            Open::Crashed => self.crashed_dialog(phase, cx),
+            Open::Crashed => self.crashed_dialog(phase, style, cx),
             Open::Report => self.report_dialog(phase, style, cx),
             Open::Frozen => self.question(
                 "frozen",

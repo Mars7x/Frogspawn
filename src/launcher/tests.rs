@@ -519,6 +519,9 @@ fn a_crash_is_explained_and_mended(cx: &mut TestAppContext) {
     tried.choose("Details");
     assert!(tried.has(|launcher| launcher.open == Some(Open::Report)));
     tried.press("escape");
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Crashed)));
+    tried.press("escape");
+    assert!(tried.has(|launcher| launcher.open.is_none()));
 
     play(&mut tried);
     asked(&tried);
