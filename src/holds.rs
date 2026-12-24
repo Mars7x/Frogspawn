@@ -384,11 +384,11 @@ fn tint(picture: &image::RgbaImage) -> u32 {
     u32::from_be_bytes([0, r, g, b])
 }
 
-/// A large picture as a file of its own, at most 960 across.
+/// A large picture as a file of its own, cut to 16 by 9 and at most 960 across.
 pub fn shot_of(bytes: &[u8], folder: &Path) -> Result<PathBuf> {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
-    let path = folder.join(format!("{:016x}-large.jpg", hasher.finish()));
+    let path = folder.join(format!("{:016x}-wide.jpg", hasher.finish()));
     if path.exists() {
         return Ok(path);
     }
@@ -400,10 +400,11 @@ pub fn shot_of(bytes: &[u8], folder: &Path) -> Result<PathBuf> {
     limits.max_image_height = Some(8192);
     reader.limits(limits);
     let picture = reader.decode().map_err(bad)?;
-    let picture = match picture.width() {
-        0..=960 => picture,
-        _ => picture.resize(960, 960, FilterType::Triangle),
-    };
+    let wide = picture
+        .width()
+        .min(picture.height() * 16 / 9)
+        .clamp(16, 960);
+    let picture = picture.resize_to_fill(wide, wide * 9 / 16, FilterType::Triangle);
     let mut small = Vec::new();
     picture
         .into_rgb8()

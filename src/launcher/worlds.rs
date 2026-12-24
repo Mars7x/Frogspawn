@@ -82,6 +82,11 @@ impl Spot {
         }
     }
 
+    /// Whether its picture is its land, which fills all there is.
+    pub fn is_drawn(&self) -> bool {
+        matches!(self, Spot::World(held) if held.drawn.is_some())
+    }
+
     /// Its picture, filling what it's in: a world as it's drawn, large or as
     /// on a card, and a server's own, `size` across.
     pub fn picture(&self, large: bool, size: f32, corners: f32) -> Div {

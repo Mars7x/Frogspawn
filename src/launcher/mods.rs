@@ -1195,8 +1195,8 @@ impl Launcher {
             return None;
         }
         let count = shown.len() as f32;
-        let wide = (width - GAP * (count - 1.)) / count;
-        let tall = (wide * 9. / 16.).min(260.);
+        let wide = ((width - GAP * (count - 1.)) / count).min(460.);
+        let tall = wide * 9. / 16.;
         Some(
             div()
                 .flex()
