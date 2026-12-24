@@ -23,7 +23,11 @@ impl Launcher {
     ) -> NavigationPage {
         let (side, width) = page_room(room, 760.);
         let phone = room < 550.;
-        let (same, of) = (self.same(&self.page_scroll, style), one.clone());
+        let of = one.clone();
+        let same = match self.pane == Pane::Mods && self.long_mods(&one.id) {
+            true => self.same_near(&self.page_scroll, style),
+            false => self.same(style),
+        };
         let inside = Self::still(
             cx,
             "installation-still",

@@ -5,7 +5,7 @@
 use super::home::picture;
 use super::{HERO_RADIUS, Launcher, Open, Tab};
 use crate::holds::Change;
-use crate::work::Ask;
+use crate::work::{Ask, News};
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::{self, now};
 use frogspawn_core::launch::Place;
@@ -21,7 +21,7 @@ use skaera::{
     ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta, Window,
     black, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -48,7 +48,7 @@ pub(super) struct Game {
     stage: Option<Rc<Stage>>,
     /// When its display opened: from then on it's starting.
     since: Option<Instant>,
-    picture: Option<Picture>,
+    picture: Option<Rc<RefCell<Picture>>>,
     /// Whether it shows no pointer, or holds it to look around.
     hidden: bool,
     locked: bool,
@@ -305,13 +305,30 @@ impl Launcher {
         }
     }
 
+    /// The game's next picture goes where its last one was, with nothing else
+    /// of the window drawn again. Gives back any other news.
+    pub(super) fn next_picture(&self, news: News, window: &mut Window) -> Option<News> {
+        let shown = self.game.as_ref().and_then(|game| game.picture.as_ref());
+        match (news, shown) {
+            (News::Game(Event::Picture(picture)), Some(shown)) => {
+                shown.replace(picture);
+                window.live_on();
+                None
+            }
+            (news, _) => Some(news),
+        }
+    }
+
     pub(super) fn game_says(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let Some(game) = &mut self.game else {
             return;
         };
         match event {
             Event::Picture(picture) => {
-                let first = game.picture.replace(picture).is_none();
+                let first = game
+                    .picture
+                    .replace(Rc::new(RefCell::new(picture)))
+                    .is_none();
                 if first {
                     let id = game.id.clone();
                     let place = game.place.clone();
@@ -634,7 +651,7 @@ impl Launcher {
     fn playing(
         &self,
         game: &Game,
-        shown: Picture,
+        shown: Rc<RefCell<Picture>>,
         corners: f32,
         window: &Window,
         cx: &mut Context<Self>,
@@ -657,17 +674,6 @@ impl Launcher {
         let settled = !game.grown.sample().1;
         let drawn = {
             let stage = stage.clone();
-            let buffer = shown.buffer;
-            let opaque = buffer.opaque;
-            let frame = DmaBufFrame {
-                fd: buffer.fd,
-                key: buffer.key,
-                width: buffer.width,
-                height: buffer.height,
-                stride: buffer.stride,
-                offset: buffer.offset,
-                modifier: buffer.modifier,
-            };
             // nothing-custom: game, the picture the game draws.
             canvas(
                 move |bounds, _, _| area.set(bounds),
@@ -680,11 +686,21 @@ impl Launcher {
                             pixels(bounds.size.height).max(1),
                         ));
                     }
-                    match opaque {
-                        true => window.paint_opaque_dma_buf(bounds, frame),
-                        false => window.paint_dma_buf(bounds, frame),
-                    }
-                    stage.send(Input::Drawn(shown.number));
+                    window.paint_live(move |shapes| {
+                        let shown = shown.borrow();
+                        let buffer = &shown.buffer;
+                        let frame = DmaBufFrame {
+                            fd: buffer.fd.clone(),
+                            key: buffer.key,
+                            width: buffer.width,
+                            height: buffer.height,
+                            stride: buffer.stride,
+                            offset: buffer.offset,
+                            modifier: buffer.modifier,
+                        };
+                        shapes.paint_dma_buf(bounds, frame, buffer.opaque);
+                        stage.send(Input::Drawn(shown.number));
+                    });
                 },
             )
             .size_full()

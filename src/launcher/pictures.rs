@@ -51,7 +51,7 @@ impl Launcher {
             );
         }
         let (side, width) = page_room(room, WIDEST);
-        let same = self.same(&self.shots_scroll, style);
+        let same = self.same_near(&self.shots_scroll, style);
         let inside = Self::still(
             cx,
             "screenshots-page-still",

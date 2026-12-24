@@ -92,7 +92,7 @@ impl Launcher {
         };
         let (side, width) = page_room(room, WIDEST);
         let phone = room < 550.;
-        let same = self.same(&self.home_scroll, style);
+        let same = self.same(style);
         let inside = Self::still(
             cx,
             "home-still",
