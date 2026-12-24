@@ -15,8 +15,8 @@ use skaera::widgets::{
     ActionRow, Button, ButtonSize, NavigationPage, PreferencesGroup, StatusPage, Style, Toast,
 };
 use skaera::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, ObjectFit, PathPromptOptions, Window, div,
-    img, prelude::*, px, rgb, white,
+    AnyElement, ClipboardItem, Context, Div, FileType, FontWeight, ObjectFit, PathPromptOptions,
+    Window, div, img, prelude::*, px, rgb, white,
 };
 use std::path::PathBuf;
 
@@ -554,12 +554,14 @@ impl Launcher {
         let Some(one) = self.one(id).cloned() else {
             return;
         };
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
             prompt: Some("Add".into()),
-        });
+        };
+        let kinds = [FileType::new("Worlds", ["zip"]), FileType::any("All files")];
+        let chosen = cx.prompt_for_paths_of(options, kinds);
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {

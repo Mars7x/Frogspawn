@@ -6,6 +6,7 @@ use crate::doll::{self, Dressed, Turning};
 use crate::holds::Undo;
 use crate::settings::Account;
 use crate::work::Ask;
+use frogspawn_core::signin::Member;
 use frogspawn_core::skins::{self, BUILT_IN, CAPES, Kind};
 use frogspawn_core::store::Store;
 use image::{Frame, RgbaImage};
@@ -16,15 +17,18 @@ use skaera::widgets::{
     Style, Toggle, ToggleGroup, motion,
 };
 use skaera::{
-    AnyElement, App, Context, CursorStyle, ElementId, FocusHandle, FontWeight, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    RenderImage, Role, SharedString, Window, canvas, div, img, prelude::*, px,
+    AnyElement, App, Context, CursorStyle, ElementId, FileType, FocusHandle, FontWeight,
+    ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, Pixels, Point, RenderImage, Role, SharedString, Window, canvas, div, img,
+    prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+/// How long after the last skin chosen it's sent to Mojang.
+const SETTLED: Duration = Duration::from_millis(1500);
 /// The head in the header.
 const HEAD: f32 = 28.;
 /// A skin or a cape to choose.
@@ -239,18 +243,34 @@ impl Render for Figure {
     }
 }
 
+/// How they're known to Mojang.
+fn member(who: &Account) -> Option<Member> {
+    Some(Member {
+        id: who.member.clone()?,
+        name: who.name.clone(),
+        skin: None,
+        capes: Vec::new(),
+    })
+}
+
 impl Launcher {
     /// Who plays now. There's always one once the first page is past.
     pub(super) fn me(&self) -> Account {
         self.settings.account().cloned().unwrap_or_default()
     }
 
-    pub(super) fn head(&self, who: &Account, size: f32) -> Option<AnyElement> {
+    /// The picture of a player's face, once the game's skins are here.
+    fn face(&self, who: &Account) -> Option<ImageSource> {
         let name = format!("head-{}-{}", who.skin, who.slim);
         let head = self.drawn.get(name, || {
             let path = skins::skin(&self.store, &who.skin, who.slim)?;
             Some(swapped(doll::head(&doll::open_skin(&path)?, 64)))
-        })?;
+        });
+        head.map(ImageSource::from)
+    }
+
+    pub(super) fn head(&self, who: &Account, size: f32) -> Option<AnyElement> {
+        let head = self.face(who)?;
         // nothing-custom: game, a player's own face.
         Some(
             img(head)
@@ -275,6 +295,7 @@ impl Launcher {
                 who.name.clone(),
                 at == self.settings.me,
             )
+            .picture(self.face(who).unwrap_or_else(|| crate::HEAD.into()))
             .on_activate(Self::act(cx, move |launcher, _, cx| {
                 launcher.settings.me = at;
                 launcher.dressed_anew(None, cx);
@@ -385,6 +406,61 @@ impl Launcher {
             }
         };
         self.dressed_anew(Some(back), cx);
+        self.show_everyone(kind, cx);
+    }
+
+    /// Has Mojang show others the skin or the cape that's worn now, once
+    /// nothing else has been chosen for a moment. A cape they don't own is
+    /// theirs alone to see: what others see stays.
+    fn show_everyone(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        self.shows += 1;
+        let shows = self.shows;
+        if kind == Kind::Cape {
+            let Some(me) = self.settings.account_mut() else {
+                return;
+            };
+            let worn = me.cape.clone();
+            if let Some(cape) = &worn
+                && !me.capes.iter().any(|owned| owned.picture == *cape)
+            {
+                return;
+            }
+            self.seen(worn.as_deref(), cx);
+            return;
+        }
+        cx.spawn(async move |launcher, cx| {
+            cx.background_executor().timer(SETTLED).await;
+            let _ = launcher.update(cx, |launcher, _| {
+                let me = launcher.me();
+                let path = skins::skin(&launcher.store, &me.skin, me.slim);
+                if let (true, Some(member), Some(path)) =
+                    (launcher.shows == shows, member(&me), path)
+                {
+                    launcher.ask(Ask::ShowSkin(member, path, me.slim));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Has others see the cape with this picture, or none.
+    fn seen(&mut self, picture: Option<&str>, cx: &mut Context<Self>) {
+        let Some(me) = self.settings.account_mut() else {
+            return;
+        };
+        let was = me.capes.clone();
+        for cape in &mut me.capes {
+            cape.worn = Some(cape.picture.as_str()) == picture;
+        }
+        if me.capes == was {
+            return;
+        }
+        let id = me.capes.iter().find(|cape| cape.worn);
+        let id = id.map(|cape| cape.id.clone());
+        if let Some(member) = member(me) {
+            self.ask(Ask::ShowCape(member, id));
+        }
+        self.dressed_anew(None, cx);
     }
 
     fn take_off(&mut self, kind: Kind, id: &str, cx: &mut Context<Self>) {
@@ -406,6 +482,9 @@ impl Launcher {
         };
         own.retain(|one| one != id);
         self.dressed_anew(Some(false), cx);
+        if kind == Kind::Skin && was.account().is_some_and(|me| me.skin == id) {
+            self.show_everyone(kind, cx);
+        }
         let words = match kind {
             Kind::Skin => "Skin removed",
             Kind::Cape => "Cape removed",
@@ -414,12 +493,17 @@ impl Launcher {
     }
 
     fn pick_look(&self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Add".into()),
-        });
+        };
+        let kinds = [
+            FileType::new("Pictures", ["png"]),
+            FileType::any("All files"),
+        ];
+        let chosen = cx.prompt_for_paths_of(options, kinds);
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {
@@ -484,8 +568,13 @@ impl Launcher {
             .map(|id| self.skin_choice(id, &me, style, cx))
             .collect();
         let mut capes = vec![self.cape_choice(None, "None", &me, style, cx)];
+        let owns = |id: &str| me.capes.iter().any(|cape| cape.picture == id);
+        // Their own first: those others can see.
+        for cape in &me.capes {
+            capes.push(self.cape_choice(Some(&cape.picture), &cape.name, &me, style, cx));
+        }
         for (name, id) in CAPES {
-            if skins::cape(&self.store, id).is_some() {
+            if !owns(id) && skins::cape(&self.store, id).is_some() {
                 capes.push(self.cape_choice(Some(id), name, &me, style, cx));
             }
         }
@@ -523,6 +612,29 @@ impl Launcher {
             )
         });
         let removes: Vec<_> = removes.collect();
+        let alone = me.cape.as_deref().is_some_and(|id| !owns(id));
+        let others = (alone && !me.capes.is_empty()).then(|| {
+            let now = me.capes.iter().find(|cape| cape.worn);
+            let choose = |at: usize, name: &str, picture: Option<String>| {
+                let on = now.map(|cape| &cape.picture) == picture.as_ref();
+                MenuItem::radio(format!("seen-{at}"), name.to_owned(), on)
+                    .on_activate(Self::act(cx, move |launcher, _, cx| {
+                        launcher.seen(picture.as_deref(), cx)
+                    }))
+            };
+            let mut menu = Menu::new().item(choose(0, "No cape", None));
+            for (at, cape) in me.capes.iter().enumerate() {
+                menu = menu.item(choose(at + 1, &cape.name, Some(cape.picture.clone())));
+            }
+            let button = MenuButton::new("others-see")
+                .label(now.map_or("No cape".to_owned(), |cape| cape.name.clone()))
+                .menu(menu)
+                .menu_label("Others see")
+                .focus_ring(&self.ring)
+                .build(style, window, cx);
+            let row = ActionRow::new("Others see").suffix(button).build(style);
+            PreferencesGroup::new().row(row).build(style)
+        });
         let mut own = own;
         own.push(self.add_choice(Kind::Skin, style, cx));
         capes.push(self.add_choice(Kind::Cape, style, cx));
@@ -536,6 +648,7 @@ impl Launcher {
                     me.slim = *at == 1;
                 }
                 launcher.dressed_anew(None, cx);
+                launcher.show_everyone(Kind::Skin, cx);
                 cx.notify();
             }))
             .build_with(style, |at, toggle| {
@@ -553,14 +666,10 @@ impl Launcher {
             .gap(px(space::M))
             .child(
                 div()
-                    .child(
-                        div()
-                            .text_size(text::LARGE_TITLE.px())
-                            .line_height(text::LARGE_TITLE.line_px())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(me.name.clone()),
-                    )
-                    .child(small(style).child("Only you can see your skin and cape")),
+                    .text_size(text::LARGE_TITLE.px())
+                    .line_height(text::LARGE_TITLE.line_px())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(me.name.clone()),
             )
             .child(heading("skin", "Skin"))
             .child(choices(own))
@@ -568,6 +677,8 @@ impl Launcher {
             .children((!built_in.is_empty()).then(|| choices(built_in)))
             .child(heading("cape", "Cape"))
             .child(choices(capes))
+            .children(alone.then(|| small(style).child("Only you can see this cape")))
+            .children(others)
             .children(
                 (!removes.is_empty()).then(|| div().flex().gap(px(space::S)).children(removes)),
             )

@@ -21,9 +21,6 @@ finish-args:
 modules:
   - name: frogspawn
     buildsystem: simple
-    # Skaera sits beside it, where Cargo.toml's path dependency
-    # (../skaera/crates/skaera) expects it.
-    subdir: frogspawn
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
       env:
@@ -48,17 +45,10 @@ modules:
           install -Dm644 -t /app/share/icons/hicolor/$size/apps data/icons/hicolor/$size/apps/io.github.Mars7x.Frogspawn.svg
         done
     sources:
-      # The working trees: it isn't published on Flathub, so it's always
-      # built from them.
+      # The working tree: it isn't published on Flathub, so it's always
+      # built from it.
       - type: dir
         path: ../..
-        dest: frogspawn
-        skip:
-          - target
-          - .git
-      - type: dir
-        path: ../../../skaera
-        dest: skaera
         skip:
           - target
           - .git

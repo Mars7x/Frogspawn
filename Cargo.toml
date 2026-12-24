@@ -40,20 +40,23 @@ workspace = true
 [dependencies]
 frogspawn-core = { path = "crates/frogspawn-core" }
 frogspawn-stage = { path = "crates/frogspawn-stage" }
-# Skaera, the UI toolkit, checked out beside this.
-skaera = { path = "../skaera/crates/skaera" }
+# Skaera, the UI toolkit. After changing its release, here and below, run
+# scripts/sync-cargo-sources.py.
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.24" }
 async-channel.workspace = true
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Small copies of screenshots, for the page of them.
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
 log.workspace = true
 env_logger = "0.11"
-rustix = { version = "1", features = ["std"] }
+rustix = { version = "1", features = ["std", "fs"] }
+# Telling the desktop that a download has finished.
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-skaera = { path = "../skaera/crates/skaera", features = ["test-support"] }
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.24", features = ["test-support"] }
 tempfile.workspace = true
 
 # Optimised across crates, the lighter way: as one program ("fat") it needs

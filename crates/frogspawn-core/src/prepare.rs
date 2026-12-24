@@ -58,7 +58,7 @@ pub fn prepare(
     let mut files = assets(&fetcher.kept(&index.url, &index.sha1, &list)?, store)?;
     files.extend(plan.files.iter().cloned());
 
-    let major = version.java_version.major_version;
+    let major = version.java();
     let archive = java::wanted(fetcher, store, major, arch)?;
     // Counted before it starts, so the bar doesn't go back.
     std::thread::scope(|scope| {
@@ -95,9 +95,13 @@ pub fn prepare(
 /// Whether the version called `id` can open a world as it starts. Not known,
 /// so no, till it has been downloaded.
 pub fn opens_worlds(store: &Store, id: &str) -> bool {
-    let read = |path: PathBuf| read::<Version>(&std::fs::read(path)?);
-    inside(id).is_ok()
-        && read(store.version(id).join("version.json")).is_ok_and(|one| one.opens_worlds())
+    kept(store, id).is_some_and(|one| one.opens_worlds())
+}
+
+/// The description of the version called `id`, if it's here.
+pub(crate) fn kept(store: &Store, id: &str) -> Option<Version> {
+    inside(id).ok()?;
+    read(&std::fs::read(store.version(id).join("version.json")).ok()?).ok()
 }
 
 /// The files still to download for `id`, for tests and for "how much is it".

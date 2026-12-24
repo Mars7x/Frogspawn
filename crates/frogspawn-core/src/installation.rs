@@ -30,6 +30,19 @@ pub struct Installation {
     /// The mod pack it was made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack: Option<packs::From>,
+    /// What it goes by between friends, once it's been sent to one or come
+    /// from one: the same on both sides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
+    /// What was sent, as a number: another once it's changed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<u64>,
+    /// The pack it's being made from, till all of that is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coming: Option<packs::Coming>,
+    /// A version it's to move to once all its mods work with that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wants: Option<String>,
     /// In GB.
     pub memory: u32,
     /// Seconds since 1970.
@@ -98,27 +111,17 @@ pub fn sort(all: &mut [Installation]) {
 
 /// Makes a new one, with a folder that's its own.
 pub fn create(store: &Store, name: &str, block: &str, version: &str) -> Result<Installation> {
-    std::fs::create_dir_all(store.installations())?;
-    let base = folder_name(name);
-    let mut count = 1;
-    let id = loop {
-        let id = match count {
-            1 => base.clone(),
-            _ => format!("{base}-{count}"),
-        };
-        match std::fs::create_dir(store.installations().join(&id)) {
-            Ok(()) => break id,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => count += 1,
-            Err(error) => return Err(error.into()),
-        }
-    };
     let made = Installation {
-        id,
+        id: new_folder(store, name)?,
         name: name.to_owned(),
         block: block.to_owned(),
         version: version.to_owned(),
         loader: None,
         pack: None,
+        shared: None,
+        sent: None,
+        coming: None,
+        wants: None,
         memory: MEMORY_FIRST,
         created: now(),
         played: None,
@@ -126,6 +129,78 @@ pub fn create(store: &Store, name: &str, block: &str, version: &str) -> Result<I
     };
     save(store, &made)?;
     Ok(made)
+}
+
+/// Makes a folder for an installation called `name`. Its name.
+fn new_folder(store: &Store, name: &str) -> Result<String> {
+    std::fs::create_dir_all(store.installations())?;
+    let base = folder_name(name);
+    let mut count = 1;
+    loop {
+        let id = match count {
+            1 => base.clone(),
+            _ => format!("{base}-{count}"),
+        };
+        match std::fs::create_dir(store.installations().join(&id)) {
+            Ok(()) => return Ok(id),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => count += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Makes another just like `one`, with its worlds, mods and settings, but not
+/// their backups.
+pub fn copy(store: &Store, one: &Installation, name: &str, block: &str) -> Result<Installation> {
+    let made = Installation {
+        id: new_folder(store, name)?,
+        name: name.to_owned(),
+        block: block.to_owned(),
+        shared: None,
+        sent: None,
+        wants: None,
+        created: now(),
+        played: None,
+        joined: BTreeMap::new(),
+        ..one.clone()
+    };
+    let folder = made.folder(store);
+    let copied = || {
+        copy_folder(&one.game_folder(store), &made.game_folder(store))?;
+        let list = one.folder(store).join("mods.json");
+        if list.exists() {
+            std::fs::copy(list, folder.join("mods.json"))?;
+        }
+        // Last: without it the folder isn't an installation yet.
+        save(store, &made)
+    };
+    if let Err(error) = copied() {
+        std::fs::remove_dir_all(&folder)?;
+        return Err(error);
+    }
+    Ok(made)
+}
+
+/// Links are left out, as the game could have made them to anywhere, and so
+/// is the lock it holds on a world.
+fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+    let mut left = vec![(from.to_owned(), to.to_owned())];
+    while let Some((from, to)) = left.pop() {
+        std::fs::create_dir_all(&to)?;
+        if !std::fs::symlink_metadata(&from).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let (kind, name) = (entry.file_type()?, entry.file_name());
+            if kind.is_dir() {
+                left.push((entry.path(), to.join(name)));
+            } else if kind.is_file() && name != "session.lock" {
+                std::fs::copy(entry.path(), to.join(name))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn save(store: &Store, installation: &Installation) -> Result<()> {
@@ -228,6 +303,30 @@ mod tests {
         delete(&store, &two).unwrap();
         store.empty_trash().unwrap();
         assert!(!store.trash().exists());
+    }
+
+    #[test]
+    fn a_copy_is_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one = create(&store, "One", "hill", "26.4.1").unwrap();
+        (one.memory, one.played, one.shared) = (8, Some(5), Some("a".to_owned()));
+        let game = one.game_folder(&store);
+        let world = game.join("saves/Lake");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "lake").unwrap();
+        std::fs::write(world.join("session.lock"), "").unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", game.join("link")).unwrap();
+        let two = copy(&store, &one, "One copy", "lake").unwrap();
+        assert_eq!((two.memory, two.played), (8, None));
+        assert_eq!((two.id.as_str(), &two.shared), ("one-copy", &None));
+        let there = two.game_folder(&store);
+        std::fs::write(world.join("level.dat"), "changed").unwrap();
+        let level = std::fs::read(there.join("saves/Lake/level.dat")).unwrap();
+        assert_eq!(level, b"lake");
+        assert!(!there.join("saves/Lake/session.lock").exists());
+        assert!(std::fs::symlink_metadata(there.join("link")).is_err());
+        assert!(list(&store).unwrap().contains(&two));
     }
 
     #[test]

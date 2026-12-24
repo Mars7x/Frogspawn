@@ -11,8 +11,8 @@ made=$root/target/flatpak-build
 
 # The same compiler and libraries as the full build's, without its last round
 # of optimizing across crates. Two at a time, to be kind to a laptop's memory.
-flatpak run --share=network --filesystem="$(dirname "$root")" \
-    --filesystem="$HOME/.cargo/registry:create" --command=sh \
+flatpak run --share=network --filesystem="$root" \
+    --filesystem="$HOME/.cargo/registry:create" --filesystem="$HOME/.cargo/git:create" --command=sh \
     --env=CARGO_HOME="$HOME/.cargo" --env=CARGO_TARGET_DIR="$root/target/quick" \
     --env=CARGO_PROFILE_RELEASE_LTO=off --env=CARGO_PROFILE_RELEASE_INCREMENTAL=true \
     --cwd="$root" org.freedesktop.Sdk//26.08 -c '

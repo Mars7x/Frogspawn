@@ -9,6 +9,7 @@ use crate::holds::Change;
 use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
+use frogspawn_core::version::is_snapshot;
 use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_details};
 use skaera::widgets::dialog::is_sheet;
 use skaera::widgets::icons::icon;
@@ -17,8 +18,8 @@ use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item, Menu,
     MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance, SearchEntry,
-    SelectionMode, ShortcutsDialog, ShortcutsItem, ShortcutsSection, Spinner, Style, Toggle,
-    ToggleGroup,
+    SelectionMode, ShortcutsDialog, ShortcutsItem, ShortcutsSection, Spinner, Style, SwitchRow,
+    Toggle, ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, Focusable, FontWeight, Role, SharedString, Stateful, Window, div,
@@ -70,7 +71,8 @@ impl Launcher {
                     .flex_col()
                     .gap(px(space::L))
                     .child(self.name_field(style, cx))
-                    .child(self.versions(style, cx)),
+                    .child(self.versions(style, cx))
+                    .child(self.snapshots(style, cx)),
             )
             .into_any_element(),
             Open::Add => {
@@ -84,6 +86,10 @@ impl Launcher {
                     launcher.close_dialog();
                     launcher.browse(None, window, cx);
                 });
+                let sent = Self::act(cx, |launcher, window, cx| {
+                    launcher.close_dialog();
+                    launcher.pick_sent(window, cx);
+                });
                 let rows = PreferencesGroup::new()
                     .row(
                         row("add-plain", "cube", "Minecraft")
@@ -93,6 +99,11 @@ impl Launcher {
                     .row(
                         row("add-pack", "package", "Mod pack")
                             .on_click(move |_, window, cx| packs(window, cx))
+                            .build(style),
+                    )
+                    .row(
+                        row("add-sent", "file-archive", "From a friend")
+                            .on_click(move |_, window, cx| sent(window, cx))
                             .build(style),
                     );
                 Dialog::new("add-installation")
@@ -119,6 +130,29 @@ impl Launcher {
                     true => ("Version", "version-form"),
                     false => ("Mod loader", "loader-form"),
                 };
+                let costs = self.costs(id, style);
+                // Only where there's something to spare it.
+                let instead = costs.is_some().then(|| {
+                    let row = SwitchRow::new("on-copy", "Change a copy instead", self.on_copy)
+                        .on_toggle(cx.listener(|launcher, on: &bool, _, cx| {
+                            launcher.on_copy = *on;
+                            cx.notify();
+                        }));
+                    PreferencesGroup::new().row(row.build(style)).build(style)
+                });
+                let left_out = self.left_out.as_ref();
+                let left_out = left_out.is_some_and(|out| !out.files.is_empty());
+                let wait = (versions && costs.is_some() && left_out).then(|| {
+                    let id = id.clone();
+                    let button = Button::new("wait").label("Tell me when everything works");
+                    let button = self.button("wait", button, style, cx, move |launcher, _, cx| {
+                        let version = launcher.version.clone();
+                        launcher.close_dialog();
+                        launcher.pane = super::Pane::Mods;
+                        launcher.wait_for(&id, version, cx);
+                    });
+                    div().flex().child(button)
+                });
                 form(id_of, title, "Change", !same)
                     .child(
                         div()
@@ -128,7 +162,10 @@ impl Launcher {
                             .child(choices)
                             // Its room is there from the start: the buttons
                             // don't move from under the pointer.
-                            .child(div().min_h(px(44.)).children(self.costs(id, style))),
+                            .child(div().min_h(px(44.)).children(costs))
+                            .children(instead)
+                            .children(wait)
+                            .children(versions.then(|| self.snapshots(style, cx))),
                     )
                     .into_any_element()
             }
@@ -244,6 +281,20 @@ impl Launcher {
                     },
                 )
             }
+            Open::Send(ref id) => self.send_dialog(id, phase, style, cx),
+            Open::Newer(ref sent) => self.newer_dialog(sent, phase, style, cx),
+            Open::Trouble(ref id, ref place) => self.trouble_dialog(id, place, phase, style, cx),
+            Open::Crashed => self.crashed_dialog(phase, cx),
+            Open::Report => self.report_dialog(phase, style, cx),
+            Open::Frozen => self.question(
+                "frozen",
+                "Minecraft isn’t answering".to_owned(),
+                "If you close it, you may lose the last few minutes.",
+                ("kill", "Close it", ResponseAppearance::Destructive),
+                phase,
+                cx,
+                |launcher, _, _| launcher.kill_game(),
+            ),
             Open::Leave => self.question(
                 "leave",
                 "Close the game too?".to_owned(),
@@ -273,6 +324,7 @@ impl Launcher {
                     .item(ShortcutsItem::new("Screenshots", "ctrl-2"))
                     .item(ShortcutsItem::new("Skins", "ctrl-3"))
                     .item(ShortcutsItem::new("New installation", "ctrl-n"))
+                    .item(ShortcutsItem::new("Settings", "ctrl-,"))
                     .item(ShortcutsItem::new("Back", "alt-left").or("escape"))
                     .item(ShortcutsItem::new("Keyboard shortcuts", "ctrl-?"))
                     .item(ShortcutsItem::new("Close window", "ctrl-w"))
@@ -281,6 +333,7 @@ impl Launcher {
                 .phase(phase)
                 .on_close(close)
                 .into_any_element(),
+            Open::Settings => self.settings_dialog(phase, style, window, cx),
             Open::About => AboutDialog::new("about")
                 .icon(crate::APP_ICON)
                 .name("Frogspawn")
@@ -465,17 +518,18 @@ impl Launcher {
         let (Versions::Known(known), Some(one)) = (&self.versions, self.one(id)) else {
             return self.versions(style, cx);
         };
+        let known = self.offered(known, Some(&one.version));
         let kind = one.loader.as_ref().map(|loader| loader.kind);
         let rows = known.iter().enumerate().map(|(at, version)| {
-            let on = self.version.as_ref() == Some(version);
-            let words = match *version == one.version {
+            let on = self.version.as_ref() == Some(*version);
+            let words = match **version == one.version {
                 true => "Now".to_owned(),
                 false => self.fit_words(id, version, kind),
             };
-            let picked = version.clone();
+            let picked = (*version).clone();
             RadioRow::new(
                 format!("version-{version}"),
-                version.clone(),
+                (*version).clone(),
                 on,
                 at + 1,
                 known.len(),
@@ -598,6 +652,9 @@ impl Launcher {
                 costs.push("An older version can damage your worlds".to_owned());
             }
         }
+        if version != one.version && is_snapshot(&version) && !holds.worlds.is_empty() {
+            costs.push("A snapshot can damage your worlds".to_owned());
+        }
         if costs.is_empty() {
             return None;
         }
@@ -624,6 +681,26 @@ impl Launcher {
                         .children(lines),
                 ),
         )
+    }
+
+    /// The versions to choose from: snapshots only where they're asked for, or
+    /// for one that's on a snapshot already.
+    fn offered<'a>(&self, known: &'a [String], now: Option<&String>) -> Vec<&'a String> {
+        let shown = |id: &&String| self.settings.snapshots || !is_snapshot(id) || now == Some(*id);
+        known.iter().filter(shown).collect()
+    }
+
+    /// Whether snapshots are among them.
+    fn snapshots(&self, style: &Style, cx: &mut Context<Self>) -> AnyElement {
+        let row = SwitchRow::new("snapshots", "Show snapshots", self.settings.snapshots);
+        let row = row.on_toggle(cx.listener(|launcher, on: &bool, _, cx| {
+            launcher.set(cx, |settings| settings.snapshots = *on);
+            cx.notify();
+        }));
+        PreferencesGroup::new()
+            .row(row.build(style))
+            .build(style)
+            .into_any_element()
     }
 
     fn versions(&self, style: &Style, cx: &mut Context<Self>) -> AnyElement {
@@ -656,12 +733,13 @@ impl Launcher {
                     .into_any_element();
             }
         };
+        let known = self.offered(known, None);
         let rows = known.iter().enumerate().map(|(at, version)| {
-            let on = self.version.as_ref() == Some(version);
-            let picked = version.clone();
+            let on = self.version.as_ref() == Some(*version);
+            let picked = (*version).clone();
             RadioRow::new(
                 format!("version-{version}"),
-                version.clone(),
+                (*version).clone(),
                 on,
                 at + 1,
                 known.len(),

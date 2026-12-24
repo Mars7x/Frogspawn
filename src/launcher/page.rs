@@ -153,6 +153,7 @@ impl Launcher {
                 .flex_col()
                 .gap(px(space::XL))
                 .child(settings.build(style))
+                .child(self.whole(one, free, style, cx).build(style))
                 .children(delete),
         };
         let inside = div()

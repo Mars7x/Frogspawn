@@ -40,6 +40,10 @@ const LARGEST: i32 = 16384;
 /// How long the game waits for the window to draw before it's told to go on:
 /// a window that's covered or minimised isn't drawn, and the game would stop.
 const PATIENCE: Duration = Duration::from_millis(250);
+/// How often the game is asked whether it's still there, and how long it may
+/// take to answer before it's taken to have frozen.
+const ASK: Duration = Duration::from_secs(4);
+const FROZEN: Duration = Duration::from_secs(20);
 
 /// A running server, to tell what the keyboard, the mouse and the window do.
 /// It closes when the last copy is dropped.
@@ -154,6 +158,7 @@ fn run(
         display.dispatch_clients(&mut state)?;
         state.pass_on_finished();
         state.go_on_undrawn();
+        state.ask_whether_there();
     }
 }
 
@@ -193,6 +198,13 @@ struct State {
     /// Whether it has shown a picture.
     shown: bool,
 
+    /// What it answers through, when it was last asked and hadn't answered,
+    /// and whether that's been too long.
+    base: Option<xdg_wm_base::XdgWmBase>,
+    asked: Instant,
+    waiting: Option<Instant>,
+    frozen: bool,
+
     keyboards: Vec<wl_keyboard::WlKeyboard>,
     pointers: Vec<wl_pointer::WlPointer>,
     relatives: Vec<relative::ZwpRelativePointerV1>,
@@ -223,6 +235,10 @@ impl State {
             surface: None,
             window: None,
             shown: false,
+            base: None,
+            asked: Instant::now(),
+            waiting: None,
+            frozen: false,
             keyboards: Vec::new(),
             pointers: Vec::new(),
             relatives: Vec::new(),
@@ -400,6 +416,32 @@ impl State {
         self.go_on();
     }
 
+    /// A game that has frozen doesn't answer.
+    fn ask_whether_there(&mut self) {
+        let Some(base) = self.base.clone().filter(|_| self.shown) else {
+            return;
+        };
+        match self.waiting {
+            None if self.asked.elapsed() >= ASK => {
+                self.asked = Instant::now();
+                self.waiting = Some(self.asked);
+                base.ping(self.serial());
+            }
+            Some(since) if !self.frozen && since.elapsed() >= FROZEN => {
+                self.frozen = true;
+                self.tell(Event::Frozen(true));
+            }
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self) {
+        self.waiting = None;
+        if std::mem::take(&mut self.frozen) {
+            self.tell(Event::Frozen(false));
+        }
+    }
+
     fn input(&mut self, input: Input) {
         let time = self.time();
         let done = |pointer: &wl_pointer::WlPointer| {
@@ -474,6 +516,14 @@ impl State {
                     }
                     done(pointer);
                 }
+            }
+            Input::Turn { by, raw } => {
+                let now = self.start.elapsed().as_micros() as u64;
+                for relative in &self.relatives {
+                    let (high, low) = ((now >> 32) as u32, now as u32);
+                    relative.relative_motion(high, low, by.0, by.1, raw.0, raw.1);
+                }
+                self.pointers.iter().for_each(done);
             }
             Input::Button(button, down) => {
                 let serial = self.serial();
@@ -555,6 +605,8 @@ fn picture(plane: Plane, width: i32, height: i32, code: u32, desktop: &Desktop) 
         stride: plane.stride,
         offset: plane.offset,
         modifier: plane.modifier,
+        // XRGB and XBGR: a game can leave anything where the X is.
+        opaque: code.to_le_bytes()[0] == b'X',
     })
 }
 
@@ -882,17 +934,23 @@ requests!(
     }
 );
 
-requests!(xdg_wm_base::XdgWmBase, (), |_, _, request, _, init| {
-    match request {
-        xdg_wm_base::Request::GetXdgSurface { id, surface } => {
-            init.init(id, surface);
+requests!(
+    xdg_wm_base::XdgWmBase,
+    (),
+    |state, base, request, _, init| {
+        match request {
+            xdg_wm_base::Request::Pong { .. } => state.answered(),
+            xdg_wm_base::Request::GetXdgSurface { id, surface } => {
+                state.base = Some(base.clone());
+                init.init(id, surface);
+            }
+            xdg_wm_base::Request::CreatePositioner { id } => {
+                init.init(id, ());
+            }
+            _ => {}
         }
-        xdg_wm_base::Request::CreatePositioner { id } => {
-            init.init(id, ());
-        }
-        _ => {}
     }
-});
+);
 
 requests!(
     xdg_surface::XdgSurface,

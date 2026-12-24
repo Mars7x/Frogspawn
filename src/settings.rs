@@ -1,6 +1,7 @@
 //! What's chosen for the whole launcher.
 
 use frogspawn_core::launch::is_player_name;
+use frogspawn_core::signin::Owned;
 use frogspawn_core::skins::BUILT_IN;
 use frogspawn_core::store::{Store, write};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ pub struct Account {
     /// Their id, if they signed in with Microsoft.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member: Option<String>,
+    /// The capes they own, and which of those others see.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capes: Vec<Owned>,
 }
 
 impl Default for Account {
@@ -26,8 +30,20 @@ impl Default for Account {
             slim: false,
             cape: None,
             member: None,
+            capes: Vec::new(),
         }
     }
+}
+
+/// Light or dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// As the desktop is.
+    #[default]
+    Desktop,
+    Light,
+    Dark,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +56,17 @@ pub struct Settings {
     pub back_up: bool,
     /// How many backups each world keeps.
     pub keep: usize,
+    pub look: Look,
+    /// Whether a game fills the screen as it opens.
+    pub full: bool,
+    /// Whether the keys set in one installation are set in the others.
+    pub carry: bool,
+    /// The most to download, in MB a second.
+    pub limit: Option<u32>,
+    /// Whether snapshots are offered among the versions.
+    pub snapshots: bool,
+    /// Whether the desktop is told of a finished download.
+    pub tell: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +76,12 @@ impl Default for Settings {
             me: 0,
             back_up: true,
             keep: 10,
+            look: Look::Desktop,
+            full: false,
+            carry: true,
+            limit: None,
+            snapshots: false,
+            tell: true,
         }
     }
 }

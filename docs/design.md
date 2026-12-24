@@ -25,6 +25,14 @@ All are in the app's data folder.
 Every download is checked against the sum its publisher gives, and comes only from
 the hosts listed in `fetch.rs`.
 
+## Sending one to a friend
+
+The file is Modrinth's `.mrpack`, so other launchers read it: mods Modrinth has go in as
+links, the rest as files, with the mods' settings from `config`. The player's own settings
+(`options.txt`) stay out. `frogspawn.json` in it holds the name both sides know the
+installation by; opening a file with one that's here updates that installation. A pack may
+only have its files come from the four hosts Modrinth allows.
+
 ## Signing in
 
 The player enters a short code on Microsoft's own page, so no password comes near

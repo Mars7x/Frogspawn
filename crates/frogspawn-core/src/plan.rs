@@ -21,6 +21,27 @@ const LWJGL: &str = "3.3.6";
 /// The Netty 4.1 with its known holes closed: one in 4.1.x before it let a
 /// server take over the game's connection.
 const NETTY: &str = "4.1.137.Final";
+/// What was once one jar of Netty's, `netty-all`, which is empty by now.
+const NETTY_PARTS: [&str; 12] = [
+    "netty-buffer",
+    "netty-codec",
+    "netty-codec-haproxy",
+    "netty-codec-http",
+    "netty-codec-http2",
+    "netty-codec-socks",
+    "netty-common",
+    "netty-handler",
+    "netty-handler-proxy",
+    "netty-resolver",
+    "netty-transport",
+    "netty-transport-native-unix-common",
+];
+/// The Log4j without the holes that let a chat message take over the game,
+/// and the nearest to what the versions before 1.18.1 came with.
+const LOG4J: &str = "2.17.2";
+/// The last STB with the function world thumbnails use, for versions whose
+/// own can't be used with a newer LWJGL.
+const STB: &str = "3.3.2";
 
 /// What a version needs, ready to be downloaded and started.
 #[derive(Clone, Debug)]
@@ -113,7 +134,17 @@ pub fn plan(
             continue;
         };
         let name = Name::parse(&library.name)?;
-        for wanted in wanted(&name, arch) {
+        let native_part = library.natives.get("linux").map(|classifier| Name {
+            classifier: Some(classifier.clone()),
+            ..name.clone()
+        });
+        // Others' are for things Frogspawn does without, like the narrator.
+        let native_part = native_part.filter(|name| name.group == "org.lwjgl");
+        let native_part = native_part.map(|name| wanted_of(&name, arch));
+        for wanted in wanted_of(&name, arch)
+            .into_iter()
+            .chain(native_part.into_iter().flatten())
+        {
             if on_top.iter().any(|name| name.same(&wanted)) || !seen.insert(wanted.clone()) {
                 continue;
             }
@@ -172,7 +203,7 @@ fn from_mojang(download: &Download, path: PathBuf) -> File {
 
 /// What to use for the library `name`: itself, others in its place, or
 /// nothing where it's for another kind of computer.
-fn wanted(name: &Name, arch: Arch) -> Vec<Name> {
+fn wanted_of(name: &Name, arch: Arch) -> Vec<Name> {
     let with = |version: &str, classifier: Option<&str>| Name {
         version: version.to_owned(),
         classifier: classifier.map(str::to_owned),
@@ -184,8 +215,11 @@ fn wanted(name: &Name, arch: Arch) -> Vec<Name> {
         let plain = name.version.split("-mojang").next().unwrap_or_default();
         let version = match number(plain) {
             // World thumbnails use a function later ones of this one lack.
-            _ if name.artifact == "lwjgl-stb" => plain,
-            found if found < number(LWJGL) && found >= [3, 3, 0] => LWJGL,
+            found if name.artifact == "lwjgl-stb" => match found < [3, 3, 0] {
+                true => STB,
+                false => plain,
+            },
+            found if found < number(LWJGL) => LWJGL,
             _ => plain,
         };
         return match name.classifier.as_deref() {
@@ -208,8 +242,25 @@ fn wanted(name: &Name, arch: Arch) -> Vec<Name> {
             return Vec::new();
         }
     }
+    if name.group == "org.apache.logging.log4j" && number(&name.version) < number(LOG4J) {
+        return vec![with(LOG4J, None)];
+    }
     if name.group == "io.netty" && name.version.starts_with("4.1.") {
         let fixed = number(NETTY);
+        if number(&name.version) < fixed && name.artifact == "netty-all" {
+            let part = |part: &str, classifier: Option<&str>| Name {
+                artifact: part.to_owned(),
+                ..with(NETTY, classifier)
+            };
+            let mut parts: Vec<Name> = NETTY_PARTS.iter().map(|it| part(it, None)).collect();
+            let epoll = match arch {
+                Arch::X86_64 => "linux-x86_64",
+                Arch::Aarch64 => "linux-aarch_64",
+            };
+            parts.push(part("netty-transport-classes-epoll", None));
+            parts.push(part("netty-transport-native-epoll", Some(epoll)));
+            return parts;
+        }
         if number(&name.version) < fixed {
             return vec![with(NETTY, name.classifier.as_deref())];
         }
@@ -266,7 +317,7 @@ mod tests {
     use super::*;
 
     fn swapped(name: &str, arch: Arch) -> Vec<String> {
-        wanted(&Name::parse(name).unwrap(), arch)
+        wanted_of(&Name::parse(name).unwrap(), arch)
             .iter()
             .map(Name::path)
             .collect()
@@ -293,6 +344,45 @@ mod tests {
             swapped("org.lwjgl:lwjgl-stb:3.3.1", X86_64),
             ["org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1.jar"]
         );
+    }
+
+    #[test]
+    fn older_ones_get_all_of_it() {
+        let version: Version = serde_json::from_str(
+            r#"{"id":"1.16.5","type":"release","mainClass":"a",
+            "javaVersion":{"majorVersion":8},"assetIndex":{"id":"1.16","sha1":"","size":1,"url":""},
+            "downloads":{"client":{"sha1":"","size":1,"url":""}},"arguments":{},"libraries":[
+            {"name":"org.lwjgl:lwjgl-glfw:3.2.1","rules":[{"action":"allow","os":{"name":"osx"}}],
+             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}},
+            {"name":"org.lwjgl:lwjgl-glfw:3.2.2","natives":{"linux":"natives-linux"},
+             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}},
+            {"name":"org.lwjgl:lwjgl-stb:3.2.2","natives":{"linux":"natives-linux"},
+             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}},
+            {"name":"io.netty:netty-all:4.1.25.Final",
+             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}},
+            {"name":"org.apache.logging.log4j:log4j-core:2.8.1",
+             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}}]}"#,
+        )
+        .unwrap();
+        let store = Store::new("/s");
+        let made = plan(&version, None, &store, Arch::Aarch64).unwrap();
+        let jars: Vec<_> = made
+            .classpath
+            .iter()
+            .filter_map(|path| path.file_name())
+            .collect();
+        let has = |jar: &str| jars.iter().any(|name| *name == jar);
+        for jar in [
+            "lwjgl-glfw-3.3.6.jar",
+            "lwjgl-glfw-3.3.6-natives-linux-arm64.jar",
+            "lwjgl-stb-3.3.2-natives-linux-arm64.jar",
+            "netty-handler-4.1.137.Final.jar",
+            "netty-transport-native-epoll-4.1.137.Final-linux-aarch_64.jar",
+            "log4j-core-2.17.2.jar",
+        ] {
+            assert!(has(jar), "{jar} in {jars:?}");
+        }
+        assert!(made.glfw.is_some() && jars.len() == 4 + 14 + 1 + 1);
     }
 
     #[test]

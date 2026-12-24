@@ -85,7 +85,7 @@ fn saves(store: &Store, one: &Installation) -> PathBuf {
     one.game_folder(store).join("saves")
 }
 
-fn home(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
+pub(crate) fn home(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
     let saves = saves(store, one);
     let home = saves.join(inside(world)?);
     match folder(&saves) && folder(&home) {
@@ -532,7 +532,7 @@ pub fn move_to(
     Ok(free)
 }
 
-fn packing(error: zip::result::ZipError) -> Error {
+pub(crate) fn packing(error: zip::result::ZipError) -> Error {
     match error {
         zip::result::ZipError::Io(error) => error.into(),
         other => Error::Damaged(other.to_string()),
@@ -543,6 +543,13 @@ fn packing(error: zip::result::ZipError) -> Error {
 /// lock the game holds while it plays.
 fn pack(from: &Path, top: &str, to: &mut File) -> Result<()> {
     let mut zip = zip::ZipWriter::new(to);
+    put(&mut zip, from, top)?;
+    zip.finish().map_err(packing)?.flush()?;
+    Ok(())
+}
+
+/// Puts a folder in `zip`, as [`pack`] does.
+pub(crate) fn put(zip: &mut zip::ZipWriter<&mut File>, from: &Path, top: &str) -> Result<()> {
     // Most of a world is packed already.
     let options = SimpleFileOptions::default()
         .compression_level(Some(1))
@@ -562,11 +569,10 @@ fn pack(from: &Path, top: &str, to: &mut File) -> Result<()> {
                 left.push((path, name));
             } else if kind.is_file() && own != "session.lock" {
                 zip.start_file(name, options).map_err(packing)?;
-                std::io::copy(&mut File::open(path)?, &mut zip)?;
+                std::io::copy(&mut File::open(path)?, zip)?;
             }
         }
     }
-    zip.finish().map_err(packing)?.flush()?;
     Ok(())
 }
 

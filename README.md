@@ -42,14 +42,11 @@ scripts/install-flatpak.sh
 ```
 
 This builds Frogspawn and adds it to your app grid, for your user only. The first
-time, it also downloads the build tools, and Skaera into a folder beside
-Frogspawn, so it takes a while.
+time, it also downloads the build tools, so it takes a while.
 
-To update, get the new code and install again. Do the same in the `skaera`
-folder beside it:
+To update, get the new code and install again:
 
 ```sh
-git -C ../skaera pull
 git pull
 scripts/install-flatpak.sh
 ```

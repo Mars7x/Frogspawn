@@ -7,9 +7,9 @@ use std::collections::HashMap;
 /// Where the list is.
 pub const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
-/// The day 1.19 came out: the oldest version Frogspawn starts so far. Those
-/// before need other libraries for their window.
-const OLDEST: &str = "2022-06-07";
+/// The day 1.13 came out: the oldest version Frogspawn starts so far. Those
+/// before have another kind of window.
+const OLDEST: &str = "2018-07-18";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
@@ -27,12 +27,20 @@ pub struct Listed {
     pub release_time: String,
 }
 
+/// Whether a version is one Mojang is still working on, by its name:
+/// "26w14a" or "1.21-pre1", where a finished one has only numbers.
+pub fn is_snapshot(id: &str) -> bool {
+    !id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
 impl Manifest {
-    /// The versions to offer, newest first.
+    /// The versions to offer, newest first, snapshots with them: see
+    /// [`is_snapshot`].
     pub fn offered(&self) -> impl Iterator<Item = &Listed> {
         self.versions
             .iter()
-            .filter(|version| version.kind == "release" && version.release_time.as_str() >= OLDEST)
+            .filter(|version| matches!(&*version.kind, "release" | "snapshot"))
+            .filter(|version| version.release_time.as_str() >= OLDEST)
     }
 
     pub fn find(&self, id: &str) -> Option<&Listed> {
@@ -81,6 +89,9 @@ pub struct Library {
     pub downloads: LibraryDownloads,
     #[serde(default)]
     pub rules: Vec<Rule>,
+    /// Before 1.19: what else of it each kind of computer needs.
+    #[serde(default)]
+    pub natives: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -132,6 +143,14 @@ pub struct Os {
 }
 
 impl Version {
+    /// The Java it runs on. 16 gets no more fixes: 17 does the same.
+    pub fn java(&self) -> u32 {
+        match self.java_version.major_version {
+            16 => 17,
+            other => other,
+        }
+    }
+
     /// Whether it can be told to open a world as it starts: from 1.20 on.
     pub fn opens_worlds(&self) -> bool {
         self.arguments.game.iter().any(|argument| match argument {
@@ -212,13 +231,14 @@ mod tests {
     }
 
     #[test]
-    fn offers_releases_since_1_19() {
+    fn offers_those_since_1_13() {
         let manifest: Manifest = serde_json::from_str(
             r#"{"versions":[
                 {"id":"26.4.1","type":"release","url":"","sha1":"","releaseTime":"2026-12-01T10:00:00+00:00"},
                 {"id":"26w50a","type":"snapshot","url":"","sha1":"","releaseTime":"2026-12-09T10:00:00+00:00"},
                 {"id":"1.19","type":"release","url":"","sha1":"","releaseTime":"2022-06-07T09:42:18+00:00"},
-                {"id":"1.18.2","type":"release","url":"","sha1":"","releaseTime":"2022-02-28T10:42:45+00:00"}
+                {"id":"1.18.2","type":"release","url":"","sha1":"","releaseTime":"2022-02-28T10:42:45+00:00"},
+                {"id":"1.12.2","type":"release","url":"","sha1":"","releaseTime":"2017-09-18T08:39:46+00:00"}
             ]}"#,
         )
         .unwrap();
@@ -226,6 +246,7 @@ mod tests {
             .offered()
             .map(|version| version.id.as_str())
             .collect();
-        assert_eq!(ids, ["26.4.1", "1.19"]);
+        assert_eq!(ids, ["26.4.1", "26w50a", "1.19", "1.18.2"]);
+        assert!(is_snapshot("26w50a") && is_snapshot("1.21-pre1") && !is_snapshot("1.19"));
     }
 }

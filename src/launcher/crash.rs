@@ -1,0 +1,205 @@
+//! The game stopped by itself: what's likely to blame, and a way to go on.
+
+use super::{Launcher, Open};
+use crate::finds::Task;
+use crate::holds::Change;
+use crate::work::Ask;
+use frogspawn_core::crash::{Cause, Crash};
+use frogspawn_core::installation::MEMORY;
+use frogspawn_core::launch::Place;
+use skaera::widgets::motion::Phase;
+use skaera::widgets::style::{space, text};
+use skaera::widgets::{AlertDialog, Button, Dialog, ResponseAppearance, Style};
+use skaera::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, px};
+
+/// The last game to stop by itself.
+#[derive(Debug)]
+pub(super) struct Crashed {
+    id: String,
+    place: Place,
+    /// When it was played the time before.
+    last: u64,
+    crash: Option<Crash>,
+}
+
+/// What may mend it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Mend {
+    GoBack,
+    TurnOff(String),
+    /// This much memory, in GB.
+    Memory(u32),
+}
+
+impl Launcher {
+    /// Finds out why the game that was open stopped.
+    pub(super) fn look_into(&mut self, id: String, place: Place, began: u64, last: u64) {
+        let Some(one) = self.one(&id).cloned() else {
+            return;
+        };
+        self.crashed = Some(Crashed {
+            id,
+            place,
+            last,
+            crash: None,
+        });
+        self.ask(Ask::Crash(one, began));
+    }
+
+    pub(super) fn explain(
+        &mut self,
+        id: &str,
+        crash: Crash,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let waiting = self.crashed.as_mut().filter(|crashed| crashed.id == id);
+        if let Some(crashed) = waiting {
+            crashed.crash = Some(crash);
+            if self.open.is_none() && self.game.is_none() {
+                self.show_dialog(Open::Crashed, window, cx);
+            }
+        }
+    }
+
+    /// What happened in words, and what to do about it.
+    fn verdict(&self) -> (String, Option<(Mend, String)>) {
+        let Some(crashed) = &self.crashed else {
+            return (String::new(), None);
+        };
+        let cause = crashed.crash.as_ref().map(|crash| &crash.cause);
+        // The first time since something was changed: that's to blame before
+        // anything the game says.
+        let before = self.holds_of(&crashed.id).before.as_ref();
+        if let Some(before) = before.filter(|before| before.at >= crashed.last) {
+            let mend = (Mend::GoBack, "Go back and play".to_owned());
+            return (
+                format!("It started after this: {}.", before.why),
+                Some(mend),
+            );
+        }
+        match cause {
+            Some(Cause::Mod(file, name)) => {
+                let mend = Mend::TurnOff(file.clone());
+                let words = format!("{name} most likely caused it.");
+                (words, Some((mend, "Turn it off and play".to_owned())))
+            }
+            Some(Cause::Memory) => {
+                let now = self.one(&crashed.id).map_or(0, |one| one.memory);
+                let more = (now + 2).min(*MEMORY.end());
+                let mend = (more > now)
+                    .then(|| (Mend::Memory(more), format!("Give it {more} GB and play")));
+                (format!("It ran out of memory. It may use {now} GB."), mend)
+            }
+            _ => ("What caused it isn’t clear.".to_owned(), None),
+        }
+    }
+
+    pub(super) fn crashed_dialog(&self, phase: Phase, cx: &Context<Self>) -> AnyElement {
+        let (words, mend) = self.verdict();
+        let dialog = AlertDialog::new("crashed", "Minecraft stopped")
+            .body(words)
+            .response("not-now", "Not now", ResponseAppearance::Default)
+            .response("details", "Details", ResponseAppearance::Default)
+            .close_response("not-now")
+            .focus_ring(&self.ring)
+            .phase(phase);
+        let dialog = match &mend {
+            Some((_, label)) => dialog
+                .response("mend", label.clone(), ResponseAppearance::Suggested)
+                .default_response("mend"),
+            None => dialog.default_response("details"),
+        };
+        let mend = mend.map(|(mend, _)| mend);
+        let details = Self::act(cx, |launcher, window, cx| {
+            launcher.show_dialog(Open::Report, window, cx);
+        });
+        let act = Self::act(cx, move |launcher, _, cx| {
+            launcher.close_dialog();
+            if let Some(mend) = &mend {
+                launcher.mend(mend, cx);
+            }
+        });
+        dialog
+            .on_response(move |response, window, cx| match response.as_ref() {
+                "details" => details(window, cx),
+                "mend" => act(window, cx),
+                _ => {}
+            })
+            .on_close(Self::act(cx, |launcher, _, _| {
+                // Its answers close it too, and Details has opened another.
+                if launcher.open == Some(Open::Crashed) {
+                    launcher.close_dialog();
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn mend(&mut self, mend: &Mend, cx: &mut Context<Self>) {
+        let Some(crashed) = self.crashed.take() else {
+            return;
+        };
+        let Some(one) = self.one(&crashed.id).cloned() else {
+            return;
+        };
+        self.then_play = Some((crashed.id, crashed.place));
+        match mend {
+            Mend::GoBack => self.begin(&one, "Going back".to_owned(), Task::GoBack, cx),
+            Mend::TurnOff(file) => self.alter(&one, Change::Turn(file.clone(), false)),
+            Mend::Memory(memory) => {
+                self.change(&one.id, cx, |one| one.memory = *memory);
+                self.alter(&one, Change::Nothing);
+            }
+        }
+    }
+
+    /// Plays what was to be played once a change was made.
+    pub(super) fn go_on_playing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((id, place)) = self.then_play.take() {
+            self.play_at(&id, place, window, cx);
+        }
+    }
+
+    pub(super) fn report_dialog(
+        &self,
+        phase: Phase,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let report = self
+            .crashed
+            .as_ref()
+            .and_then(|crashed| crashed.crash.as_ref());
+        let report = report
+            .map(|crash| crash.report.clone())
+            .filter(|report| !report.is_empty())
+            .unwrap_or_else(|| "The game said nothing.".to_owned());
+        let copied = report.clone();
+        let copy = Button::new("copy-report").icon("edit-copy").label("Copy");
+        let copy = self.button("copy-report", copy, style, cx, move |launcher, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            launcher.say("Copied", cx);
+        });
+        let lines = report
+            .lines()
+            .map(|line| div().min_h(px(16.)).child(line.to_owned()));
+        let lines: Vec<_> = lines.collect();
+        Dialog::new("report")
+            .title("Details")
+            .w(px(640.))
+            .focus_ring(&self.ring)
+            .phase(phase)
+            .on_close(Self::act(cx, |launcher, _, _| launcher.close_dialog()))
+            .child(
+                div()
+                    .id("report-text")
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .font_family("monospace")
+                    .text_size(text::SECONDARY.px())
+                    .children(lines),
+            )
+            .child(div().flex().justify_end().mt(px(space::M)).child(copy))
+            .into_any_element()
+    }
+}

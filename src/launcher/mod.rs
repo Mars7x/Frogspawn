@@ -4,32 +4,42 @@
 //! This part is what the window knows and what changes it. What it looks
 //! like is in `home`, `page` (an installation's), `dialogs` and `game`.
 
+mod crash;
 mod dialogs;
+mod downloads;
 mod game;
 mod home;
 mod mods;
 mod page;
 mod pictures;
+pub mod settings;
+mod share;
 mod signin;
 mod skins;
 #[cfg(test)]
 mod tests;
+mod trouble;
+mod waits;
 mod worlds;
 
 use crate::blocks::free;
-use crate::finds::{About, Newer, Reach, Task};
+use crate::finds::{About, Newer, Reach, Sent, Task};
 use crate::holds::{AllHolds, Change, Done, Undo, View, new_for};
 use crate::screenshots::Screenshot;
 use crate::settings::Settings;
-use crate::work::{Ask, News};
+use crate::work::{Ask, News, Wanted};
 use async_channel::{Receiver, Sender};
+use crash::Crashed;
+use frogspawn_core::Error;
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::{self, Installation, free_name};
 use frogspawn_core::launch::Place;
 use frogspawn_core::loader::{Kind, Loader, Offered};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
+use frogspawn_core::storage::Storage;
 use frogspawn_core::store::Store;
+use frogspawn_core::version::is_snapshot;
 use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
 use game::Game;
 use mods::{Finds, Job};
@@ -122,12 +132,25 @@ enum Open {
     Again(String, Place),
     /// The window was closed with a game open.
     Leave,
+    /// The game that was open stopped by itself.
+    Crashed,
+    /// What it said as it did.
+    Report,
+    /// The game doesn't answer.
+    Frozen,
+    /// An installation to send, by its id.
+    Send(String),
+    /// What a friend sent is newer than what's here.
+    Newer(Box<Sent>),
+    /// Some of its mods won't work, asked before it's played.
+    Trouble(String, Place),
     /// Another game is open: this one's to be played instead.
     Instead(String, Place),
     /// A screenshot, large.
     Screenshot(PathBuf),
     Shortcuts,
     About,
+    Settings,
 }
 
 /// The versions there are to choose from.
@@ -135,6 +158,11 @@ enum Versions {
     Asked,
     Known(Vec<String>),
     Unknown(String),
+}
+
+/// The newest finished one.
+fn newest(versions: &[String]) -> Option<String> {
+    versions.iter().find(|id| !is_snapshot(id)).cloned()
 }
 
 /// A version and a loader, the files of the mods that won't work with them,
@@ -198,6 +226,25 @@ pub struct Launcher {
     signs: Option<Arc<Progress>>,
     /// What takes back the last thing deleted, while its message shows.
     undo: Option<(ToastId, Undo)>,
+    /// Why the last game stopped, and what's played once a change that may
+    /// mend it is made.
+    crashed: Option<Crashed>,
+    then_play: Option<(String, Place)>,
+    /// How often what others see has been chosen: only the last is sent.
+    shows: u64,
+    /// The mods each was played with though they won't work, by file.
+    dared: HashMap<String, Vec<String>>,
+    /// What those waiting for a version still wait for.
+    waits: HashMap<String, Vec<String>>,
+    /// Whether the worlds go to a friend too.
+    with_worlds: bool,
+    /// Whether the version chosen is for a copy, and what's done with that
+    /// once it's made.
+    on_copy: bool,
+    then_change: Option<(String, Task)>,
+    /// The page of the settings that's shown, and how large everything is.
+    settings_page: usize,
+    kept: Option<(Storage, u64)>,
     /// Closing as soon as what was played is backed up.
     quitting: bool,
     swipe: SwipeState,
@@ -223,6 +270,7 @@ pub struct Launcher {
     spot_scroll: ScrollHandle,
     browse_scroll: ScrollHandle,
     skins_scroll: ScrollHandle,
+    settings_scroll: ScrollHandle,
     versions_scroll: ScrollHandle,
     blocks_scroll: UniformListScrollHandle,
     blocks_focus: FocusHandle,
@@ -351,6 +399,16 @@ impl Launcher {
             signing: Signing::Not,
             signs: None,
             undo: None,
+            crashed: None,
+            then_play: None,
+            shows: 0,
+            dared: HashMap::new(),
+            waits: HashMap::new(),
+            with_worlds: false,
+            on_copy: false,
+            then_change: None,
+            settings_page: 0,
+            kept: None,
             quitting: false,
             swipe: SwipeState::default(),
             game: None,
@@ -373,6 +431,7 @@ impl Launcher {
             spot_scroll: ScrollHandle::new(),
             browse_scroll: ScrollHandle::new(),
             skins_scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
             versions_scroll: ScrollHandle::new(),
             blocks_scroll: UniformListScrollHandle::new(),
             blocks_focus: cx.focus_handle().tab_stop(true),
@@ -382,9 +441,26 @@ impl Launcher {
             Ok(all) => launcher.all = all,
             Err(error) => launcher.fail("Your installations can’t be read", error, cx),
         }
+        settings::limit(&launcher.settings);
+        let follow = |launcher: &Launcher, window: &mut Window, cx: &mut App| {
+            settings::dress(launcher.settings.look, window.appearance(), cx);
+        };
+        follow(&launcher, window, cx);
+        cx.observe_window_appearance(window, move |launcher, window, cx| {
+            follow(launcher, window, cx);
+        })
+        .detach();
+        cx.observe_global_in::<Style>(window, move |launcher, window, cx| {
+            follow(launcher, window, cx);
+            cx.notify();
+        })
+        .detach();
         launcher.ask(Ask::Versions);
         launcher.ask(Ask::Look(launcher.all.clone()));
         launcher.ask(Ask::Looks);
+        for one in &launcher.all {
+            launcher.look_whether_ready(&one.id);
+        }
         let ids = launcher.settings.accounts.iter();
         launcher.ask(Ask::Tidy(
             ids.filter_map(|one| one.member.clone()).collect(),
@@ -397,7 +473,13 @@ impl Launcher {
     }
 
     fn fail(&self, what: impl Into<SharedString>, why: impl ToString, cx: &mut Context<Self>) {
-        let toast = Toast::new(what).detail(why.to_string()).failed().stays();
+        let why = why.to_string();
+        let full = why == Error::Full.to_string();
+        let mut toast = Toast::new(what).detail(why).failed().stays();
+        // There's room to be made there.
+        if full {
+            toast = toast.action("storage", "Storage");
+        }
         self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
     }
 
@@ -432,20 +514,17 @@ impl Launcher {
         match news {
             News::Versions(Ok(versions)) => {
                 if self.version.is_none() {
-                    self.version = versions.first().cloned();
+                    self.version = newest(&versions);
                 }
                 self.versions = Versions::Known(versions);
             }
             News::Versions(Err(why)) => self.versions = Versions::Unknown(why),
-            News::Ready(id, done) => {
-                let stopped = self.getting.remove(&id);
-                let asked = stopped.is_none_or(|progress| progress.stop.load(Ordering::Relaxed));
-                if let (Err(why), false) = (done, asked) {
-                    self.stopped.insert(id, why);
-                } else {
-                    self.look_at(&id);
-                }
-            }
+            News::Ready(id, done) => self.got_ready(id, done, window, cx),
+            News::Waits(id, version, names) => self.waited(id, &version, names, window, cx),
+            News::Sent(Ok(sent)) => self.got_sent(sent, window, cx),
+            News::Sent(Err(why)) => self.fail("It couldn’t be opened", why, cx),
+            News::Crash(id, crash) => self.explain(&id, crash, window, cx),
+            News::Storage(kept, free) => self.kept = Some((kept, free)),
             News::Opened(stage) => self.opened(stage, window),
             News::Game(event) => self.game_says(event, window, cx),
             News::Ended(ended) => self.ended(ended, window, cx),
@@ -503,14 +582,29 @@ impl Launcher {
                 self.drawn.try_again();
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
             }
+            News::Shown(_, Ok(())) => {}
+            News::Shown(kind, Err(why)) => {
+                let what = match kind {
+                    frogspawn_core::skins::Kind::Skin => "Others still see your old skin",
+                    frogspawn_core::skins::Kind::Cape => "Others still see your old cape",
+                };
+                self.fail(what, why, cx);
+            }
             News::LookAdded(kind, added) => self.look_added(kind, added, cx),
             News::Changed(_) if self.quitting => cx.quit(),
-            News::Changed(Ok(done)) => match done {
-                Done::Quietly => {}
-                Done::Say(words) => self.say(words, cx),
-                Done::Deleted(words, undo) => self.deleted(words, undo, cx),
-            },
-            News::Changed(Err(why)) => self.fail("That didn’t work", why, cx),
+            News::Changed(Ok(done)) => {
+                match done {
+                    Done::Quietly => {}
+                    Done::Say(words) => self.say(words, cx),
+                    Done::Made(one) => self.copied(one, window, cx),
+                    Done::Deleted(words, undo) => self.deleted(words, undo, cx),
+                }
+                self.go_on_playing(window, cx);
+            }
+            News::Changed(Err(why)) => {
+                (self.then_play, self.then_change) = (None, None);
+                self.fail("That didn’t work", why, cx);
+            }
             News::NotDeleted(one, why) => {
                 self.all.push(one);
                 installation::sort(&mut self.all);
@@ -525,6 +619,12 @@ impl Launcher {
             return;
         };
         self.stopped.remove(id);
+        // Still being made from a pack: that goes on.
+        if one.coming.is_some() {
+            let name = one.name.clone();
+            self.begin_pack(None, Wanted::Rest(one), name, cx);
+            return;
+        }
         let progress = Arc::new(Progress::default());
         self.getting.insert(one.id.clone(), progress.clone());
         self.ask(Ask::GetReady(one, progress));
@@ -643,7 +743,7 @@ impl Launcher {
                     self.ask(Ask::Versions);
                 }
                 if let Versions::Known(versions) = &self.versions {
-                    self.version = versions.first().cloned();
+                    self.version = newest(versions);
                 }
                 self.versions_scroll.set_offset(Default::default());
                 Some(free_name("My Minecraft", &self.all))
@@ -680,6 +780,7 @@ impl Launcher {
             Open::Version(id) | Open::Loader(id) => {
                 let one = self.one(id).cloned();
                 (self.reach, self.left_out) = (None, None);
+                self.on_copy = false;
                 if let Some(one) = one {
                     self.version = Some(one.version.clone());
                     self.kind = one.loader.map_or(Kind::Fabric, |loader| loader.kind);
@@ -750,8 +851,13 @@ impl Launcher {
                         false => "Changing version",
                     };
                     let task = Task::Move { version, loader };
-                    self.pane = Pane::Mods;
-                    self.begin(&one, name.to_owned(), task, cx);
+                    if self.on_copy {
+                        self.then_change = Some((name.to_owned(), task));
+                        self.copy(&id);
+                    } else {
+                        self.pane = Pane::Mods;
+                        self.begin(&one, name.to_owned(), task, cx);
+                    }
                 }
             }
             Some(Open::Edit(id)) => {
@@ -883,7 +989,7 @@ impl Launcher {
             return Some(one.clone());
         }
         let newest = match &self.versions {
-            Versions::Known(versions) => versions.first().cloned(),
+            Versions::Known(versions) => newest(versions),
             _ => None,
         };
         let Some(newest) = newest else {
@@ -997,6 +1103,7 @@ impl Launcher {
             "2" if self.pages.is_empty() => self.show_tab(Tab::Screenshots, cx),
             "3" if self.pages.is_empty() => self.show_tab(Tab::Skins, cx),
             "n" if !modifiers.shift => self.show_dialog(Open::Add, window, cx),
+            "," => self.show_settings(window, cx),
             "?" | "/" => self.show_dialog(Open::Shortcuts, window, cx),
             _ => return,
         }
@@ -1054,6 +1161,7 @@ impl Render for Launcher {
         let raised = skaera::widgets::dialog::content_palette(&style);
         // Heard again once a dialog over the game has closed.
         self.tell_focus(window);
+        self.hold(window, cx);
         let game = self.game_view(floating, &style, window, cx);
         let shown = self
             .dialog
@@ -1079,8 +1187,12 @@ impl Render for Launcher {
                     ToastOverlay::new(&self.toasts)
                         .palette(&raised)
                         .focus_ring(&self.ring)
-                        .on_action(cx.listener(|launcher, press: &ToastAction, _, cx| {
-                            launcher.take_back(press.toast, cx);
+                        .on_action(cx.listener(|launcher, press: &ToastAction, window, cx| {
+                            if press.action == "storage" {
+                                launcher.show_storage(window, cx);
+                            } else {
+                                launcher.take_back(press.toast, cx);
+                            }
                             cx.notify();
                         })),
                 ),

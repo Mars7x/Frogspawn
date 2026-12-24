@@ -273,7 +273,8 @@ impl Profile {
     }
 }
 
-fn folder(store: &Store, loader: &Loader, game: &str) -> Result<PathBuf> {
+/// Where `loader` for `game` is kept.
+pub(crate) fn folder(store: &Store, loader: &Loader, game: &str) -> Result<PathBuf> {
     let name = format!("{}-{}-{game}", loader.kind.id(), loader.version);
     Ok(store.shared().join("loaders").join(inside(&name)?))
 }

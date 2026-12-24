@@ -17,7 +17,12 @@
 //! - [`signin`]: Microsoft accounts
 //! - [`prepare`]: all of that in order, with how far it has got
 //! - [`launch`]: the command that starts it
+//! - [`crash`]: why it stopped, as far as that can be told
+//! - [`controls`]: the keys and the mouse, the same in every game
+//! - [`storage`]: how large it all is, and what nothing uses any more
 
+pub mod controls;
+pub mod crash;
 pub mod fetch;
 pub mod installation;
 pub mod java;
@@ -32,6 +37,7 @@ pub mod plan;
 pub mod prepare;
 pub mod signin;
 pub mod skins;
+pub mod storage;
 pub mod store;
 pub mod version;
 pub mod worlds;
@@ -75,6 +81,8 @@ pub enum Error {
     NotFor(String),
     #[error("It isn’t a mod, a texture pack or a shader")]
     NotAMod,
+    #[error("It isn’t an installation that was sent")]
+    NotAPack,
     #[error("This version’s files aren’t in a form Frogspawn knows")]
     Unknown(String),
     #[error("Stopped")]
