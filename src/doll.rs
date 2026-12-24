@@ -3,7 +3,6 @@
 //! nothing's worked out for each pixel, and the graphics card can draw them.
 
 use image::{Rgba, RgbaImage};
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -38,12 +37,58 @@ struct Sheet {
     pieces: Vec<[Point; 4]>,
 }
 
-/// Where a raised block ends beside a hole: seen past the block, and on the
-/// side of the body it stands on.
+/// What stands out from one side of a box: where its raised blocks end beside
+/// a hole.
+struct Shell {
+    /// The side's corner at the left of its top, and its ways: right, down and
+    /// out.
+    corner: Point,
+    ways: [Point; 3],
+    grown: f32,
+    /// How many pixels it has across and down, and how much further out its
+    /// blocks go at the ends of each.
+    size: [f32; 2],
+    ends: [[f32; 2]; 2],
+    walls: Vec<Wall>,
+}
+
 struct Wall {
-    sheet: Sheet,
-    /// A point of that side, and which way it faces.
-    side: (Point, Point),
+    /// The block it's of, across and down.
+    of: [f32; 2],
+    colour: Colour,
+    corners: [Point; 4],
+    /// Which way it's lit from, straight across the side, and which way it
+    /// faces: it leans out.
+    out: Point,
+    faces: Point,
+}
+
+impl Shell {
+    /// How near it is, seen from a point, among those round the same box: the
+    /// box itself is at 0. Two of them meet at a plane through the edge they
+    /// share, and the one on this side of it is nearer.
+    fn near(&self, from: Point) -> f32 {
+        self.from(from)[2] / self.grown
+    }
+
+    /// The point from its corner, right, down and out.
+    fn from(&self, from: Point) -> Point {
+        self.ways
+            .map(|way| (0..3).map(|k| way[k] * (from[k] - self.corner[k])).sum())
+    }
+
+    /// How near each column is, or each row. The planes between them lean out
+    /// to the ends, so they're counted where the point is.
+    fn nearness(&self, from: Point) -> [impl Fn(f32) -> f32; 2] {
+        let (at, out) = (self.from(from), self.near(from));
+        [0, 1].map(|k| {
+            let [before, after] = self.ends[k];
+            let wider = 1. + out * (before + after) / self.size[k];
+            let here = (at[k] + out * before) / wider;
+            // From far behind they're the other way round.
+            move |block: f32| -(block + 0.5 - here).abs() * wider.signum()
+        })
+    }
 }
 
 /// A box of the body with what stands out from it. Its own sides hide none of
@@ -51,7 +96,7 @@ struct Wall {
 #[derive(Default)]
 struct Limb {
     sides: Vec<Sheet>,
-    walls: Vec<Wall>,
+    shells: Vec<Shell>,
     tops: Vec<Sheet>,
 }
 
@@ -327,8 +372,16 @@ impl Solid {
             limb.sides.extend(sides);
             limb.tops
                 .extend(self.sheets(side, over, true, |i, j| raised(i as i32, j as i32)));
+            if self.grown[side] == 0. {
+                continue;
+            }
             let [right, down, _] = WAYS[side];
             let back = |way: Point| way.map(|part| -part);
+            let end = |out: Point| {
+                let to = WAYS.iter().position(|way| way[2] == out);
+                to.map_or(0., |side| self.grown[side])
+            };
+            let mut walls = Vec::new();
             // Each neighbour, which way it is, and the edge towards it.
             let round = [
                 (-1, 0, back(right), [(0, 1), (0, 0)]),
@@ -341,23 +394,32 @@ impl Solid {
                     continue;
                 };
                 for (x, y, out, edge) in round {
-                    if self.grown[side] == 0. || raised(i + x, j + y).is_some() {
+                    if raised(i + x, j + y).is_some() {
                         continue;
                     }
                     let [from, to] = edge.map(|(x, y)| {
                         let (x, y) = ((i + x) as f32 / wide, (j + y) as f32 / tall);
                         [false, true].map(|outer| self.point(side, x, y, outer))
                     });
-                    limb.walls.push(Wall {
-                        sheet: Sheet {
-                            out: self.way(out),
-                            colour,
-                            pieces: vec![[from[0], to[0], to[1], from[1]]],
-                        },
-                        side: (self.point(side, 0., 0., false), self.way(WAYS[side][2])),
+                    let corners = [from[0], to[0], to[1], from[1]];
+                    let out = self.way(out);
+                    walls.push(Wall {
+                        of: [i as f32, j as f32],
+                        colour,
+                        corners,
+                        out,
+                        faces: facing(corners, out),
                     });
                 }
             }
+            limb.shells.push(Shell {
+                corner: self.point(side, 0., 0., false),
+                ways: WAYS[side].map(|way| self.way(way)),
+                grown: self.grown[side],
+                size: [wide, tall],
+                ends: [right, down].map(|way| [end(back(way)), end(way)]),
+                walls,
+            });
         }
         limb
     }
@@ -366,7 +428,8 @@ impl Solid {
 impl Dressed {
     pub fn new(skin: &RgbaImage, slim: bool, cape: Option<&RgbaImage>) -> Dressed {
         let arm = if slim { 3. } else { 4. };
-        // The outer layer stands out as much, but for the sides named.
+        // The outer layer stands out as much, but for the sides named: the same
+        // on limbs that meet, or a sliver of one shows past the other.
         let grown = |by: f32, none: &[usize]| {
             std::array::from_fn(|side| if none.contains(&side) { 0. } else { by })
         };
@@ -385,15 +448,15 @@ impl Dressed {
             ..solid
         };
         let leg = [
-            solid([-4., 0., -2.], [0., 12., 2.], grown(0.42, &[3, 4])),
-            solid([0., 0., -2.], [4., 12., 2.], grown(0.42, &[2, 4])),
+            solid([-4., 0., -2.], [0., 12., 2.], grown(0.46, &[3, 4])),
+            solid([0., 0., -2.], [4., 12., 2.], grown(0.46, &[2, 4])),
         ];
         let arms = [
             solid([-4. - arm, 12., -2.], [-4., 24., 2.], grown(0.46, &[3, 4])),
             solid([4., 12., -2.], [4. + arm, 24., 2.], grown(0.46, &[2, 4])),
         ];
         let [left, right] = arms;
-        let body = solid([-4., 12., -2.], [4., 24., 2.], grown(0.5, &[2, 3, 4, 5]));
+        let body = solid([-4., 12., -2.], [4., 24., 2.], grown(0.46, &[2, 3, 4, 5]));
         let head = solid([-4., 24., -4.], [4., 32., 4.], grown(0.75, &[5]));
         Dressed {
             head: head.limb(skin, [0., 0.], [32., 0.]),
@@ -500,52 +563,73 @@ impl Dressed {
 }
 
 impl Limb {
+    /// What stands out behind the box, and before it, the farthest first.
+    fn nearer(&self, view: &View) -> [Vec<(f32, &Shell)>; 2] {
+        let mut shells: Vec<_> = (self.shells.iter())
+            .map(|shell| (shell.near(view.from), shell))
+            .collect();
+        shells.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let near = shells.split_off(shells.partition_point(|(near, _)| *near <= 0.));
+        [shells, near]
+    }
+
     fn show(&self, view: &View, pieces: &mut Vec<Piece>, piece: &mut impl FnMut(Colour, &[Piece])) {
         let mut sheets = |sheets: &[Sheet], piece: &mut dyn FnMut(Colour, &[Piece])| {
             for sheet in sheets {
                 if let Some(light) = view.light(sheet.pieces[0][0], sheet.out) {
                     pieces.clear();
                     let placed = sheet.pieces.iter();
-                    pieces.extend(placed.map(|corners| corners.map(|at| view.place(at).0)));
+                    pieces.extend(placed.map(|corners| corners.map(|at| view.place(at))));
                     piece(lit(sheet.colour, light), pieces);
                 }
             }
         };
         // Beside a hole on the far side, then the box, then beside those on
         // the near one: nothing that stands out hides the tops.
-        let mut walls: Vec<_> = self
-            .walls
-            .iter()
-            .filter_map(|wall| {
-                let corners = wall.sheet.pieces[0];
-                let light = view.light(corners[0], wall.sheet.out)?;
-                let near = view.light(wall.side.0, wall.side.1).is_some();
-                let placed = corners.map(|at| view.place(at));
-                let how_near: f32 = placed.iter().map(|(_, near)| near).sum();
-                Some((
-                    near,
-                    how_near,
-                    lit(wall.sheet.colour, light),
-                    placed.map(|(at, _)| at),
-                ))
-            })
-            .collect();
-        walls.sort_unstable_by(|a, b| {
-            (a.0, a.1)
-                .partial_cmp(&(b.0, b.1))
-                .unwrap_or(Ordering::Equal)
-        });
-        let half = walls.partition_point(|wall| !wall.0);
-        let (far, near) = walls.split_at(half);
-        for (_, _, colour, corners) in far {
-            piece(*colour, &[*corners]);
+        let [far, near] = self.nearer(view);
+        for (_, shell) in far {
+            shell.show(view, piece);
         }
         sheets(&self.sides, piece);
-        for (_, _, colour, corners) in near {
-            piece(*colour, &[*corners]);
+        for (_, shell) in near {
+            shell.show(view, piece);
         }
         sheets(&self.tops, piece);
     }
+}
+
+impl Shell {
+    /// Its walls that are seen from their front, the farthest first.
+    fn seen(&self, view: &View) -> impl Iterator<Item = &Wall> {
+        let [column, row] = self.nearness(view.from);
+        let mut walls: Vec<_> = (self.walls.iter())
+            .filter(|wall| view.sees(wall.corners[0], wall.faces))
+            .map(|wall| ((column(wall.of[0]), row(wall.of[1])), wall))
+            .collect();
+        walls.sort_unstable_by(|(a, _), (b, _)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        walls.into_iter().map(|(_, wall)| wall)
+    }
+
+    fn show(&self, view: &View, piece: &mut impl FnMut(Colour, &[Piece])) {
+        for wall in self.seen(view) {
+            let colour = lit(wall.colour, view.lights(wall.out));
+            piece(colour, &[wall.corners.map(|at| view.place(at))]);
+        }
+    }
+}
+
+/// Which way four corners on one plane face: the one nearer to `out`.
+fn facing([a, b, _, d]: [Point; 4], out: Point) -> Point {
+    let (p, q): (Point, Point) = (
+        std::array::from_fn(|k| b[k] - a[k]),
+        std::array::from_fn(|k| d[k] - a[k]),
+    );
+    let faces: Point = std::array::from_fn(|k| {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        p[i] * q[j] - p[j] * q[i]
+    });
+    let along: f32 = (0..3).map(|k| faces[k] * out[k]).sum();
+    faces.map(|part| part * along.signum())
 }
 
 fn lit([red, green, blue, clear]: Colour, light: f32) -> Colour {
@@ -618,16 +702,15 @@ impl View {
         [x, y * cos - z * sin, y * sin + z * cos]
     }
 
-    /// Where a point is in the picture, and how near.
-    fn place(&self, at: Point) -> ([f32; 2], f32) {
+    /// Where a point is in the picture.
+    fn place(&self, at: Point) -> [f32; 2] {
         let [x, y, z] = self.hangs.map_or(at, |joint| joint.place(at));
         let [x, y, z] = self.turn([x, y - 16., z]);
         let near = AWAY / (AWAY - z);
-        let at = [
+        [
             self.middle[0] + x * near * self.unit,
             self.middle[1] - y * near * self.unit,
-        ];
-        (at, near)
+        ]
     }
 
     /// How much light falls on a side, if it's seen from its front.
@@ -636,11 +719,19 @@ impl View {
             Some(joint) => (joint.place(at), joint.turn(out)),
             None => (at, out),
         };
-        let seen: f32 = (0..3).map(|k| out[k] * (self.from[k] - at[k])).sum();
+        self.sees(at, out).then(|| self.lights(out))
+    }
+
+    /// Whether what faces this way, there, is seen from its front.
+    fn sees(&self, at: Point, out: Point) -> bool {
+        (0..3).map(|k| out[k] * (self.from[k] - at[k])).sum::<f32>() > 0.
+    }
+
+    /// How much light falls on what faces this way.
+    fn lights(&self, out: Point) -> f32 {
         let [x, y, z] = self.turn(out);
-        let light = 0.6 + 0.5 * (x * -0.38 + y * 0.57 + z * 0.73).max(0.);
         // Never more than its own colour: a pale one would go white.
-        (seen > 0.).then_some(light.min(1.))
+        (0.6 + 0.5 * (x * -0.38 + y * 0.57 + z * 0.73).max(0.)).min(1.)
     }
 }
 
@@ -657,7 +748,7 @@ pub fn shadow(pose: Pose, wide: f32, tall: f32) -> Option<(RgbaImage, [Range<f32
     let mut ends = [f32::MAX..f32::MIN, f32::MAX..f32::MIN];
     // A box round it: it reaches 13 to its sides and 10 before it.
     for (x, z) in [(-13., -10.), (13., -10.), (13., 10.), (-13., 10.)] {
-        let (at, _) = view.place([x, -0.05, z]);
+        let at = view.place([x, -0.05, z]);
         for (end, at) in ends.iter_mut().zip(at) {
             *end = end.start.min(at)..end.end.max(at);
         }
@@ -899,6 +990,56 @@ mod tests {
                 let (red, green, blue) = (f32::from(red), f32::from(green), f32::from(blue));
                 assert!((green / red - 0.88).abs() < 0.02 && (blue / red - 0.76).abs() < 0.02);
             });
+        }
+    }
+
+    #[test]
+    fn what_stands_out_hides_only_what_is_behind_it() {
+        // Every block its own colour, with holes all over.
+        let hair = RgbaImage::from_fn(64, 64, |x, y| match (x * 7 + y * 5 + x * y) % 3 {
+            0 => Rgba([0; 4]),
+            _ => Rgba([255 - x as u8, 255 - y as u8, 255, 255]),
+        });
+        let head = Dressed::new(&hair, false, None).head;
+        let (wide, tall) = (80, 120);
+        for (yaw, pitch) in (0..20).flat_map(|at| [-0.4, 0.14, 0.7].map(|pitch| (at, pitch))) {
+            let pose = Pose {
+                yaw: yaw as f32 * TAU / 20. + 0.01,
+                pitch,
+                ..Pose::small()
+            };
+            let view = View::new(pose, wide as f32, tall as f32);
+            // How near the last drawn at each pixel is.
+            let mut nearest = vec![0f32; wide * tall];
+            for (_, shell) in head.nearer(&view).into_iter().flatten() {
+                for wall in shell.seen(&view) {
+                    let at = wall.corners.map(|corner| view.place(corner));
+                    let mut over = RgbaImage::new(wide as u32, tall as u32);
+                    fill(&mut over, &at, [255; 4]);
+                    let near = |x: u32, y: u32| {
+                        // Where the look through that pixel meets its plane.
+                        let look = [
+                            (x as f32 + 0.5 - view.middle[0]) / view.unit,
+                            (view.middle[1] - y as f32 - 0.5) / view.unit,
+                            -AWAY,
+                        ];
+                        let (faces, [i, j, k]) = (view.turn(wall.faces), wall.corners[0]);
+                        let on = view.turn([i, j - 16., k]);
+                        let dot = |a: Point, b: Point| (0..3).map(|k| a[k] * b[k]).sum::<f32>();
+                        // 1 over how far along it is.
+                        dot(faces, look) / dot(faces, [on[0], on[1], on[2] - AWAY])
+                    };
+                    for (x, y, _) in over.enumerate_pixels().filter(|(.., on)| on.0[3] > 0) {
+                        let was = &mut nearest[y as usize * wide + x as usize];
+                        let now = near(x, y);
+                        assert!(
+                            now > *was - 0.0005,
+                            "{now} over {was}, turned {yaw}, {pitch}"
+                        );
+                        *was = now;
+                    }
+                }
+            }
         }
     }
 
