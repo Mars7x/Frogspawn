@@ -11,8 +11,8 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, ProgressBar,
-    StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
+    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, PictureCard,
+    ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FontWeight, ObjectFit, Role, SharedString, Stateful,
@@ -279,7 +279,7 @@ impl Launcher {
         self.card_frame(
             &key,
             spot.name().to_owned(),
-            spot.picture(false, if phone { 40. } else { 72. }, radius::ROW),
+            spot.picture(false, if phone { 40. } else { 72. }, 0.),
             line,
             Some(play),
             spot.page(one),
@@ -626,7 +626,7 @@ impl Launcher {
         self.card_frame(
             &id,
             one.name.clone(),
-            picture(&one.block, radius::ROW),
+            picture(&one.block, 0.),
             line,
             retry,
             Page::Installation(id.clone()),
@@ -653,57 +653,28 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let inner = radius::ROW;
-        let shown = div()
-            .relative()
-            .flex_none()
-            .overflow_hidden()
-            .rounded(px(inner))
-            .child(picture);
-        let shown = match beside {
-            Some((wide, tall)) => shown.w(px(wide)).h(px(tall)),
-            None => shown.w_full().h(px((width - 12.) * 9. / 16.)),
+        let open = Self::act(cx, move |launcher, window, _| {
+            launcher.go(page.clone(), window);
+        });
+        let card = PictureCard::new(format!("open-{id}"), name)
+            .description("Open its page")
+            .line(line)
+            .focus_ring(&self.ring)
+            .on_click(move |_, window, cx| open(window, cx));
+        let card = match beside {
+            Some(size) => card.picture_beside(picture, size),
+            None => {
+                let across = width - 2. * PictureCard::PADDING;
+                card.picture(picture, (across * 9. / 16.).round())
+            }
         };
-        // nothing-custom: block, a picture on its card.
+        let card = match end {
+            Some(end) => card.end(end),
+            None => card,
+        };
         div()
-            .id(ElementId::Name(format!("card-{id}").into()))
-            .relative()
             .w(px(width))
-            .rounded(px(radius::SURFACE))
-            .bg(style.inset)
-            .child(self.opener(
-                format!("open-{id}"),
-                name.clone(),
-                page,
-                radius::SURFACE,
-                cx,
-            ))
-            .child(
-                div()
-                    .p(px(6.))
-                    .flex()
-                    .when(beside.is_some(), |card| card.items_center())
-                    .when(beside.is_none(), |card| card.flex_col())
-                    .child(shown)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(space::S))
-                            .min_w_0()
-                            .when(beside.is_some(), |foot| foot.flex_1())
-                            .px(px(10.))
-                            .py(px(space::S))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().child(name))
-                                    .child(line),
-                            )
-                            .children(end.map(|end| div().block_mouse_except_scroll().child(end))),
-                    ),
-            )
+            .child(card.build(style, cx))
             .into_any_element()
     }
 }
