@@ -835,7 +835,7 @@ pub fn put_back(store: &Store, one: &Installation, removed: &Removed) -> Result<
 }
 
 /// Puts a file from somewhere else in.
-pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<()> {
+pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String> {
     let name = file.file_name().map(|name| name.to_string_lossy());
     let name = plain(&name.unwrap_or_default())?;
     let mut inner = open(file)?;
@@ -856,7 +856,7 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<()> {
         return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
     }
     std::fs::copy(file, &to)?;
-    Ok(())
+    Ok(name)
 }
 
 /// Has the game use a texture pack or a shader that was put in, rather than

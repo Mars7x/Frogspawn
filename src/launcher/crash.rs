@@ -9,7 +9,7 @@ use frogspawn_core::installation::MEMORY;
 use frogspawn_core::launch::Place;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::style::{space, text};
-use skaera::widgets::{AlertDialog, Button, Dialog, ResponseAppearance, Style};
+use skaera::widgets::{AlertDialog, Button, ButtonSize, Dialog, ResponseAppearance, Style};
 use skaera::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, px};
 
 /// The last game to stop by itself.
@@ -82,7 +82,7 @@ impl Launcher {
             Some(Cause::Mod(file, name)) => {
                 let mend = Mend::TurnOff(file.clone());
                 let words = format!("{name} most likely caused it.");
-                (words, Some((mend, "Turn off".to_owned())))
+                (words, Some((mend, "Turn off and play".to_owned())))
             }
             Some(Cause::Memory) => {
                 let now = self.one(&crashed.id).map_or(0, |one| one.memory);
@@ -95,12 +95,23 @@ impl Launcher {
         }
     }
 
-    pub(super) fn crashed_dialog(&self, phase: Phase, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn crashed_dialog(
+        &self,
+        phase: Phase,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let (words, mend) = self.verdict();
+        let details = Button::new("details")
+            .size(ButtonSize::Small)
+            .label("Details");
+        let details = self.button("details", details, style, cx, |launcher, window, cx| {
+            launcher.show_dialog(Open::Report, window, cx);
+        });
         let dialog = AlertDialog::new("crashed", "Minecraft stopped")
             .body(words)
             .response("not-now", "Not now", ResponseAppearance::Default)
-            .response("details", "Details", ResponseAppearance::Default)
+            .extra_child(div().flex().justify_center().child(details))
             .close_response("not-now")
             .focus_ring(&self.ring)
             .phase(phase);
@@ -108,12 +119,9 @@ impl Launcher {
             Some((_, label)) => dialog
                 .response("mend", label.clone(), ResponseAppearance::Suggested)
                 .default_response("mend"),
-            None => dialog.default_response("details"),
+            None => dialog,
         };
         let mend = mend.map(|(mend, _)| mend);
-        let details = Self::act(cx, |launcher, window, cx| {
-            launcher.show_dialog(Open::Report, window, cx);
-        });
         let act = Self::act(cx, move |launcher, _, cx| {
             launcher.close_dialog();
             if let Some(mend) = &mend {
@@ -121,10 +129,10 @@ impl Launcher {
             }
         });
         dialog
-            .on_response(move |response, window, cx| match response.as_ref() {
-                "details" => details(window, cx),
-                "mend" => act(window, cx),
-                _ => {}
+            .on_response(move |response, window, cx| {
+                if response.as_ref() == "mend" {
+                    act(window, cx);
+                }
             })
             .on_close(Self::act(cx, |launcher, _, _| {
                 // Its answers close it too, and Details has opened another.
@@ -189,13 +197,16 @@ impl Launcher {
             .w(px(640.))
             .focus_ring(&self.ring)
             .phase(phase)
-            .on_close(Self::act(cx, |launcher, _, _| launcher.close_dialog()))
+            // Back to what can be done about it.
+            .on_close(Self::act(cx, |launcher, window, cx| {
+                launcher.show_dialog(Open::Crashed, window, cx);
+            }))
             .child(
                 div()
                     .id("report-text")
                     .max_h(px(360.))
                     .overflow_y_scroll()
-                    .font_family("monospace")
+                    .font_family("DejaVu Sans Mono")
                     .text_size(text::SECONDARY.px())
                     .children(lines),
             )

@@ -168,7 +168,11 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             let undo = Undo::Servers(one.clone(), was);
             return Ok(Done::Deleted(format!("“{}” removed", server.name), undo));
         }
-        Change::AddFile(file) => mods::add_file(store, one, &file)?,
+        Change::AddFile(file) => {
+            let file = mods::add_file(store, one, &file)?;
+            let name = mod_name(store, one, &file);
+            return Ok(Done::Say(format!("{name} added")));
+        }
         Change::Turn(file, on) => mods::turn(store, one, &file, on)?,
         Change::TurnOff(files) => {
             for file in files {
@@ -176,9 +180,7 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             }
         }
         Change::RemoveMod(file) => {
-            let all = mods::list(store, one);
-            let named = all.into_iter().find(|added| added.file == file);
-            let name = named.map_or(file.clone(), |added| added.name);
+            let name = mod_name(store, one, &file);
             let removed = mods::remove(store, one, &file)?;
             let undo = Undo::Mods(one.clone(), removed);
             return Ok(Done::Deleted(format!("{name} removed"), undo));
@@ -212,6 +214,12 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
         Change::Undo(Undo::Servers(one, was)) => worlds::put_servers(store, &one, &was)?,
     }
     Ok(Done::Quietly)
+}
+
+fn mod_name(store: &Store, one: &Installation, file: &str) -> String {
+    let all = mods::list(store, one);
+    let named = all.into_iter().find(|added| added.file == file);
+    named.map_or(file.to_owned(), |added| added.name)
 }
 
 fn name_of(store: &Store, one: &Installation, folder: &str) -> String {
