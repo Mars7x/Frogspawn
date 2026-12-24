@@ -16,10 +16,13 @@ use std::path::PathBuf;
 const MAVEN: &str = "https://repo1.maven.org/maven2";
 const ASSETS: &str = "https://resources.download.minecraft.net";
 
-/// The first LWJGL 3.3 whose window library also does Wayland.
-const LWJGL: &str = "3.3.6";
-/// The Netty 4.1 with its known holes closed: one in 4.1.x before it let a
-/// server take over the game's connection.
+/// The first LWJGL 3.3 whose window library also does Wayland. That's one
+/// file, which any LWJGL 3 can use.
+const WINDOW: &str = "3.3.6";
+/// The LWJGL for versions from before there was one for ARM: the last that
+/// has all they use.
+const LWJGL: &str = "3.3.2";
+/// The Netty 4.1 with its known holes closed.
 const NETTY: &str = "4.1.137.Final";
 /// What was once one jar of Netty's, `netty-all`, which is empty by now.
 const NETTY_PARTS: [&str; 12] = [
@@ -39,9 +42,6 @@ const NETTY_PARTS: [&str; 12] = [
 /// The Log4j without the holes that let a chat message take over the game,
 /// and the nearest to what the versions before 1.18.1 came with.
 const LOG4J: &str = "2.17.2";
-/// The last STB with the function world thumbnails use, for versions whose
-/// own can't be used with a newer LWJGL.
-const STB: &str = "3.3.2";
 
 /// What a version needs, ready to be downloaded and started.
 #[derive(Clone, Debug)]
@@ -120,6 +120,13 @@ pub fn plan(
         files.extend(file);
         on_top.push(name);
     }
+    // Up to 1.16.3, Mojang's check for blocked servers is made of parts of the
+    // very Netty it came with, and works with no other. That one's known holes
+    // are in what the game doesn't use.
+    let own_netty = version.libraries.iter().any(|library| {
+        let patchy = library.name.strip_prefix("com.mojang:patchy:");
+        patchy.is_some_and(|version| version.starts_with("1."))
+    });
     let mut glfw = None;
     let mut seen = HashSet::new();
     let native = match arch {
@@ -141,10 +148,11 @@ pub fn plan(
         // Others' are for things Frogspawn does without, like the narrator.
         let native_part = native_part.filter(|name| name.group == "org.lwjgl");
         let native_part = native_part.map(|name| wanted_of(&name, arch));
-        for wanted in wanted_of(&name, arch)
-            .into_iter()
-            .chain(native_part.into_iter().flatten())
-        {
+        let instead = match own_netty && name.group == "io.netty" {
+            true => vec![name.clone()],
+            false => wanted_of(&name, arch),
+        };
+        for wanted in instead.into_iter().chain(native_part.into_iter().flatten()) {
             if on_top.iter().any(|name| name.same(&wanted)) || !seen.insert(wanted.clone()) {
                 continue;
             }
@@ -214,12 +222,14 @@ fn wanted_of(name: &Name, arch: Arch) -> Vec<Name> {
         // only LWJGL has.
         let plain = name.version.split("-mojang").next().unwrap_or_default();
         let version = match number(plain) {
-            // World thumbnails use a function later ones of this one lack.
-            found if name.artifact == "lwjgl-stb" => match found < [3, 3, 0] {
-                true => STB,
-                false => plain,
-            },
-            found if found < number(LWJGL) => LWJGL,
+            found
+                if found < number(WINDOW)
+                    && name.artifact == "lwjgl-glfw"
+                    && name.classifier.is_some() =>
+            {
+                WINDOW
+            }
+            found if found < [3, 3, 0] => LWJGL,
             _ => plain,
         };
         return match name.classifier.as_deref() {
@@ -329,7 +339,7 @@ mod tests {
         let glfw = "org/lwjgl/lwjgl-glfw/3.3.6/lwjgl-glfw-3.3.6";
         assert_eq!(
             swapped("org.lwjgl:lwjgl-glfw:3.3.1", X86_64),
-            [format!("{glfw}.jar")]
+            ["org/lwjgl/lwjgl-glfw/3.3.1/lwjgl-glfw-3.3.1.jar"]
         );
         assert_eq!(
             swapped("org.lwjgl:lwjgl-glfw:3.3.1:natives-linux", X86_64),
@@ -339,7 +349,7 @@ mod tests {
             swapped("org.lwjgl:lwjgl-glfw:3.3.1:natives-linux", Aarch64),
             [format!("{glfw}-natives-linux-arm64.jar")]
         );
-        // Its own, as later ones lack a function the game uses.
+        // The rest are its own: parts of different ones don't fit together.
         assert_eq!(
             swapped("org.lwjgl:lwjgl-stb:3.3.1", X86_64),
             ["org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1.jar"]
@@ -359,7 +369,7 @@ mod tests {
             {"name":"org.lwjgl:lwjgl-stb:3.2.2","natives":{"linux":"natives-linux"},
              "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}},
             {"name":"io.netty:netty-all:4.1.25.Final",
-             "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}},
+             "downloads":{"artifact":{"path":"io/netty/netty-all/4.1.25.Final","sha1":"","size":1,"url":""}}},
             {"name":"org.apache.logging.log4j:log4j-core:2.8.1",
              "downloads":{"artifact":{"path":"a","sha1":"","size":1,"url":""}}}]}"#,
         )
@@ -373,7 +383,7 @@ mod tests {
             .collect();
         let has = |jar: &str| jars.iter().any(|name| *name == jar);
         for jar in [
-            "lwjgl-glfw-3.3.6.jar",
+            "lwjgl-glfw-3.3.2.jar",
             "lwjgl-glfw-3.3.6-natives-linux-arm64.jar",
             "lwjgl-stb-3.3.2-natives-linux-arm64.jar",
             "netty-handler-4.1.137.Final.jar",
@@ -383,6 +393,12 @@ mod tests {
             assert!(has(jar), "{jar} in {jars:?}");
         }
         assert!(made.glfw.is_some() && jars.len() == 4 + 14 + 1 + 1);
+
+        let mut before = version;
+        before.libraries[4].name = "com.mojang:patchy:1.3.9".to_owned();
+        let made = plan(&before, None, &store, Arch::Aarch64).unwrap();
+        let own = store.libraries().join("io/netty/netty-all/4.1.25.Final");
+        assert!(made.classpath.contains(&own));
     }
 
     #[test]

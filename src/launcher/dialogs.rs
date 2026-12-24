@@ -564,6 +564,11 @@ impl Launcher {
             return div().into_any_element();
         };
         let now = one.loader.as_ref().map(|loader| loader.kind);
+        // Loaders come for the newest version, not for those they passed by.
+        let coming = match &self.versions {
+            super::Versions::Known(all) => super::newest(all).as_ref() == Some(&one.version),
+            _ => false,
+        } || is_snapshot(&one.version);
         let rows = LOADERS.iter().enumerate().map(|(at, kind)| {
             let ready = match &self.reach {
                 Some(Ok((_, offered))) => offered.has(*kind, &one.version),
@@ -573,7 +578,8 @@ impl Launcher {
                 (true, _) => "Now".to_owned(),
                 (_, None) => String::new(),
                 (_, Some(Err(_))) => "Can’t be checked without internet".to_owned(),
-                _ if !ready => format!("Not ready for {} yet", one.version),
+                _ if !ready && coming => format!("Not ready for {} yet", one.version),
+                _ if !ready => format!("Not for {}", one.version),
                 _ => self.fit_words(id, &one.version, Some(*kind)),
             };
             RadioRow::new(

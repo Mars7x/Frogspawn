@@ -16,6 +16,7 @@ flatpak run --share=network --filesystem="$root" \
     --env=CARGO_HOME="$HOME/.cargo" --env=CARGO_TARGET_DIR="$root/target/quick" \
     --env=CARGO_PROFILE_RELEASE_LTO=off --env=CARGO_PROFILE_RELEASE_INCREMENTAL=true \
     --cwd="$root" org.freedesktop.Sdk//26.08 -c '
+        set -e
         PATH=/usr/lib/sdk/rust-stable/bin:$PATH
         cargo build --release --locked -j 2 -p frogspawn -p frogspawn-box
         echo | cc -shared -x c -Wl,-soname,libglfw.so -o target/quick/libglfw.so -

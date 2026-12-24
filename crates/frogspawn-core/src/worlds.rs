@@ -153,6 +153,28 @@ fn describe(home: &Path, folder: String) -> Option<World> {
     })
 }
 
+/// Calls every world of a copied installation a copy, to tell them from those
+/// they were copied from. One that can't be read keeps its name.
+pub(crate) fn call_copies(store: &Store, one: &Installation) -> Result<()> {
+    for world in list(store, one) {
+        let home = home(store, one, &world.folder)?;
+        let mut level = description(&home)?;
+        let Some(mut data) = level.get("Data").cloned() else {
+            continue;
+        };
+        data.set("LevelName", text(&format!("{} copy", world.name)));
+        level.set("Data", data);
+        describe_as(&home.join("level.dat"), &level)?;
+    }
+    Ok(())
+}
+
+fn describe_as(path: &Path, value: &Value) -> Result<()> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+    packed.write_all(&nbt::write(value))?;
+    write(path, &packed.finish()?)
+}
+
 fn description(home: &Path) -> Result<Value> {
     let packed = contents(&home.join("level.dat"))?;
     let mut bytes = Vec::new();
@@ -207,11 +229,7 @@ pub fn create(
         }
     };
     let home = saves.join(&folder);
-    let put = |path: PathBuf, value: Value| -> Result<()> {
-        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
-        packed.write_all(&nbt::write(&value))?;
-        write(&path, &packed.finish()?)
-    };
+    let put = |path: PathBuf, value: Value| describe_as(&path, &value);
     let form = form(store, &one.version);
     if let Some(number) = form {
         let settings = map(vec![

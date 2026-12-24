@@ -171,6 +171,7 @@ pub fn copy(store: &Store, one: &Installation, name: &str, block: &str) -> Resul
         if list.exists() {
             std::fs::copy(list, folder.join("mods.json"))?;
         }
+        crate::worlds::call_copies(store, &made)?;
         // Last: without it the folder isn't an installation yet.
         save(store, &made)
     };
@@ -317,7 +318,17 @@ mod tests {
         std::fs::write(world.join("level.dat"), "lake").unwrap();
         std::fs::write(world.join("session.lock"), "").unwrap();
         std::os::unix::fs::symlink("/etc/passwd", game.join("link")).unwrap();
+        let pond = crate::worlds::create(&store, &one, "Pond", crate::worlds::Mode::Creative, 7);
         let two = copy(&store, &one, "One copy", "lake").unwrap();
+        let names = |of| -> Vec<String> {
+            let all = crate::worlds::list(&store, of).into_iter();
+            all.map(|world| world.name).collect()
+        };
+        assert_eq!(
+            (names(&one), names(&two)),
+            (vec!["Pond".into()], vec!["Pond copy".into()])
+        );
+        assert_eq!(pond.unwrap(), "Pond");
         assert_eq!((two.memory, two.played), (8, None));
         assert_eq!((two.id.as_str(), &two.shared), ("one-copy", &None));
         let there = two.game_folder(&store);

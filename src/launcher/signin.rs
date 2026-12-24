@@ -283,6 +283,8 @@ impl Launcher {
                 .child(words),
         };
         NavigationPage::new("welcome", "Welcome")
+            // It has its own, so the picture can reach the top.
+            .no_header()
             .background(style.main)
             .content(inside)
     }
