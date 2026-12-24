@@ -67,6 +67,8 @@ impl Arch {
 pub enum Error {
     #[error("There’s no internet connection, or the download server isn’t answering")]
     Offline,
+    #[error("Java can’t be downloaded right now")]
+    NoJava,
     #[error("The download server answered with error {0}")]
     Server(u16),
     #[error("A file was damaged")]
