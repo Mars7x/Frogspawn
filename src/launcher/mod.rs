@@ -41,6 +41,7 @@ use frogspawn_core::storage::Storage;
 use frogspawn_core::store::Store;
 use frogspawn_core::version::is_snapshot;
 use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
+use frogspawn_sound::Sense;
 use game::Game;
 use mods::{Finds, Job};
 pub use signin::Step;
@@ -138,8 +139,8 @@ enum Open {
     Report,
     /// The game doesn't answer.
     Frozen,
-    /// Whether the open game may listen to the microphone.
-    Hears,
+    /// Whether the open game may use this.
+    Uses(Sense),
     /// An installation to send, by its id.
     Send(String),
     /// What a friend sent is newer than what's here.
@@ -530,7 +531,7 @@ impl Launcher {
             News::Crash(id, crash) => self.explain(&id, crash, window, cx),
             News::Storage(kept, free) => self.kept = Some((kept, free)),
             News::Opened(stage) => self.opened(stage, window),
-            News::WantsToHear => self.wants_to_hear(),
+            News::Wants(sense) => self.wants(sense),
             News::Game(event) => self.game_says(event, window, cx),
             News::Ended(ended) => self.ended(ended, window, cx),
             News::Screenshots(shots) => {

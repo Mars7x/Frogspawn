@@ -10,6 +10,7 @@ use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use frogspawn_core::version::is_snapshot;
+use frogspawn_sound::Sense;
 use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_details};
 use skaera::widgets::dialog::is_sheet;
 use skaera::widgets::icons::icon;
@@ -295,7 +296,11 @@ impl Launcher {
                 cx,
                 |launcher, _, _| launcher.kill_game(),
             ),
-            Open::Hears => {
+            Open::Uses(sense) => {
+                let (what, body) = match sense {
+                    Sense::Microphone => ("microphone", "One of its mods wants to listen."),
+                    Sense::Camera => ("camera", "One of its mods wants to see you."),
+                };
                 let game = self.game.as_ref().and_then(|game| self.one(&game.id));
                 let (id, name) = game
                     .map(|one| (one.id.clone(), one.name.clone()))
@@ -303,12 +308,12 @@ impl Launcher {
                 let answer = cx.listener(move |launcher, yes: &bool, _, cx| {
                     launcher.close_dialog();
                     if *yes {
-                        launcher.let_hear(&id, true, cx);
+                        launcher.let_use(&id, sense, true, cx);
                     }
                     cx.notify();
                 });
-                AlertDialog::new("hears", format!("Let “{name}” use your microphone?"))
-                    .body("One of its mods wants to listen.")
+                AlertDialog::new("uses", format!("Let “{name}” use your {what}?"))
+                    .body(body)
                     .response("no", "Don’t allow", ResponseAppearance::Default)
                     .response("yes", "Allow", ResponseAppearance::Suggested)
                     .close_response("no")

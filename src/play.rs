@@ -13,23 +13,23 @@ use frogspawn_core::launch::{Place, Player, command};
 use frogspawn_core::loader::Step;
 use frogspawn_core::prepare::Ready;
 use frogspawn_core::store::Store;
-use frogspawn_sound::Line;
+use frogspawn_sound::{Line, May, Sense};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 const BOX: &str = "/app/libexec/frogspawn-box";
 const WINDOW_LIBRARY: &str = "/app/lib/frogspawn/libglfw-frogspawn.so";
+/// Has a camera seem to be there, for mods that look for one.
+const CAMERA: &str = "/app/lib/frogspawn/libcamera-frogspawn.so";
 const SOUND_DEVICES: &str = "/app/lib/frogspawn/sound.conf";
 /// The socket its sound goes through.
 const SOUND: &str = "sound";
 
-/// Whether a game may listen to the microphone, which can change as it's
-/// played, and what's to be done when it wants to and may not.
-pub type Hears = (Arc<AtomicBool>, Box<dyn Fn() + Send + Sync>);
+/// What a game may use of the microphone and the camera, which can change as
+/// it's played, and what's to be done when it wants one it may not have.
+pub type Uses = (May, Box<dyn Fn(Sense) + Send + Sync>);
 
 /// Runs it to its end. Whether that went well.
 #[allow(clippy::too_many_arguments)]
@@ -40,7 +40,7 @@ pub fn run(
     player: &Player,
     place: &Place,
     (display, (wide, high)): (OwnedFd, (i32, i32)),
-    hears: Hears,
+    uses: Uses,
     progress: &Progress,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let game = command(store, one, ready, player, place, Path::new(WINDOW_LIBRARY))?;
@@ -51,8 +51,8 @@ pub fn run(
         std::fs::create_dir_all(game.natives.join(part))?;
     }
     let log = std::fs::File::create(one.folder(store).join("log.txt"))?;
-    let (may, asks) = hears;
-    let line = Line::open(&game.natives, SOUND, &one.name, may, asks);
+    let (may, asks) = uses;
+    let line = Line::open(&game.natives, SOUND, &one.name, may, asks, camera);
     if let Err(error) = &line {
         log::warn!("It’ll be silent: {error}");
     }
@@ -79,6 +79,7 @@ pub fn run(
         .arg(format!("--env=FROGSPAWN_SIZE={wide}x{high}"))
         .arg(path("--env=FROGSPAWN_SOUND=", &game.natives.join(SOUND)))
         .arg(format!("--env=ALSA_CONFIG_PATH={SOUND_DEVICES}"))
+        .arg(format!("--env=LD_PRELOAD={CAMERA}"))
         // OpenAL would look for others first.
         .arg("--env=ALSOFT_DRIVERS=alsa");
     for (name, value) in &game.env {
@@ -95,6 +96,18 @@ pub fn run(
     let child = boxed.spawn()?;
     drop(display);
     Ok(watch(child, progress)? || progress.check().is_err())
+}
+
+/// A way to the camera from the desktop, which asks whoever plays the first
+/// time Frogspawn wants one.
+fn camera() -> std::io::Result<OwnedFd> {
+    use ashpd::desktop::camera::Camera;
+    let way = async {
+        let camera = Camera::new().await?;
+        camera.request_access().await?.response()?;
+        camera.open_pipe_wire_remote().await
+    };
+    ashpd::zbus::block_on(way).map_err(std::io::Error::other)
 }
 
 /// Runs a program that comes with a mod loader, in a sandbox with nothing

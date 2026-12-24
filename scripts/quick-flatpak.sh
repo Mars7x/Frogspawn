@@ -23,12 +23,13 @@ flatpak run --share=network --filesystem="$root" \
         cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o target/quick/libglfw-frogspawn.so \
             native/glfw.c -Ltarget/quick -lglfw
         cc -shared -fPIC -DPIC -O2 -Wall -o target/quick/libasound-frogspawn.so \
-            native/sound.c -lasound'
+            native/sound.c -lasound
+        cc -shared -fPIC -O2 -Wall -o target/quick/libcamera-frogspawn.so native/camera.c'
 install -m755 "$root/target/quick/release/frogspawn" "$made/files/bin/"
 install -m755 "$root/target/quick/release/frogspawn-box" "$made/files/libexec/"
 install -m755 "$root/target/quick/release/liblwjgl.so" "$made/files/lib/frogspawn/"
 install -m755 "$root/target/quick/libglfw-frogspawn.so" "$root/target/quick/libasound-frogspawn.so" \
-    "$made/files/lib/frogspawn/"
+    "$root/target/quick/libcamera-frogspawn.so" "$made/files/lib/frogspawn/"
 install -m644 "$root/native/sound.conf" "$made/files/lib/frogspawn/"
 cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
 flatpak build-export "$root/target/quick-repo" "$made" >/dev/null

@@ -10,6 +10,7 @@ use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::{self, now};
 use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
+use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Event, Input, Picture, Stage};
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
@@ -23,7 +24,7 @@ use skaera::{
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// How near the top edge brings the bar, and how far away keeps it.
@@ -42,8 +43,8 @@ pub(super) struct Game {
     /// When it was played the time before.
     last: u64,
     progress: Arc<Progress>,
-    /// Whether it may listen to the microphone.
-    hears: Arc<AtomicBool>,
+    /// What it may use.
+    may: May,
     stage: Option<Rc<Stage>>,
     /// When its display opened: from then on it's starting.
     since: Option<Instant>,
@@ -159,7 +160,9 @@ impl Launcher {
             return;
         };
         let progress = Arc::new(Progress::default());
-        let hears = Arc::new(AtomicBool::new(one.hears));
+        let may = May::default();
+        may.set(Sense::Microphone, one.hears);
+        may.set(Sense::Camera, one.sees);
         // The game's room is the window without the shadow round it: it lays
         // out its first screen by this, and not again.
         let mut room = window.viewport_size();
@@ -180,7 +183,7 @@ impl Launcher {
             },
             place: place.clone(),
             size: (pixels(room.width), pixels(room.height)),
-            hears: hears.clone(),
+            may: may.clone(),
             progress: progress.clone(),
         });
         let mut grown = Track::new(GROW, GROW, 0.);
@@ -196,7 +199,7 @@ impl Launcher {
             began: now(),
             last,
             progress,
-            hears,
+            may,
             stage: None,
             since: None,
             picture: None,
@@ -224,17 +227,20 @@ impl Launcher {
         self.tell_focus(window);
     }
 
-    /// Lets `id` listen to the microphone, or not, from now on.
-    pub(super) fn let_hear(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
-        self.change(id, cx, |one| one.hears = on);
+    /// Lets `id` use this, or not, from now on.
+    pub(super) fn let_use(&mut self, id: &str, sense: Sense, on: bool, cx: &mut Context<Self>) {
+        self.change(id, cx, |one| match sense {
+            Sense::Microphone => one.hears = on,
+            Sense::Camera => one.sees = on,
+        });
         if let Some(game) = self.game.as_ref().filter(|game| game.id == id) {
-            game.hears.store(on, Ordering::Relaxed);
+            game.may.set(sense, on);
         }
     }
 
-    pub(super) fn wants_to_hear(&mut self) {
+    pub(super) fn wants(&mut self, sense: Sense) {
         if self.game.is_some() && self.open.is_none() {
-            self.open = Some(Open::Hears);
+            self.open = Some(Open::Uses(sense));
         }
     }
 
@@ -354,7 +360,7 @@ impl Launcher {
         let Some(game) = self.game.take() else {
             return;
         };
-        if matches!(self.open, Some(Open::Leave | Open::Frozen | Open::Hears))
+        if matches!(self.open, Some(Open::Leave | Open::Frozen | Open::Uses(_)))
             || matches!(self.open, Some(Open::Instead(..)))
         {
             self.close_dialog();

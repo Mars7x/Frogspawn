@@ -2,6 +2,7 @@
 
 use super::{Launcher, Open, Pane, column, page_room};
 use frogspawn_core::installation::{Installation, MEMORY};
+use frogspawn_sound::Sense;
 use skaera::widgets::navigation::back_button;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
@@ -99,19 +100,25 @@ impl Launcher {
                     ),
             )
             .build(style);
-        let hears = SwitchRow::new("hears", "Microphone", one.hears).on_toggle(cx.listener({
+        let uses = [
+            ("hears", "Microphone", one.hears, Sense::Microphone),
+            ("sees", "Camera", one.sees, Sense::Camera),
+        ]
+        .map(|(name, title, on, sense)| {
             let id = id.clone();
-            move |launcher, on: &bool, _, cx| {
-                launcher.let_hear(&id, *on, cx);
+            let row = SwitchRow::new(name, title, on);
+            row.on_toggle(cx.listener(move |launcher, on: &bool, _, cx| {
+                launcher.let_use(&id, sense, *on, cx);
                 cx.notify();
-            }
-        }));
+            }))
+            .build(style)
+        });
         let settings = PreferencesGroup::new()
             .row(name)
             .row(version)
             .rows(loader)
             .row(memory)
-            .row(hears.build(style));
+            .rows(uses);
         // Not while it's open: its files are in use.
         let delete = (!self.plays(&id)).then(|| {
             self.deleting(

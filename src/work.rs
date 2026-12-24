@@ -24,11 +24,11 @@ use frogspawn_core::signin::{self, Door, Member, Refused};
 use frogspawn_core::skins::{self, Kind};
 use frogspawn_core::storage::{self, Storage};
 use frogspawn_core::store::Store;
+use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// The pack to make an installation from.
 #[derive(Clone, Debug)]
@@ -55,8 +55,8 @@ pub enum Ask {
         place: Place,
         /// The room there is, in pixels.
         size: (i32, i32),
-        /// Whether it may listen to the microphone, now or once that changes.
-        hears: Arc<AtomicBool>,
+        /// What it may use, now or once that changes.
+        may: May,
         progress: Arc<Progress>,
     },
     Delete(Installation),
@@ -124,8 +124,8 @@ pub enum News {
     Ready(String, Result<(), Stopped>),
     /// The game's display is open.
     Opened(Stage),
-    /// The game wants the microphone, and may not have it.
-    WantsToHear,
+    /// The game wants this, and may not have it.
+    Wants(Sense),
     /// Something from the running game.
     Game(Event),
     /// It ended, by itself or as asked: whether it went well.
@@ -217,7 +217,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             member,
             place,
             size,
-            hears,
+            may,
             progress,
         } => {
             if carry && let Err(error) = controls::give(store, &installation) {
@@ -229,7 +229,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 &member,
                 &place,
                 size,
-                hears,
+                may,
                 &progress,
                 tell,
             );
@@ -527,7 +527,7 @@ fn game(
     member: &Member,
     place: &Place,
     size: (i32, i32),
-    hears: Arc<AtomicBool>,
+    may: May,
     progress: &Arc<Progress>,
     tell: &Sender<News>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
@@ -555,10 +555,10 @@ fn game(
         }
     });
     let asking = tell.clone();
-    let asks = Box::new(move || {
-        let _ = asking.try_send(News::WantsToHear);
+    let asks = Box::new(move |sense| {
+        let _ = asking.try_send(News::Wants(sense));
     });
-    let hears = (hears, asks as Box<_>);
+    let uses = (may, asks as Box<_>);
     play::run(
         store,
         one,
@@ -566,7 +566,7 @@ fn game(
         &player,
         place,
         (display, size),
-        hears,
+        uses,
         progress,
     )
 }

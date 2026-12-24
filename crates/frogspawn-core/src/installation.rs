@@ -48,6 +48,9 @@ pub struct Installation {
     /// Whether its mods may listen to the microphone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hears: bool,
+    /// Whether they may see through the camera.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sees: bool,
     /// Seconds since 1970.
     pub created: u64,
     pub played: Option<u64>,
@@ -127,6 +130,7 @@ pub fn create(store: &Store, name: &str, block: &str, version: &str) -> Result<I
         wants: None,
         memory: MEMORY_FIRST,
         hears: false,
+        sees: false,
         created: now(),
         played: None,
         joined: BTreeMap::new(),

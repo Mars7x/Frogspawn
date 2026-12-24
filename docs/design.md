@@ -59,7 +59,7 @@ the Flatpak portal:
 - `frogspawn-box` uses Landlock to keep it from sockets that have no file, such as
   X11's.
 
-## Sound
+## Sound and camera
 
 PipeWire's socket would let a game hear and see far more than itself: a Flatpak app that
 says it manages sound is given everything, the camera and the screen among it. So only
@@ -72,6 +72,10 @@ Frogspawn has that socket, and a game has a line to Frogspawn (`crates/frogspawn
 - A game that opens the microphone hears silence, and Frogspawn asks whoever plays. Once
   allowed it hears, without starting again. The answer is kept for that installation, and
   can be changed on its page.
+- The camera is the same, for mods that show whoever plays. `native/camera.c` is loaded
+  into the game and has `/dev/video0` seem to be there: black, till it's allowed. The
+  picture comes through the desktop's camera portal, so the desktop's own settings for
+  cameras count too, and one that only PipeWire knows how to use works as well.
 
 ## Libraries with security holes
 

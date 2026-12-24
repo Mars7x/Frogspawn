@@ -4,8 +4,9 @@
 //! has done is kept here, and what the game says only ever picks a place
 //! inside the memory.
 
-use std::io::{Error, IoSlice, Result};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use crate::shared;
+use std::io::Result;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -51,54 +52,18 @@ pub struct Ring {
 unsafe impl Send for Ring {}
 unsafe impl Sync for Ring {}
 
-fn succeeded(result: i32) -> Result<i32> {
-    match result {
-        -1 => Err(Error::last_os_error()),
-        result => Ok(result),
-    }
-}
-
-fn map(memory: &OwnedFd, size: usize) -> Result<NonNull<u8>> {
-    // SAFETY: a new mapping of a file that's `size` long, and stays that long.
-    let at = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            size,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_SHARED,
-            memory.as_raw_fd(),
-            0,
-        )
-    };
-    match at {
-        libc::MAP_FAILED => Err(Error::last_os_error()),
-        at => NonNull::new(at.cast()).ok_or_else(Error::last_os_error),
-    }
-}
-
 impl Ring {
     /// Memory for twice `buffer` frames at least.
     pub fn new(hears: bool, format: Format, buffer: u32) -> Result<Ring> {
         let frames = (buffer * 2).next_power_of_two();
         let size = SOUND + frames as usize * format.stride();
-        // SAFETY: each call makes a file that nothing else owns yet. Sealed, so
-        // that the game can't make it shorter while it's read here.
-        let (memory, bell) = unsafe {
-            let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
-            let memory = succeeded(libc::memfd_create(c"sound".as_ptr(), flags))?;
-            let memory = OwnedFd::from_raw_fd(memory);
-            succeeded(libc::ftruncate(memory.as_raw_fd(), size as libc::off_t))?;
-            let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
-            succeeded(libc::fcntl(memory.as_raw_fd(), libc::F_ADD_SEALS, seals))?;
-            let bell = succeeded(libc::eventfd(1, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK))?;
-            (memory, OwnedFd::from_raw_fd(bell))
-        };
+        let (memory, bell) = shared::make(c"sound", size, 1, 0)?;
         Ok(Ring {
             format,
             hears,
             frames,
             done: AtomicU32::new(0),
-            at: map(&memory, size)?,
+            at: shared::map(&memory, size)?,
             size,
             memory,
             bell,
@@ -107,33 +72,7 @@ impl Ring {
 
     /// Hands the game its end.
     pub fn give(&self, game: &UnixStream) -> Result<()> {
-        let frames = self.frames.to_le_bytes();
-        let words = [IoSlice::new(&frames)];
-        let files = [self.memory.as_raw_fd(), self.bell.as_raw_fd()];
-        let mut room = [0_u64; 8];
-        // SAFETY: a message with one part and one header, all of which outlive
-        // the call. `room` is aligned for the header and has space for both.
-        unsafe {
-            let mut message: libc::msghdr = std::mem::zeroed();
-            message.msg_iov = words.as_ptr().cast_mut().cast();
-            message.msg_iovlen = 1;
-            message.msg_control = room.as_mut_ptr().cast();
-            message.msg_controllen = libc::CMSG_SPACE(size_of_val(&files) as u32) as _;
-            let header = libc::CMSG_FIRSTHDR(&raw const message);
-            (*header).cmsg_level = libc::SOL_SOCKET;
-            (*header).cmsg_type = libc::SCM_RIGHTS;
-            (*header).cmsg_len = libc::CMSG_LEN(size_of_val(&files) as u32) as _;
-            std::ptr::copy_nonoverlapping(
-                files.as_ptr().cast::<u8>(),
-                libc::CMSG_DATA(header),
-                size_of_val(&files),
-            );
-            let flags = libc::MSG_NOSIGNAL;
-            match libc::sendmsg(game.as_raw_fd(), &raw const message, flags) {
-                4 => Ok(()),
-                _ => Err(Error::last_os_error()),
-            }
-        }
+        shared::give(game, self.frames, [&self.memory, &self.bell])
     }
 
     fn number(&self, at: usize) -> &AtomicU32 {
@@ -167,12 +106,7 @@ impl Ring {
         self.done.store(done, Ordering::Relaxed);
         let at = if self.hears { WRITTEN } else { READ };
         self.number(at).store(done, Ordering::Release);
-        let one = 1_u64;
-        // SAFETY: eight bytes from a number that's there. Full is as good as
-        // rung, so what it returns doesn't matter.
-        unsafe {
-            libc::write(self.bell.as_raw_fd(), (&raw const one).cast(), 8);
-        }
+        shared::ring(&self.bell);
     }
 
     /// The parts of the memory that `count` frames from `from` on are in:
@@ -251,7 +185,7 @@ impl Ring {
 
 impl Drop for Ring {
     fn drop(&mut self) {
-        // SAFETY: mapped by `map`, this long, and used by nothing any more.
+        // SAFETY: mapped in `new`, this long, and used by nothing any more.
         unsafe {
             libc::munmap(self.at.as_ptr().cast(), self.size);
         }
@@ -262,6 +196,7 @@ impl Drop for Ring {
 #[cfg(test)]
 impl Ring {
     pub fn taken(line: &UnixStream, hears: bool, channels: u32) -> Result<Ring> {
+        use std::os::fd::{AsRawFd, FromRawFd};
         let mut frames = [0_u8; 4];
         let mut room = [0_u64; 8];
         let mut part = libc::iovec {
@@ -293,7 +228,7 @@ impl Ring {
             hears,
             frames,
             done: AtomicU32::new(0),
-            at: map(&memory, size)?,
+            at: shared::map(&memory, size)?,
             size,
             memory,
             bell,
