@@ -812,8 +812,11 @@ impl Launcher {
         );
         let (mods, looks): (Vec<&Added>, Vec<&Added>) =
             holds.mods.iter().partition(|added| added.sort == Sort::Mod);
-        let (packed, own): (Vec<&Added>, Vec<&Added>) =
-            mods.iter().copied().partition(|added| added.packed);
+        // Only a pack from Modrinth has a name to put them under.
+        let (packed, own): (Vec<&Added>, Vec<&Added>) = mods
+            .iter()
+            .copied()
+            .partition(|added| added.packed && one.pack.is_some());
         let group = |these: &[&Added]| {
             let rows = these
                 .iter()
