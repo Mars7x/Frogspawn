@@ -7,6 +7,7 @@ use frogspawn_core::crash::{Cause, Crash};
 use frogspawn_core::packs::Coming;
 use frogspawn_core::signin::Refused;
 use frogspawn_core::skins::{self, Kind};
+use frogspawn_sound::Sense;
 use frogspawn_stage::{Buffer, Event, Picture};
 use skaera::{Entity, Role, TestAppContext, VisualTestContext, size};
 
@@ -637,7 +638,7 @@ fn what_a_friend_sent_is_opened(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
-fn the_microphone_is_asked_for(cx: &mut TestAppContext) {
+fn the_microphone_and_the_camera_are_asked_for(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id.clone(), Ok(())));
@@ -647,17 +648,20 @@ fn the_microphone_is_asked_for(cx: &mut TestAppContext) {
         .update_in(tried.window, |launcher, window, cx| {
             launcher.play(&id, window, cx);
         });
-    let hears = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|asked| match asked {
-        Ask::Play { hears, .. } => Some(hears),
+    let may = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|asked| match asked {
+        Ask::Play { may, .. } => Some(may),
         _ => None,
     });
-    let hears = hears.expect("it wasn’t played");
-    tried.hear(News::WantsToHear);
+    let may = may.expect("it wasn’t played");
+    tried.hear(News::Wants(Sense::Microphone));
     // Keys meant for the game don't let it.
     tried.press("enter");
     assert!(tried.has(|launcher| launcher.open.is_none() && !launcher.all[0].hears));
-    tried.hear(News::WantsToHear);
+    tried.hear(News::Wants(Sense::Microphone));
     tried.choose("Allow");
-    assert!(hears.load(Ordering::Relaxed));
-    assert!(tried.has(|launcher| launcher.all[0].hears));
+    assert!(may.have(Sense::Microphone) && !may.have(Sense::Camera));
+    assert!(tried.has(|launcher| launcher.all[0].hears && !launcher.all[0].sees));
+    tried.hear(News::Wants(Sense::Camera));
+    tried.choose("Allow");
+    assert!(may.have(Sense::Camera) && tried.has(|launcher| launcher.all[0].sees));
 }

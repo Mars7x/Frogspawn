@@ -1,27 +1,36 @@
-//! What a game is heard through, and hears with.
+//! What a game is heard through, and hears and sees with.
 //!
 //! PipeWire's own socket would let a game hear and see everything: other
 //! programs, the camera, the screen. So a game never gets that. It gets a
 //! line to here, which carries its own sound and nothing else, and this plays
-//! it through PipeWire. A game that wants the microphone is only given silence
-//! till whoever plays says it may listen.
+//! it through PipeWire. A game that wants the microphone or the camera is only
+//! given silence, or black, till whoever plays says it may have it.
 //!
 //! The game's end is `native/sound.c`, which every program that knows ALSA
-//! finds by itself. Each sound it opens is a connection: a [`Request`], then
-//! memory both sides see ([`ring`]) and a bell that's rung as it's used.
+//! finds by itself, and `native/camera.c`, which has `/dev/video0` seem to be
+//! there. Each sound or camera it opens is a connection: a [`Request`], then
+//! memory both sides see ([`ring`], [`frames`]) and a bell that's rung as it's
+//! used.
 
+mod camera;
+mod frames;
+mod picture;
 mod pipewire;
 mod ring;
+mod shared;
 
+use camera::Camera;
+use frames::Frames;
 use pipewire::Stream;
 use ring::{Format, Ring};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Result};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// How many sounds one game may have open at once.
@@ -33,6 +42,27 @@ const STEP: Duration = Duration::from_millis(10);
 /// How long till PipeWire is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
 
+/// What a game may only have once it's allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sense {
+    Microphone,
+    Camera,
+}
+
+/// Whether it may, which can change as it's played.
+#[derive(Clone, Debug, Default)]
+pub struct May([Arc<AtomicBool>; 2]);
+
+impl May {
+    pub fn have(&self, sense: Sense) -> bool {
+        self.0[sense as usize].load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, sense: Sense, on: bool) {
+        self.0[sense as usize].store(on, Ordering::Relaxed);
+    }
+}
+
 /// The line one game has, till it's dropped.
 pub struct Line {
     over: Arc<AtomicBool>,
@@ -42,11 +72,12 @@ pub struct Line {
 struct Rules {
     /// What it's called in the desktop's sound settings.
     name: String,
-    /// Whether it may hear the microphone.
-    hears: Arc<AtomicBool>,
-    /// Called when it first wants to, and may not.
-    asks: Box<dyn Fn() + Send + Sync>,
-    asked: AtomicBool,
+    may: May,
+    /// Called when it first wants something it may not have.
+    asks: Box<dyn Fn(Sense) + Send + Sync>,
+    asked: May,
+    /// Gets a way to the camera from the desktop, which may ask first.
+    camera: Box<dyn Fn() -> Result<OwnedFd> + Send + Sync>,
     over: Arc<AtomicBool>,
     open: AtomicUsize,
 }
@@ -57,8 +88,9 @@ impl Line {
         folder: &Path,
         socket: &str,
         name: &str,
-        hears: Arc<AtomicBool>,
-        asks: impl Fn() + Send + Sync + 'static,
+        may: May,
+        asks: impl Fn(Sense) + Send + Sync + 'static,
+        camera: impl Fn() -> Result<OwnedFd> + Send + Sync + 'static,
     ) -> Result<Line> {
         // A socket's path may only be short, so it's found by its folder.
         let folder = File::open(folder)?;
@@ -69,9 +101,10 @@ impl Line {
         let over = Arc::new(AtomicBool::new(false));
         let rules = Arc::new(Rules {
             name: name.to_owned(),
-            hears,
+            may,
             asks: Box::new(asks),
-            asked: AtomicBool::new(false),
+            asked: May::default(),
+            camera: Box::new(camera),
             over: over.clone(),
             open: AtomicUsize::new(0),
         });
@@ -94,7 +127,7 @@ impl Line {
                         .name("one sound".to_owned())
                         .spawn(move || {
                             if let Err(error) = serve(&its, game) {
-                                log::warn!("A sound couldn’t be opened: {error}");
+                                log::warn!("A sound or a camera couldn’t be opened: {error}");
                             }
                             its.open.fetch_sub(1, Ordering::Relaxed);
                         });
@@ -104,6 +137,18 @@ impl Line {
                 }
             })?;
         Ok(Line { over })
+    }
+}
+
+impl Rules {
+    /// Whether it may have `sense`. If not, that's asked for the first time
+    /// it wants it.
+    fn allows(&self, sense: Sense, wants: bool) -> bool {
+        let may = self.may.have(sense);
+        if !may && wants && !self.asked.0[sense as usize].swap(true, Ordering::Relaxed) {
+            (self.asks)(sense);
+        }
+        may
     }
 }
 
@@ -124,6 +169,7 @@ struct Request {
 }
 
 const HELLO: u32 = u32::from_le_bytes(*b"FRG1");
+const LOOKS: u32 = u32::from_le_bytes(*b"FRG2");
 
 impl Request {
     fn read(words: [u32; 6]) -> Option<Request> {
@@ -157,14 +203,18 @@ fn ready(fd: RawFd, wait: Duration) -> bool {
     unsafe { libc::poll(&raw mut one, 1, wait.as_millis() as i32) > 0 }
 }
 
-/// One sound, from its game opening it till that closes it.
-fn serve(rules: &Rules, mut game: UnixStream) -> Result<()> {
+/// One sound or camera, from its game opening it till that closes it.
+fn serve(rules: &Arc<Rules>, mut game: UnixStream) -> Result<()> {
     game.set_read_timeout(Some(AGAIN))?;
     let mut words = [0; 24];
     game.read_exact(&mut words)?;
     let (words, _) = words.as_chunks::<4>();
     let words = std::array::from_fn(|at| u32::from_le_bytes(words[at]));
-    let request = Request::read(words).ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
+    let wrong = || Error::from(ErrorKind::InvalidData);
+    if words[0] == LOOKS {
+        return show(rules, &game, View::read(words).ok_or_else(wrong)?);
+    }
+    let request = Request::read(words).ok_or_else(wrong)?;
     let ring = Arc::new(Ring::new(request.hears, request.format, request.buffer)?);
     ring.give(&game)?;
 
@@ -176,10 +226,7 @@ fn serve(rules: &Rules, mut game: UnixStream) -> Result<()> {
         if ready(game.as_raw_fd(), if stream.is_some() { LOOK } else { STEP }) {
             break;
         }
-        let may = !request.hears || rules.hears.load(Ordering::Relaxed);
-        if !may && ring.is_running() && !rules.asked.swap(true, Ordering::Relaxed) {
-            (rules.asks)();
-        }
+        let may = !request.hears || rules.allows(Sense::Microphone, ring.is_running());
         if stream
             .as_ref()
             .is_some_and(|stream| !may || stream.failed())
@@ -205,6 +252,87 @@ fn serve(rules: &Rules, mut game: UnixStream) -> Result<()> {
     Ok(())
 }
 
+/// A camera as the game's end asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct View {
+    width: usize,
+    height: usize,
+    /// Pictures a second.
+    rate: u32,
+}
+
+impl View {
+    fn read(words: [u32; 6]) -> Option<View> {
+        let [hello, width, height, rate, ..] = words;
+        let fits = hello == LOOKS
+            && (16..=1920).contains(&width)
+            && (16..=1920).contains(&height)
+            && width % 2 == 0
+            && height % 2 == 0
+            && (1..=120).contains(&rate);
+        fits.then_some(View {
+            width: width as usize,
+            height: height as usize,
+            rate,
+        })
+    }
+}
+
+/// One camera, from its game opening it till that closes it.
+fn show(rules: &Arc<Rules>, game: &UnixStream, view: View) -> Result<()> {
+    let frames = Arc::new(Frames::new(view.width, view.height)?);
+    frames.give(game)?;
+    let each = Duration::from_secs(1) / view.rate;
+    let mut camera: Option<Camera> = None;
+    let mut way: Option<Receiver<Result<OwnedFd>>> = None;
+    // Told no by the desktop. That isn't asked again and again.
+    let mut refused = false;
+    let mut tried: Option<Instant> = None;
+    while !rules.over.load(Ordering::Relaxed) {
+        if ready(game.as_raw_fd(), each) {
+            break;
+        }
+        let running = frames.is_running();
+        let may = rules.allows(Sense::Camera, running) && running;
+        if !may {
+            (camera, way) = (None, None);
+        }
+        if camera.as_ref().is_some_and(Camera::failed) {
+            camera = None;
+        }
+        let waited = tried.is_none_or(|tried| tried.elapsed() > AGAIN);
+        if may && camera.is_none() && way.is_none() && !refused && waited {
+            tried = Some(Instant::now());
+            // Whoever plays may have to answer the desktop first.
+            let (tell, told) = channel();
+            let rules = rules.clone();
+            std::thread::Builder::new()
+                .name("camera".to_owned())
+                .spawn(move || {
+                    let _ = tell.send((rules.camera)());
+                })?;
+            way = Some(told);
+        }
+        if let Some(answer) = way.as_ref().and_then(|way| way.try_recv().ok()) {
+            way = None;
+            match answer.map(|way| Camera::open(way, frames.clone(), view.rate)) {
+                Ok(Ok(opened)) => camera = Some(opened),
+                Ok(Err(error)) => log::warn!("The camera can’t be opened: {error}"),
+                Err(error) => {
+                    log::warn!("The desktop won’t give the camera: {error}");
+                    refused = true;
+                }
+            }
+        }
+        // Black till there's a picture, and if they stop.
+        let last = camera.as_ref().and_then(Camera::last);
+        if last.is_none_or(|last| last.elapsed() > AGAIN) {
+            frames.put_black();
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,16 +351,28 @@ mod tests {
             words[at] = wrong;
             assert_eq!(Request::read(words), None);
         }
+        let fine = [LOOKS, 640, 480, 30, 0, 0];
+        assert!(View::read(fine).is_some());
+        for (at, wrong) in [(0, 1), (1, 641), (1, 0), (2, 9000), (3, 0)] {
+            let mut words = fine;
+            words[at] = wrong;
+            assert_eq!(View::read(words), None);
+        }
     }
 
     #[test]
     fn the_microphone_is_asked_for_and_silent_till_then() {
         let folder = tempfile::tempdir().unwrap();
         let (told, asked) = std::sync::mpsc::channel();
-        let hears = Arc::new(AtomicBool::new(false));
-        let line = Line::open(folder.path(), "sound", "Test", hears, move || {
-            told.send(()).unwrap();
-        });
+        let asks = move |sense| told.send(sense).unwrap();
+        let line = Line::open(
+            folder.path(),
+            "sound",
+            "Test",
+            May::default(),
+            asks,
+            || unreachable!(),
+        );
         let line = line.unwrap();
         let mut game = UnixStream::connect(folder.path().join("sound")).unwrap();
         game.write_all(&numbers([HELLO, 1, 0, 1, 48_000, 960]))
@@ -241,7 +381,8 @@ mod tests {
         // Opening it isn't listening yet.
         assert!(asked.recv_timeout(Duration::from_millis(100)).is_err());
         ring.run(true);
-        asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        let sense = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(sense, Sense::Microphone);
         std::thread::sleep(Duration::from_millis(100));
         let heard = ring.waiting();
         assert!(heard > 0);

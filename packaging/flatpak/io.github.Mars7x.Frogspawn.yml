@@ -45,6 +45,10 @@ modules:
         install -Dm755 -t /app/lib/frogspawn libasound-frogspawn.so
         install -Dm644 -t /app/lib/frogspawn native/sound.conf
         rm libasound-frogspawn.so
+      - |
+        cc -shared -fPIC -O2 -Wall -o libcamera-frogspawn.so native/camera.c
+        install -Dm755 -t /app/lib/frogspawn libcamera-frogspawn.so
+        rm libcamera-frogspawn.so
       - install -Dm644 -t /app/share/frogspawn/blocks data/blocks/*
       - install -Dm644 -t /app/share/applications data/io.github.Mars7x.Frogspawn.desktop
       - install -Dm644 -t /app/share/metainfo data/io.github.Mars7x.Frogspawn.metainfo.xml
