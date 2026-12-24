@@ -197,6 +197,7 @@ pub struct Launcher {
     shots_of: Option<String>,
     shots_rows: LazyRows,
     mods_rows: LazyRows,
+    found_rows: LazyRows,
     shots_scroll: Scroller,
     shots_focus: FocusHandle,
     /// The one the keyboard is on.
@@ -395,6 +396,7 @@ impl Launcher {
             shots_of: None,
             shots_rows: LazyRows::default(),
             mods_rows: LazyRows::default(),
+            found_rows: LazyRows::default(),
             shots_scroll: Scroller::default(),
             shots_focus: cx.focus_handle().tab_stop(true),
             shots_at: 0,

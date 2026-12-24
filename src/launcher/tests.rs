@@ -1,11 +1,11 @@
 //! The window from the keyboard, and what a screen reader hears of it.
 
 use super::*;
-use crate::finds::Differs;
+use crate::finds::{Differs, Results};
 use crate::holds::Holds;
 use crate::settings::{Account, Look};
 use frogspawn_core::crash::{Cause, Crash};
-use frogspawn_core::modrinth::Sort;
+use frogspawn_core::modrinth::{Found, Sort};
 use frogspawn_core::mods::Added;
 use frogspawn_core::packs::Coming;
 use frogspawn_core::signin::Refused;
@@ -745,6 +745,54 @@ fn a_new_server_comes_first(cx: &mut TestAppContext) {
     });
     let page = Page::Server(id, "pond.example.com".into());
     assert_eq!(first, (page, "not played yet".to_owned()));
+}
+
+/// However many are found, only those near what's seen are made.
+#[skaera::test]
+fn many_found_mods_are_drawn_in_part(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    launcher.update_in(tried.window, |launcher, window, cx| {
+        launcher.browse(Some(id), window, cx);
+        cx.notify();
+    });
+    let search = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|ask| match ask {
+        Ask::Search(search) => Some(search),
+        _ => None,
+    });
+    let hit = |at: usize| {
+        let hit = format!(
+            r#"{{"project_id": "{at}", "title": "Mod {at}", "description": "", "author": ""}}"#
+        );
+        serde_json::from_str(&hit).unwrap()
+    };
+    let found = Found {
+        hits: (0..600).map(hit).collect(),
+        total: 600,
+    };
+    let others = Vec::new();
+    let results = Results { found, others };
+    tried.hear(News::Found(search.unwrap(), Ok(results)));
+    let made = |tried: &mut Tried| {
+        let tree = tried.window.a11y_tree();
+        let names = tree.iter().filter_map(|node| node.label());
+        let mods = names.filter_map(|name| name.strip_prefix("Mod ")?.parse().ok());
+        let mut mods: Vec<usize> = mods.collect();
+        mods.sort_unstable();
+        (mods.len(), mods[0], mods[mods.len() - 1])
+    };
+    let (count, first, _) = made(&mut tried);
+    assert!(count < 80 && first == 0, "{count} from {first}");
+    let scroll = tried.has(|launcher| launcher.browse_scroll.0.clone());
+    scroll.set_offset(point(px(0.), -scroll.max_offset().height));
+    for _ in 0..3 {
+        tried.window.update(|window, _| window.refresh());
+        tried.window.run_until_parked();
+    }
+    let (count, _, last) = made(&mut tried);
+    assert!(count < 80 && last == 599, "{count} to {last}");
 }
 
 /// What came in a friend's file, which is no pack of Modrinth's.

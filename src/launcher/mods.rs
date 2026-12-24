@@ -32,6 +32,8 @@ use std::time::Duration;
 const TYPING: Duration = Duration::from_millis(250);
 const TILE: f32 = 400.;
 const GAP: f32 = 10.;
+/// About how tall a row of them is, with the space under it.
+const TILE_ROW: f32 = 97.;
 /// How large a mod's picture is, beside its name.
 const ICON: f32 = 64.;
 /// About how high a mod's row is, with the line under it.
@@ -417,7 +419,7 @@ impl Launcher {
         let (side, width) = page_room(room, WIDEST);
         let phone = room < 550.;
         let title = of.map_or("Mod packs".to_owned(), |one| format!("Add to {}", one.name));
-        let (same, one) = (self.same(style), of.cloned());
+        let (same, one) = (self.same_near(&self.browse_scroll, style), of.cloned());
         let inside = Self::still(cx, "browse-still", same, move |launcher, style, _, cx| {
             launcher.browse_inside(one.as_ref(), width, phone, style, cx)
         });
@@ -569,7 +571,22 @@ impl Launcher {
         }
         let across = ((width + GAP) / (TILE + GAP)).floor().max(1.);
         let wide = ((width - GAP * (across - 1.)) / across).floor();
-        let tiles = hits.iter().map(|hit| self.tile(of, hit, wide, style, cx));
+        // There can be thousands: only those near what's shown are made.
+        let rows = self.found_rows.rows_chunked(
+            "found",
+            hits.len().div_ceil(across as usize),
+            LazyLayout {
+                gap: GAP,
+                ..LazyLayout::rows(TILE_ROW)
+            },
+            2,
+            &self.browse_scroll.0,
+            |at| {
+                let row = hits.chunks(across as usize).nth(at).unwrap_or_default();
+                let tiles = row.iter().map(|hit| self.tile(of, hit, wide, style, cx));
+                div().flex().gap(px(GAP)).children(tiles).into_any_element()
+            },
+        );
         let more = (hits.len() < results.found.total && hits.len() >= PAGE).then(|| {
             let button = Button::new("show-more")
                 .label("Show more")
@@ -615,7 +632,7 @@ impl Launcher {
         div()
             .flex()
             .flex_col()
-            .child(div().flex().flex_wrap().gap(px(GAP)).children(tiles))
+            .child(div().flex().flex_col().gap(px(GAP)).children(rows))
             .children(more)
             .children(others)
             .into_any_element()
@@ -663,21 +680,31 @@ impl Launcher {
     /// Its picture, small, or a symbol.
     fn badge(&self, url: Option<&str>, symbol: &'static str, size: f32, style: &Style) -> Div {
         let view = url.and_then(|url| self.pictures.get(url)?.as_ref());
+        let round = px(size / 5.);
+        let (back, front) = (style.hover, style.muted);
         // nothing-custom: block, a mod's own picture.
-        let badge = div().size(px(size)).flex_none().rounded(px(size / 5.));
-        match view {
-            Some(view) => badge.child(
-                img(view.front.clone())
-                    .size_full()
-                    .rounded(px(size / 5.))
-                    .object_fit(ObjectFit::Cover),
-            ),
-            None => badge
-                .bg(style.hover)
+        let plain = move || {
+            div()
+                .size_full()
+                .rounded(round)
+                .bg(back)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(symbol, size / 2.).text_color(style.muted)),
+                .child(icon(symbol, size / 2.).text_color(front))
+        };
+        let badge = div().size(px(size)).flex_none();
+        match view {
+            // The symbol stays till there's a picture to draw.
+            Some(view) => badge.child(
+                img(view.front.clone())
+                    .size_full()
+                    .rounded(round)
+                    .object_fit(ObjectFit::Cover)
+                    .with_loading(move || plain().into_any_element())
+                    .loading_after(Duration::ZERO),
+            ),
+            None => badge.child(plain()),
         }
     }
 
