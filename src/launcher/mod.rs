@@ -57,9 +57,9 @@ use skaera::widgets::{
     Toast, ToastOverlay, Toasts, window,
 };
 use skaera::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, div, kept, prelude::*,
-    px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, div, kept,
+    prelude::*, px,
 };
 use skins::{Drawn, Figure};
 use std::collections::HashMap;
@@ -568,6 +568,24 @@ impl Launcher {
         let style = same.1.clone();
         kept(id, same, move |window, cx| {
             launcher.update(cx, |launcher, cx| build(launcher, &style, window, cx))
+        })
+        .fits()
+        .w_full()
+        .flex_none()
+        .into_any_element()
+    }
+
+    /// A row of a long list in a [`Launcher::still`], likewise.
+    fn still_in<K: PartialEq + 'static>(
+        cx: &Context<Self>,
+        id: impl Into<ElementId>,
+        same: K,
+        style: &Style,
+        build: impl FnOnce(&Self, &Style, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> AnyElement {
+        let (launcher, style) = (cx.entity(), style.clone());
+        kept(id, same, move |_, cx| {
+            launcher.update(cx, |launcher, cx| build(launcher, &style, cx))
         })
         .fits()
         .w_full()
