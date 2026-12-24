@@ -136,10 +136,10 @@ fn size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// Keeps a skin or a cape of the player's, and gives its name.
 pub fn add(store: &Store, kind: Kind, bytes: &[u8]) -> Result<String> {
     let fits = bytes.len() <= LIMIT
-        && match (kind, size(bytes)) {
-            (Kind::Skin, Some((64, 64 | 32))) | (Kind::Cape, Some((64, 32))) => true,
-            _ => false,
-        };
+        && matches!(
+            (kind, size(bytes)),
+            (Kind::Skin, Some((64, 64 | 32))) | (Kind::Cape, Some((64, 32)))
+        );
     if !fits {
         return Err(Error::Damaged(match kind {
             Kind::Skin => "A skin is a PNG picture, 64 by 64 or 64 by 32.".to_owned(),
@@ -182,8 +182,8 @@ pub fn remove(store: &Store, kind: Kind, id: &str) -> Result<Vec<u8>> {
 /// Takes the game's own skins out of a version that's here. Those before 1.19.3
 /// have two of them, elsewhere, and are passed over.
 pub fn unpack(store: &Store) -> Result<()> {
-    let there = |id: &&str| skin(store, id, true).is_some() && skin(store, id, false).is_some();
-    if BUILT_IN.iter().all(|id| there(&id)) {
+    let there = |id: &str| skin(store, id, true).is_some() && skin(store, id, false).is_some();
+    if BUILT_IN.iter().all(|id| there(id)) {
         return Ok(());
     }
     let versions = std::fs::read_dir(store.shared().join("versions"))?;
@@ -206,7 +206,7 @@ pub fn unpack(store: &Store) -> Result<()> {
                 write(&path.join(format!("{id}.png")), &bytes)?;
             }
         }
-        if BUILT_IN.iter().all(|id| there(&id)) {
+        if BUILT_IN.iter().all(|id| there(id)) {
             break;
         }
     }
@@ -230,8 +230,7 @@ pub fn capes(fetcher: &Fetcher, store: &Store) -> Result<()> {
             })
         });
         each.into_iter()
-            .map(|one| one.join().unwrap_or(Err(Error::Stopped)))
-            .collect()
+            .try_for_each(|one| one.join().unwrap_or(Err(Error::Stopped)))
     })
 }
 
@@ -257,7 +256,7 @@ mod tests {
         assert!(add(&store, Kind::Skin, &png(128, 128)).is_err());
         assert!(add(&store, Kind::Cape, &png(64, 64)).is_err());
         assert!(add(&store, Kind::Cape, b"GIF89a").is_err());
-        assert_eq!(own(&store, Kind::Skin), [id.clone()]);
+        assert_eq!(own(&store, Kind::Skin), [id.as_str()]);
         let bytes = remove(&store, Kind::Skin, &id).unwrap();
         assert!(own(&store, Kind::Skin).is_empty());
         assert_eq!(add(&store, Kind::Skin, &bytes).unwrap(), id);

@@ -1293,20 +1293,20 @@ impl Launcher {
                 group = group.row(fact("Mod loaders", kinds.join(", ")));
             }
         }
-        if let (Some(one), Some(added)) = (of, there) {
-            if let Some(from) = &added.from {
-                group = group.row(fact("Version", from.number.clone()));
-                let all = &self.holds_of(&one.id).mods;
-                let needs = all.iter().filter(|other| {
-                    let project = other.project();
-                    from.needs
-                        .iter()
-                        .any(|(id, _)| Some(id.as_str()) == project)
-                });
-                let needs: Vec<&str> = needs.map(|other| other.name.as_str()).collect();
-                if !needs.is_empty() {
-                    group = group.row(fact("Needs", needs.join(", ")));
-                }
+        if let (Some(one), Some(added)) = (of, there)
+            && let Some(from) = &added.from
+        {
+            group = group.row(fact("Version", from.number.clone()));
+            let all = &self.holds_of(&one.id).mods;
+            let needs = all.iter().filter(|other| {
+                let project = other.project();
+                from.needs
+                    .iter()
+                    .any(|(id, _)| Some(id.as_str()) == project)
+            });
+            let needs: Vec<&str> = needs.map(|other| other.name.as_str()).collect();
+            if !needs.is_empty() {
+                group = group.row(fact("Needs", needs.join(", ")));
             }
         }
         parts.push(group.build(style).into_any_element());

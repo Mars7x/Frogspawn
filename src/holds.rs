@@ -88,6 +88,7 @@ pub enum Undo {
 }
 
 /// What there is to say about a change.
+#[allow(clippy::large_enum_variant)] // One at a time, and rarely.
 pub enum Done {
     Quietly,
     Say(String),

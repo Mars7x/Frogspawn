@@ -588,6 +588,7 @@ impl Launcher {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn choice(
         &self,
         id: String,
