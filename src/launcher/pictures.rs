@@ -1,7 +1,7 @@
 //! The screenshots taken in every installation, and one of them large.
 
 use super::home::{WIDEST, day};
-use super::{Launcher, Open, column, page_room, still};
+use super::{Launcher, Open, column, page_room};
 use crate::screenshots::Screenshot;
 use jiff::Timestamp;
 use skaera::widgets::motion::Phase;
@@ -51,6 +51,30 @@ impl Launcher {
             );
         }
         let (side, width) = page_room(room, WIDEST);
+        let same = self.same(&self.shots_scroll, style);
+        let inside = Self::still(
+            cx,
+            "screenshots-page-still",
+            same,
+            move |launcher, style, window, cx| launcher.shots_inside(width, style, window, cx),
+        );
+        page.scroll(&self.shots_scroll.0).content(column(
+            "screenshots-page",
+            &self.shots_scroll,
+            side,
+            width,
+            inside,
+            style,
+        ))
+    }
+
+    fn shots_inside(
+        &self,
+        width: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shown: Rc<Vec<(Screenshot, String)>> = Rc::new(
             self.shown_shots()
                 .map(|shot| (shot.clone(), self.shot_words(shot)))
@@ -117,24 +141,13 @@ impl Launcher {
             });
         })
         .build(style, window, cx);
-        let inside = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(space::M))
-            .children(self.shot_choices(all, style, cx))
-            .child(grid);
-        page.scroll(&self.shots_scroll.0).content(column(
-            "screenshots-page",
-            &self.shots_scroll,
-            side,
-            width,
-            still(
-                "screenshots-page-still",
-                self.same(&self.shots_scroll, style),
-                inside,
-            ),
-            style,
-        ))
+            .children(self.shot_choices(self.shots.as_deref().unwrap_or_default(), style, cx))
+            .child(grid)
+            .into_any_element()
     }
 
     /// Those shown: all, or one installation's.

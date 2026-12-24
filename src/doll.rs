@@ -1,11 +1,13 @@
-//! The player as a figure, drawn from the skin and the cape they wear: a small
-//! picture worked out here only when it has moved.
+//! The player as a figure, made of the skin and the cape they wear: flat
+//! pieces of one colour each, in the order they're drawn over each other. So
+//! nothing's worked out for each pixel, and the graphics card can draw them.
 
 use image::{Rgba, RgbaImage};
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 /// Turned a little, so it's seen to be solid.
 pub const FRONT: f32 = -0.45;
@@ -13,44 +15,52 @@ pub const BACK: f32 = PI - 0.5;
 const TILT: f32 = 0.14;
 /// How far it can be looked at from above and from below.
 const TILTS: (f32, f32) = (-0.5, 0.95);
-/// How many times finer it's worked out than it's shown, each way: its edges
-/// come out smooth.
+/// How many times finer a picture is worked out than it's shown, each way: its
+/// edges come out smooth.
 const FINER: usize = 2;
-/// The same while it moves on a screen with small pixels, where nobody sees
-/// it: it's done in a third of the time.
-const QUICK: usize = 1;
-/// How many parts of it are worked out at once.
-const AT_ONCE: usize = 8;
 
 type Point = [f32; 3];
 /// Part of a picture: from the left, from the top, how wide, how tall.
 type Part = [f32; 4];
 
-#[derive(Clone, Debug)]
-enum Paint {
-    /// One pixel of the skin's outer layer.
-    Plain([u8; 4]),
-    Skin(Part),
-    Cape(Part),
-}
+type Colour = [u8; 4];
+/// Four corners in a picture, across and down.
+pub type Piece = [[f32; 2]; 4];
 
-#[derive(Clone, Debug)]
-struct Side {
-    corners: [Point; 4],
+/// Pieces of one colour, all on one flat side.
+struct Sheet {
     out: Point,
-    paint: Paint,
+    colour: Colour,
+    pieces: Vec<[Point; 4]>,
 }
 
-/// A skin, opened out as the game has it since 1.8, and the figure in it.
+/// Where a raised block ends beside a hole: seen past the block, and on the
+/// side of the body it stands on.
+struct Wall {
+    sheet: Sheet,
+    /// A point of that side, and which way it faces.
+    side: (Point, Point),
+}
+
+/// A box of the body with what stands out from it. Its own sides hide none of
+/// each other, and neither do the tops of its blocks.
+#[derive(Default)]
+struct Limb {
+    sides: Vec<Sheet>,
+    walls: Vec<Wall>,
+    tops: Vec<Sheet>,
+}
+
+/// A figure in its skin. Its limbs meet at planes and never cross them, so
+/// from anywhere there's an order in which each hides only those before it.
 pub struct Dressed {
-    skin: RgbaImage,
-    sides: Vec<Side>,
-    /// What the last picture was worked out in, for the next.
-    rooms: Mutex<Vec<Room>>,
+    head: Limb,
+    body: Limb,
+    /// The one at the left of the picture first, as with the legs.
+    arms: [Limb; 2],
+    legs: [Limb; 2],
+    cape: Option<Limb>,
 }
-
-/// How near each point of a band is, and its colour.
-type Room = (Vec<f32>, Vec<[u8; 4]>);
 
 /// From where it's looked at, and how its cape hangs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,9 +72,6 @@ pub struct Pose {
     /// How much of its world the picture shows, up and across.
     pub tall: f32,
     pub wide: f32,
-    pub shadow: bool,
-    /// Whether it's worked out more roughly, to be done sooner.
-    pub quick: bool,
 }
 
 impl Pose {
@@ -77,8 +84,6 @@ impl Pose {
             roll: 0.,
             tall: 18.6,
             wide: 10.5,
-            shadow: false,
-            quick: false,
         }
     }
 }
@@ -191,24 +196,69 @@ impl Joint {
     }
 }
 
-/// A box, about its middle, with where each point and direction ends up.
+/// Where the cape hangs from.
+const NECK: Point = [0., 24., -2.65];
+
+/// Colours on a grid, those alike and side by side as one: from the left, from
+/// the top, how wide, how tall.
+fn alike(
+    wide: u32,
+    tall: u32,
+    colour: impl Fn(u32, u32) -> Option<Colour>,
+) -> HashMap<Colour, Vec<Part>> {
+    let at = |i: u32, j: u32| (j * wide + i) as usize;
+    let mut left: Vec<_> = (0..tall)
+        .flat_map(|j| (0..wide).map(move |i| (i, j)))
+        .map(|(i, j)| colour(i, j))
+        .collect();
+    let mut found: HashMap<Colour, Vec<Part>> = HashMap::new();
+    for (i, j) in (0..tall).flat_map(|j| (0..wide).map(move |i| (i, j))) {
+        let Some(colour) = left[at(i, j)] else {
+            continue;
+        };
+        let same = |i: u32, j: u32| left[at(i, j)] == Some(colour);
+        let across = (i..wide).take_while(|&x| same(x, j)).count() as u32;
+        let down = (j..tall).take_while(|&y| (i..i + across).all(|x| same(x, y)));
+        let down = down.count() as u32;
+        for (x, y) in (j..j + down).flat_map(|y| (i..i + across).map(move |x| (x, y))) {
+            left[at(x, y)] = None;
+        }
+        let part = [i, j, across, down].map(|part| part as f32);
+        found.entry(colour).or_default().push(part);
+    }
+    found
+}
+
+/// A box, with where its points end up.
 struct Solid {
-    middle: Point,
-    size: Point,
+    least: Point,
+    most: Point,
+    /// How far the outer layer stands out on each side, in the order of
+    /// `WAYS`. Not where another limb begins.
+    grown: [f32; 6],
     joint: Option<Joint>,
 }
 
 impl Solid {
-    /// The point `right` and `down` of the middle of a side, both from -1 to
-    /// 1, and `out` from it, on a box larger all round by `grown`.
-    fn point(&self, side: usize, right: f32, down: f32, grown: f32) -> Point {
+    fn size(&self) -> Point {
+        std::array::from_fn(|k| self.most[k] - self.least[k])
+    }
+
+    /// The point so much of a side from its left and its top, both from 0 to
+    /// 1, on the box or on its outer layer.
+    fn point(&self, side: usize, right: f32, down: f32, outer: bool) -> Point {
         let [r, d, n] = WAYS[side];
-        let half = |way: Point| {
-            let sizes = way.iter().zip(self.size);
-            sizes.map(|(way, size)| way.abs() * size / 2.).sum::<f32>() + grown
-        };
         let point = std::array::from_fn(|k| {
-            self.middle[k] + r[k] * right * half(r) + d[k] * down * half(d) + n[k] * half(n)
+            let end = |way: usize, to: f32| if outer { self.grown[way] * to } else { 0. };
+            // Which sides are at the two ends of this way.
+            let (low, high) = [(2, 3), (5, 4), (1, 0)][k];
+            let (least, most) = (self.least[k] - end(low, 1.), self.most[k] + end(high, 1.));
+            let part = match (r[k], d[k], n[k]) {
+                (way, 0., 0.) if way != 0. => (right - 0.5) * way + 0.5,
+                (0., way, 0.) if way != 0. => (down - 0.5) * way + 0.5,
+                (_, _, way) => way * 0.5 + 0.5,
+            };
+            least + (most - least) * part
         });
         self.joint.map_or(point, |joint| joint.place(point))
     }
@@ -217,229 +267,340 @@ impl Solid {
         self.joint.map_or(way, |joint| joint.turn(way))
     }
 
-    fn sides(&self, parts: [Part; 6], paint: fn(Part) -> Paint) -> impl Iterator<Item = Side> {
-        parts.into_iter().enumerate().map(move |(side, part)| Side {
-            corners: [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
-                .map(|(right, down)| self.point(side, right, down, 0.)),
+    /// What's on a side, as `colour` has it.
+    fn sheets(
+        &self,
+        side: usize,
+        [_, _, wide, tall]: Part,
+        outer: bool,
+        colour: impl Fn(u32, u32) -> Option<Colour>,
+    ) -> Vec<Sheet> {
+        let found = alike(wide as u32, tall as u32, colour);
+        let sheets = found.into_iter().map(|(colour, parts)| Sheet {
             out: self.way(WAYS[side][2]),
-            paint: paint(part),
-        })
+            colour,
+            pieces: parts
+                .into_iter()
+                .map(|[x, y, w, h]| {
+                    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+                        .map(|(x, y)| self.point(side, x / wide, y / tall, outer))
+                })
+                .collect(),
+        });
+        sheets.collect()
     }
 
-    /// The outer layer: every pixel on it stands out from the body as a block
-    /// of its own, wider at the top so that the sides meet at the edges.
-    fn raised(&self, skin: &RgbaImage, parts: [Part; 6], by: f32, sides: &mut Vec<Side>) {
-        for (side, [u, v, wide, tall]) in parts.into_iter().enumerate() {
-            let on = |i: f32, j: f32| {
-                (0. ..wide).contains(&i)
-                    && (0. ..tall).contains(&j)
-                    && skin.get_pixel((u + i) as u32, (v + j) as u32).0[3] > 25
+    /// The box in its skin. Every pixel on the outer layer stands out from it
+    /// as a block, wider at the top so that the sides meet at the edges.
+    fn limb(&self, skin: &RgbaImage, inner: [f32; 2], outer: [f32; 2]) -> Limb {
+        let (inner, outer) = (opened(inner, self.size()), opened(outer, self.size()));
+        let mut limb = Limb::default();
+        for (side, (under, over)) in inner.into_iter().zip(outer).enumerate() {
+            let pixel =
+                |[u, v, ..]: Part, i: u32, j: u32| skin.get_pixel(u as u32 + i, v as u32 + j).0;
+            let [_, _, wide, tall] = over;
+            let raised = |i: i32, j: i32| {
+                let on = (0..wide as i32).contains(&i) && (0..tall as i32).contains(&j);
+                on.then(|| pixel(over, i as u32, j as u32))
+                    .filter(|colour| colour[3] > 25)
             };
-            let point = |i: f32, j: f32, grown: f32| {
-                self.point(side, i / wide * 2. - 1., j / tall * 2. - 1., grown)
-            };
-            let [right, down, out] = WAYS[side];
+            let mut sides = self.sheets(side, under, false, |i, j| {
+                // The body is never seen through, nor under a solid block.
+                let [red, green, blue, _] = pixel(under, i, j);
+                let hidden = raised(i as i32, j as i32).is_some_and(|over| over[3] == 255);
+                (!hidden).then_some([red, green, blue, 255])
+            });
+            // One of its colours goes under all of the side, so that nothing
+            // behind it shows where pieces meet.
+            sides.sort_by_key(|sheet| std::cmp::Reverse(sheet.pieces.len()));
+            if let Some(most) = sides.first_mut() {
+                let ends = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)];
+                most.pieces = vec![ends.map(|(x, y)| self.point(side, x, y, false))];
+            }
+            limb.sides.extend(sides);
+            limb.tops
+                .extend(self.sheets(side, over, true, |i, j| raised(i as i32, j as i32)));
+            let [right, down, _] = WAYS[side];
             let back = |way: Point| way.map(|part| -part);
-            for (i, j) in
-                (0..wide as u32).flat_map(|i| (0..tall as u32).map(move |j| (i as f32, j as f32)))
-            {
-                if !on(i, j) {
+            // Each neighbour, which way it is, and the edge towards it.
+            let round = [
+                (-1, 0, back(right), [(0, 1), (0, 0)]),
+                (1, 0, right, [(1, 0), (1, 1)]),
+                (0, -1, back(down), [(0, 0), (1, 0)]),
+                (0, 1, down, [(1, 1), (0, 1)]),
+            ];
+            for (i, j) in (0..wide as i32).flat_map(|i| (0..tall as i32).map(move |j| (i, j))) {
+                let Some(colour) = raised(i, j) else {
                     continue;
-                }
-                let paint = Paint::Plain(skin.get_pixel((u + i) as u32, (v + j) as u32).0);
-                let mut add = |corners: [Point; 4], out: Point| {
-                    sides.push(Side {
-                        corners,
-                        out: self.way(out),
-                        paint: paint.clone(),
-                    });
                 };
-                let (ni, nj) = (i + 1., j + 1.);
-                let top = [(i, j), (ni, j), (ni, nj), (i, nj)].map(|(i, j)| point(i, j, by));
-                let foot = [(i, j), (ni, j), (ni, nj), (i, nj)].map(|(i, j)| point(i, j, 0.));
-                add(top, out);
-                if !on(i - 1., j) {
-                    add([foot[0], top[0], top[3], foot[3]], back(right));
-                }
-                if !on(ni, j) {
-                    add([top[1], foot[1], foot[2], top[2]], right);
-                }
-                if !on(i, j - 1.) {
-                    add([foot[0], foot[1], top[1], top[0]], back(down));
-                }
-                if !on(i, nj) {
-                    add([top[3], top[2], foot[2], foot[3]], down);
+                for (x, y, out, edge) in round {
+                    if self.grown[side] == 0. || raised(i + x, j + y).is_some() {
+                        continue;
+                    }
+                    let [from, to] = edge.map(|(x, y)| {
+                        let (x, y) = ((i + x) as f32 / wide, (j + y) as f32 / tall);
+                        [false, true].map(|outer| self.point(side, x, y, outer))
+                    });
+                    limb.walls.push(Wall {
+                        sheet: Sheet {
+                            out: self.way(out),
+                            colour,
+                            pieces: vec![[from[0], to[0], to[1], from[1]]],
+                        },
+                        side: (self.point(side, 0., 0., false), self.way(WAYS[side][2])),
+                    });
                 }
             }
         }
+        limb
     }
 }
 
 impl Dressed {
-    pub fn new(skin: RgbaImage, slim: bool) -> Dressed {
+    pub fn new(skin: &RgbaImage, slim: bool, cape: Option<&RgbaImage>) -> Dressed {
         let arm = if slim { 3. } else { 4. };
-        let across = 4. + arm / 2.;
-        let joint = |x: f32, side: f32| {
-            Some(Joint {
+        // The outer layer stands out as much, but for the sides named.
+        let grown = |by: f32, none: &[usize]| {
+            std::array::from_fn(|side| if none.contains(&side) { 0. } else { by })
+        };
+        let solid = |least: Point, most: Point, grown| Solid {
+            least,
+            most,
+            grown,
+            joint: None,
+        };
+        let hung = |x: f32, side: f32, solid: Solid| Solid {
+            joint: Some(Joint {
                 at: [x, 22., 0.],
                 back: 0.,
                 side,
-            })
+            }),
+            ..solid
         };
-        // The middle, the size, where it is on the picture and its outer
-        // layer, its joint, and how far that layer stands out.
-        let parts = [
-            (
-                [-2., 6., 0.],
-                [4., 12., 4.],
-                [0., 16.],
-                [0., 32.],
-                None,
-                0.42,
-            ),
-            (
-                [2., 6., 0.],
-                [4., 12., 4.],
-                [16., 48.],
-                [0., 48.],
-                None,
-                0.4,
-            ),
-            (
-                [0., 18., 0.],
-                [8., 12., 4.],
-                [16., 16.],
-                [16., 32.],
-                None,
-                0.5,
-            ),
-            (
-                [-across, 18., 0.],
-                [arm, 12., 4.],
-                [40., 16.],
-                [40., 32.],
-                joint(-5., -0.05),
-                0.46,
-            ),
-            (
-                [across, 18., 0.],
-                [arm, 12., 4.],
-                [32., 48.],
-                [48., 48.],
-                joint(5., 0.05),
-                0.46,
-            ),
-            ([0., 28., 0.], [8., 8., 8.], [0., 0.], [32., 0.], None, 0.75),
+        let leg = [
+            solid([-4., 0., -2.], [0., 12., 2.], grown(0.42, &[3, 4])),
+            solid([0., 0., -2.], [4., 12., 2.], grown(0.42, &[2, 4])),
         ];
-        let mut sides = Vec::new();
-        for (middle, size, inner, outer, joint, by) in parts {
-            let solid = Solid {
-                middle,
-                size,
-                joint,
-            };
-            sides.extend(solid.sides(opened(inner, size), Paint::Skin));
-            solid.raised(&skin, opened(outer, size), by, &mut sides);
-        }
+        let arms = [
+            solid([-4. - arm, 12., -2.], [-4., 24., 2.], grown(0.46, &[3, 4])),
+            solid([4., 12., -2.], [4. + arm, 24., 2.], grown(0.46, &[2, 4])),
+        ];
+        let [left, right] = arms;
+        let body = solid([-4., 12., -2.], [4., 24., 2.], grown(0.5, &[2, 3, 4, 5]));
+        let head = solid([-4., 24., -4.], [4., 32., 4.], grown(0.75, &[5]));
         Dressed {
-            skin,
-            sides,
-            rooms: Mutex::default(),
+            head: head.limb(skin, [0., 0.], [32., 0.]),
+            body: body.limb(skin, [16., 16.], [16., 32.]),
+            arms: [
+                hung(-5., -0.05, left).limb(skin, [40., 16.], [40., 32.]),
+                hung(5., 0.05, right).limb(skin, [32., 48.], [48., 48.]),
+            ],
+            legs: [
+                leg[0].limb(skin, [0., 16.], [0., 32.]),
+                leg[1].limb(skin, [16., 48.], [0., 48.]),
+            ],
+            cape: cape.map(|cape| {
+                let solid = solid([-5., 8., -3.65], [5., 24., -2.65], [0.; 6]);
+                let mut parts = opened([0., 0.], solid.size());
+                // Its outside is behind.
+                parts.swap(0, 1);
+                let sides = parts.into_iter().enumerate().flat_map(|(side, part)| {
+                    solid.sheets(side, part, false, |i, j| {
+                        let at = (part[0] as u32 + i, part[1] as u32 + j);
+                        Some(cape.get_pixel(at.0, at.1).0).filter(|colour| colour[3] >= 25)
+                    })
+                });
+                Limb {
+                    sides: sides.collect(),
+                    ..Limb::default()
+                }
+            }),
         }
     }
 
-    /// The figure in `wide` by `tall` pixels, as Skaera takes pictures: blue
-    /// first.
-    pub fn draw(&self, cape: Option<&RgbaImage>, pose: Pose, wide: u32, tall: u32) -> RgbaImage {
-        let mut hanging = Vec::new();
-        if cape.is_some() {
-            let solid = Solid {
-                middle: [0., 16., -3.15],
-                size: [10., 16., 1.],
-                joint: Some(Joint {
-                    at: [0., 24., -2.65],
-                    back: pose.lift,
-                    side: pose.roll,
-                }),
-            };
-            // Its outside is behind.
-            let [out, inner, ..] = opened([0., 0.], solid.size);
-            let mut parts = opened([0., 0.], solid.size);
-            (parts[0], parts[1]) = (inner, out);
-            hanging.extend(solid.sides(parts, Paint::Cape));
+    /// Everything seen of it in `wide` by `tall`, the farthest first: pieces
+    /// of one colour at a time.
+    pub fn show(&self, pose: Pose, wide: f32, tall: f32, mut piece: impl FnMut(Colour, &[Piece])) {
+        let view = View::new(pose, wide, tall);
+        let hung = View {
+            hangs: Some(Joint {
+                at: NECK,
+                back: pose.lift,
+                side: pose.roll,
+            }),
+            ..view
+        };
+        // Where it's looked at from says what's nearer at each joint.
+        let [x, y, z] = view.from;
+        let ([left, right], [one, other]) = (&self.arms, &self.legs);
+        let legs = if x > 0. { [one, other] } else { [other, one] };
+        let mut order: Vec<(&Limb, &View)> = Vec::with_capacity(8);
+        let mut add = |now: bool, limb| order.extend(now.then_some((limb, &view)));
+        add(y <= 24., &self.head);
+        add(x >= -4., left);
+        add(x <= 4., right);
+        add(y <= 12., &self.body);
+        for leg in legs {
+            add(true, leg);
         }
-        let finer = if pose.quick { QUICK } else { FINER };
-        let view = View::new(pose, wide, tall, finer);
-        let seen: Vec<_> = self
-            .sides
-            .iter()
-            .chain(&hanging)
-            .filter_map(|side| view.see(side))
-            .collect();
-        // Only what the figure covers is worked out finer.
-        let ends = seen.iter().flat_map(|side| side.corners.map(|at| at[0]));
-        let (least, most) = ends.fold((f32::MAX, 0f32), |(least, most), x| {
-            (least.min(x), most.max(x))
-        });
-        let left = (least.max(0.) as usize / finer).min(wide as usize);
-        let right = (most.max(0.) as usize / finer + 1).clamp(left, wide as usize);
-        let mut picture = RgbaImage::new(wide, tall);
-        let rows = (tall as usize).div_ceil(AT_ONCE).max(1);
-        std::thread::scope(|scope| {
-            let mut parts = picture.chunks_mut(rows * wide as usize * 4).enumerate();
-            let (seen, view) = (&seen, &view);
-            let work = move |(at, part): (usize, &mut [u8])| {
-                let rooms = || self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
-                let room = rooms().pop().unwrap_or_default();
-                let count = part.len() / (wide as usize * 4);
-                let mut band = Band::new(at * rows, count, left..right, finer, room);
-                band.fill(view, seen, &self.skin, cape, wide as usize, part);
-                rooms().push((band.near, band.colours));
+        add(y > 12., &self.body);
+        add(x < -4., left);
+        add(x > 4., right);
+        add(y > 24., &self.head);
+        if let Some(cape) = &self.cape {
+            // Behind all of it, but for the head above it.
+            let at = match (z <= NECK[2], y > 24.) {
+                (false, true) => 0,
+                (false, false) => 1,
+                (true, true) => order.len() - 1,
+                (true, false) => order.len(),
             };
-            // One of them here.
-            let first = parts.next();
-            for part in parts {
-                scope.spawn(move || work(part));
+            order.insert(at, (cape, &hung));
+        }
+        let mut pieces = Vec::new();
+        for (limb, view) in order {
+            limb.show(view, &mut pieces, &mut piece);
+        }
+    }
+
+    /// A picture of it, `wide` by `tall`.
+    pub fn draw(&self, pose: Pose, wide: u32, tall: u32) -> RgbaImage {
+        let (w, h) = (
+            (wide as usize * FINER) as u32,
+            (tall as usize * FINER) as u32,
+        );
+        let mut fine = RgbaImage::new(w, h);
+        self.show(pose, w as f32, h as f32, |colour, pieces| {
+            for piece in pieces {
+                fill(&mut fine, piece, colour);
             }
-            first.into_iter().for_each(work);
         });
-        picture
+        let most = (FINER * FINER) as u32;
+        RgbaImage::from_fn(wide, tall, |x, y| {
+            let mut sum = [0u32; 4];
+            for (i, j) in (0..FINER as u32).flat_map(|i| (0..FINER as u32).map(move |j| (i, j))) {
+                let part = fine.get_pixel(x * FINER as u32 + i, y * FINER as u32 + j).0;
+                let clear = u32::from(part[3]);
+                for (sum, part) in sum.iter_mut().zip([part[0], part[1], part[2], 1]) {
+                    *sum += u32::from(part) * clear;
+                }
+            }
+            let clear = sum[3].max(1);
+            let part = |at: usize| ((sum[at] + clear / 2) / clear) as u8;
+            Rgba([part(0), part(1), part(2), (sum[3] / most) as u8])
+        })
+    }
+}
+
+impl Limb {
+    fn show(&self, view: &View, pieces: &mut Vec<Piece>, piece: &mut impl FnMut(Colour, &[Piece])) {
+        let mut sheets = |sheets: &[Sheet], piece: &mut dyn FnMut(Colour, &[Piece])| {
+            for sheet in sheets {
+                if let Some(light) = view.light(sheet.pieces[0][0], sheet.out) {
+                    pieces.clear();
+                    let placed = sheet.pieces.iter();
+                    pieces.extend(placed.map(|corners| corners.map(|at| view.place(at).0)));
+                    piece(lit(sheet.colour, light), pieces);
+                }
+            }
+        };
+        // Beside a hole on the far side, then the box, then beside those on
+        // the near one: nothing that stands out hides the tops.
+        let mut walls: Vec<_> = self
+            .walls
+            .iter()
+            .filter_map(|wall| {
+                let corners = wall.sheet.pieces[0];
+                let light = view.light(corners[0], wall.sheet.out)?;
+                let near = view.light(wall.side.0, wall.side.1).is_some();
+                let placed = corners.map(|at| view.place(at));
+                let how_near: f32 = placed.iter().map(|(_, near)| near).sum();
+                Some((
+                    near,
+                    how_near,
+                    lit(wall.sheet.colour, light),
+                    placed.map(|(at, _)| at),
+                ))
+            })
+            .collect();
+        walls.sort_unstable_by(|a, b| {
+            (a.0, a.1)
+                .partial_cmp(&(b.0, b.1))
+                .unwrap_or(Ordering::Equal)
+        });
+        let half = walls.partition_point(|wall| !wall.0);
+        let (far, near) = walls.split_at(half);
+        for (_, _, colour, corners) in far {
+            piece(*colour, &[*corners]);
+        }
+        sheets(&self.sides, piece);
+        for (_, _, colour, corners) in near {
+            piece(*colour, &[*corners]);
+        }
+        sheets(&self.tops, piece);
+    }
+}
+
+fn lit([red, green, blue, clear]: Colour, light: f32) -> Colour {
+    let part = |part: u8| (f32::from(part) * light).min(255.) as u8;
+    [part(red), part(green), part(blue), clear]
+}
+
+/// Fills a piece of a picture.
+fn fill(picture: &mut RgbaImage, piece: &Piece, colour: Colour) {
+    let most = |k: usize| piece.iter().map(|at| at[k]).fold(f32::MIN, f32::max);
+    let least = |k: usize| piece.iter().map(|at| at[k]).fold(f32::MAX, f32::min);
+    let rows = (least(1) - 0.5).ceil().max(0.)..(most(1) - 0.5).ceil().min(picture.height() as f32);
+    for y in rows.start as u32..rows.end.max(0.) as u32 {
+        let down = y as f32 + 0.5;
+        // Where the row goes in and out of it.
+        let (mut from, mut to) = (f32::MAX, f32::MIN);
+        for at in 0..4 {
+            let ([px, py], [qx, qy]) = (piece[at], piece[(at + 1) % 4]);
+            if (py <= down) != (qy <= down) {
+                let x = px + (qx - px) * (down - py) / (qy - py);
+                (from, to) = (from.min(x), to.max(x));
+            }
+        }
+        let from = (from - 0.5).ceil().max(0.) as u32;
+        for x in from..(to - 0.5).ceil().clamp(0., picture.width() as f32) as u32 {
+            image::Pixel::blend(picture.get_pixel_mut(x, y), &Rgba(colour));
+        }
     }
 }
 
 /// How the world falls on the picture.
+#[derive(Clone, Copy)]
 struct View {
-    pose: Pose,
     /// Pixels to a unit, at the figure's middle.
     unit: f32,
     middle: [f32; 2],
     /// The sine and cosine of each.
     yaw: (f32, f32),
     pitch: (f32, f32),
+    /// Where it's looked at from, beside the figure.
+    from: Point,
+    /// What all of it hangs from, for a cape.
+    hangs: Option<Joint>,
 }
 
 /// How far away it's looked at from.
 const AWAY: f32 = 90.;
 
-struct Seen<'a> {
-    /// Across, down, and one over how far away.
-    corners: [Point; 4],
-    light: f32,
-    paint: &'a Paint,
-}
-
 impl View {
-    fn new(pose: Pose, wide: u32, tall: u32, finer: usize) -> View {
-        let (wide, tall) = (
-            (wide as usize * finer) as f32,
-            (tall as usize * finer) as f32,
-        );
+    fn new(pose: Pose, wide: f32, tall: f32) -> View {
+        let (yaw, pitch) = (pose.yaw.sin_cos(), pose.pitch.sin_cos());
         View {
-            pose,
             unit: (tall / pose.tall).min(wide / pose.wide) / 2.,
             middle: [wide / 2., tall / 2.],
-            yaw: pose.yaw.sin_cos(),
-            pitch: pose.pitch.sin_cos(),
+            yaw,
+            pitch,
+            from: [
+                -AWAY * pitch.1 * yaw.0,
+                16. + AWAY * pitch.0,
+                AWAY * pitch.1 * yaw.1,
+            ],
+            hangs: None,
         }
     }
 
@@ -450,280 +611,80 @@ impl View {
         [x, y * cos - z * sin, y * sin + z * cos]
     }
 
-    fn see<'a>(&self, side: &'a Side) -> Option<Seen<'a>> {
-        let out = self.turn(side.out);
-        let turned = side.corners.map(|[x, y, z]| self.turn([x, y - 16., z]));
-        let [x, y, z] = turned[0];
-        // Facing away.
-        if out[0] * -x + out[1] * -y + out[2] * (AWAY - z) <= 0. {
-            return None;
-        }
-        let light = 0.6 + 0.5 * (out[0] * -0.38 + out[1] * 0.57 + out[2] * 0.73).max(0.);
-        Some(Seen {
-            corners: turned.map(|[x, y, z]| {
-                let near = AWAY / (AWAY - z);
-                [
-                    self.middle[0] + x * near * self.unit,
-                    self.middle[1] - y * near * self.unit,
-                    near,
-                ]
-            }),
-            light: light.min(1.06),
-            paint: &side.paint,
-        })
+    /// Where a point is in the picture, and how near.
+    fn place(&self, at: Point) -> ([f32; 2], f32) {
+        let [x, y, z] = self.hangs.map_or(at, |joint| joint.place(at));
+        let [x, y, z] = self.turn([x, y - 16., z]);
+        let near = AWAY / (AWAY - z);
+        let at = [
+            self.middle[0] + x * near * self.unit,
+            self.middle[1] - y * near * self.unit,
+        ];
+        (at, near)
     }
 
-    /// Where in the picture the shadow can be, across and down.
-    fn ground(&self) -> [Range<f32>; 2] {
-        let mut ends = [f32::MAX..f32::MIN, f32::MAX..f32::MIN];
-        // A box round it: `shade` reaches 13 to its sides and 10 before it.
-        for (x, z) in [(-13., -10.), (13., -10.), (13., 10.), (-13., 10.)] {
-            let [x, y, z] = self.turn([x, -16.05, z]);
-            let near = AWAY / (AWAY - z);
-            let at = [
-                self.middle[0] + x * near * self.unit,
-                self.middle[1] - y * near * self.unit,
-            ];
-            for (end, at) in ends.iter_mut().zip(at) {
-                *end = end.start.min(at)..end.end.max(at);
-            }
-        }
-        ends
+    /// How much light falls on a side, if it's seen from its front.
+    fn light(&self, at: Point, out: Point) -> Option<f32> {
+        let (at, out) = match self.hangs {
+            Some(joint) => (joint.place(at), joint.turn(out)),
+            None => (at, out),
+        };
+        let seen: f32 = (0..3).map(|k| out[k] * (self.from[k] - at[k])).sum();
+        let [x, y, z] = self.turn(out);
+        let light = 0.6 + 0.5 * (x * -0.38 + y * 0.57 + z * 0.73).max(0.);
+        (seen > 0.).then_some(light.min(1.06))
     }
+}
 
-    /// How dark the ground is under a point of the picture.
+/// The shadow under a figure shown in `wide` by `tall`: a small picture of it,
+/// to be stretched over this much of it, across and down.
+pub fn shadow(pose: Pose, wide: f32, tall: f32) -> Option<(RgbaImage, [Range<f32>; 2])> {
+    let view = View::new(pose, wide, tall);
+    let strength = 0.5 * ((pose.pitch + 0.02) * 8.).min(1.);
+    if strength <= 0. {
+        return None;
+    }
+    let mut ends = [f32::MAX..f32::MIN, f32::MAX..f32::MIN];
+    // A box round it: it reaches 13 to its sides and 10 before it.
+    for (x, z) in [(-13., -10.), (13., -10.), (13., 10.), (-13., 10.)] {
+        let (at, _) = view.place([x, -0.05, z]);
+        for (end, at) in ends.iter_mut().zip(at) {
+            *end = end.start.min(at)..end.end.max(at);
+        }
+    }
+    let [across, down] = &ends;
+    const SIZE: (u32, u32) = (48, 24);
+    let picture = RgbaImage::from_fn(SIZE.0, SIZE.1, |x, y| {
+        let part = |at: u32, of: u32, on: &Range<f32>| {
+            on.start + (on.end - on.start) * (at as f32 + 0.5) / of as f32
+        };
+        let dark = strength * view.shade(part(x, SIZE.0, across), part(y, SIZE.1, down));
+        Rgba([0, 0, 0, (dark * 255.).round() as u8])
+    });
+    Some((picture, ends))
+}
+
+impl View {
+    /// How much of the shadow is under a point of the picture, up to 1.
     fn shade(&self, x: f32, y: f32) -> f32 {
-        let (sin, cos) = self.pitch;
-        let strength = 0.5 * ((self.pose.pitch + 0.02) * 8.).min(1.);
-        if strength <= 0. {
-            return 0.;
-        }
         // Along the look, from the eye down to the ground 16 below the middle.
+        let (sin, cos) = self.pitch;
         let look = [
             (x - self.middle[0]) / self.unit,
             (self.middle[1] - y) / self.unit,
             -AWAY,
         ];
         let down = look[1] * cos + look[2] * sin;
-        let eye = AWAY * sin;
-        let along = (-16.05 - eye) / down;
+        let along = (-16.05 - AWAY * sin) / down;
         if down >= 0. || along <= 0. {
             return 0.;
         }
-        let ground_x = look[0] * along;
-        let ground_z = AWAY * cos + (look[2] * cos - look[1] * sin) * along;
+        let across = look[0] * along;
+        let ahead = AWAY * cos + (look[2] * cos - look[1] * sin) * along;
         let (sin, cos) = self.yaw;
-        let (x, z) = (
-            ground_x * cos - ground_z * sin,
-            ground_z * cos + ground_x * sin,
-        );
+        let (x, z) = (across * cos - ahead * sin, ahead * cos + across * sin);
         let far = (x / 13.).hypot(z / 10.);
-        if far >= 1. {
-            return 0.;
-        }
-        strength * (1. - far).powf(1.6)
-    }
-}
-
-/// Some rows of the picture, worked out by themselves.
-struct Band {
-    finer: usize,
-    first: usize,
-    rows: usize,
-    left: usize,
-    wide: usize,
-    near: Vec<f32>,
-    colours: Vec<[u8; 4]>,
-}
-
-impl Band {
-    fn new(
-        first: usize,
-        rows: usize,
-        across: Range<usize>,
-        finer: usize,
-        (mut near, mut colours): Room,
-    ) -> Band {
-        let (first, rows) = (first * finer, rows * finer);
-        let (left, wide) = (across.start * finer, across.len() * finer);
-        near.clear();
-        near.resize(rows * wide, 0.);
-        colours.clear();
-        colours.resize(rows * wide, [0; 4]);
-        Band {
-            finer,
-            first,
-            rows,
-            left,
-            wide,
-            near,
-            colours,
-        }
-    }
-
-    fn fill(
-        &mut self,
-        view: &View,
-        seen: &[Seen],
-        skin: &RgbaImage,
-        cape: Option<&RgbaImage>,
-        across: usize,
-        out: &mut [u8],
-    ) {
-        for side in seen {
-            // Where in the picture each corner is, from 0 to 1.
-            const ENDS: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-            for three in [[0, 1, 2], [0, 2, 3]] {
-                let corners = three.map(|at| side.corners[at]);
-                let ends = three.map(|at| ENDS[at]);
-                self.triangle(corners, ends, |at| {
-                    let (picture, [u, v, w, h]) = match side.paint {
-                        Paint::Plain(colour) => return Some((*colour, side.light)),
-                        Paint::Skin(part) => (skin, *part),
-                        Paint::Cape(part) => (cape?, *part),
-                    };
-                    let x = (u + (at[0] * w).clamp(0., w - 0.01)) as u32;
-                    let y = (v + (at[1] * h).clamp(0., h - 0.01)) as u32;
-                    let mut colour = picture.get_pixel(x, y).0;
-                    match side.paint {
-                        // The body is never seen through.
-                        Paint::Skin(_) => colour[3] = 255,
-                        _ if colour[3] < 25 => return None,
-                        _ => {}
-                    }
-                    Some((colour, side.light))
-                });
-            }
-        }
-        let finer = self.finer;
-        let half = |at: usize| at as f32 + finer as f32 / 2.;
-        let whole = (finer * finer * 255) as u32;
-        let (figure, ground) = (self.left..self.left + self.wide, view.ground());
-        for (row, pixels) in out.chunks_exact_mut(across * 4).enumerate() {
-            let y = row * finer;
-            let down = half(self.first + y);
-            // Only where the figure or its shadow is.
-            let shaded = match view.pose.shadow && ground[1].contains(&down) {
-                true => ground[0].clone(),
-                false => 0. ..0.,
-            };
-            let from = figure.start.min(match shaded.is_empty() {
-                true => usize::MAX,
-                false => shaded.start.max(0.) as usize,
-            });
-            let to = figure.end.max(shaded.end.max(0.) as usize + 1);
-            let some = from / finer..to.div_ceil(finer).min(across);
-            let pixels = &mut pixels.as_chunks_mut::<4>().0[some.clone()];
-            for (at, pixel) in some.zip(pixels) {
-                let x = at * finer;
-                let mut sum = [0u32; 4];
-                if figure.contains(&x) {
-                    let at = y * self.wide + x - self.left;
-                    if finer == 1 && self.colours[at][3] == 255 {
-                        let [red, green, blue, _] = self.colours[at];
-                        *pixel = [blue, green, red, 255];
-                        continue;
-                    }
-                    for row in 0..finer {
-                        for colour in &self.colours[at + row * self.wide..][..finer] {
-                            let clear = u32::from(colour[3]);
-                            for (sum, part) in sum.iter_mut().zip(&colour[..3]) {
-                                *sum += u32::from(*part) * clear;
-                            }
-                            sum[3] += clear;
-                        }
-                    }
-                }
-                // Most of it is whole.
-                if sum[3] == whole {
-                    let part = |at: usize| ((sum[at] + whole / 2) / whole) as u8;
-                    *pixel = [part(2), part(1), part(0), 255];
-                    continue;
-                }
-                let most = whole as f32;
-                let cover = sum[3] as f32 / most;
-                let shade = match shaded.contains(&half(x)) {
-                    true => view.shade(half(x), down) * (1. - cover),
-                    false => 0.,
-                };
-                let all = cover + shade;
-                if all <= 0. {
-                    continue;
-                }
-                // The shadow is black, so it only thins the colour.
-                let part = |at: usize| (sum[at] as f32 / most / all).round() as u8;
-                *pixel = [part(2), part(1), part(0), (all * 255.).round() as u8];
-            }
-        }
-    }
-
-    fn triangle(
-        &mut self,
-        corners: [Point; 3],
-        ends: [[f32; 2]; 3],
-        paint: impl Fn([f32; 2]) -> Option<([u8; 4], f32)>,
-    ) {
-        let [a, b, c] = corners;
-        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        if area.abs() < 1e-6 {
-            return;
-        }
-        let least = |k: usize| a[k].min(b[k]).min(c[k]);
-        let most = |k: usize| a[k].max(b[k]).max(c[k]);
-        let top = (least(1) - 0.5).ceil().max(self.first as f32) as usize;
-        let bottom = (most(1) + 0.5).floor().max(0.) as usize;
-        let (from, to) = (self.left as f32, (self.left + self.wide) as f32);
-        let (from, to) = (least(0).max(from), most(0).min(to));
-        // How much of each corner is in a point: so much more with each step
-        // across.
-        let edges = [(b, c), (c, a), (a, b)];
-        let steps = edges.map(|(p, q)| (p[1] - q[1]) / area);
-        for y in top..bottom.min(self.first + self.rows) {
-            let py = y as f32 + 0.5;
-            let starts =
-                edges.map(|(p, q)| ((q[0] - p[0]) * (py - p[1]) + (q[1] - p[1]) * p[0]) / area);
-            // Where the row goes in and out, a hair over, so that no gap
-            // shows between two.
-            let (mut left, mut right) = (from, to);
-            for (start, step) in starts.into_iter().zip(steps) {
-                let edge = (-1e-4 - start) / step;
-                if step > 0. {
-                    left = left.max(edge);
-                } else if step < 0. {
-                    right = right.min(edge);
-                } else if start < -1e-4 {
-                    right = left - 1.;
-                }
-            }
-            let left = (left - 0.5).ceil().max(0.) as usize;
-            let right = (right + 0.5).floor().max(0.) as usize;
-            for x in left..right.min(self.left + self.wide) {
-                let px = x as f32 + 0.5;
-                let parts: [f32; 3] = std::array::from_fn(|k| starts[k] + steps[k] * px);
-                let near: f32 = (0..3).map(|k| parts[k] * corners[k][2]).sum();
-                let at = (y - self.first) * self.wide + x - self.left;
-                if near <= self.near[at] {
-                    continue;
-                }
-                let end = std::array::from_fn(|way| {
-                    let each = (0..3).map(|k| parts[k] * corners[k][2] * ends[k][way]);
-                    each.sum::<f32>() / near
-                });
-                let Some((mut colour, light)) = paint(end) else {
-                    continue;
-                };
-                for part in &mut colour[..3] {
-                    *part = (f32::from(*part) * light).min(255.) as u8;
-                }
-                if colour[3] < 255 {
-                    let mut under = Rgba(self.colours[at]);
-                    image::Pixel::blend(&mut under, &Rgba(colour));
-                    colour = under.0;
-                }
-                self.near[at] = near;
-                self.colours[at] = colour;
-            }
-        }
+        (1. - far).max(0.).powf(1.6)
     }
 }
 
@@ -764,8 +725,6 @@ impl Turning {
             roll: self.roll,
             tall: 21.,
             wide: 13.5,
-            shadow: true,
-            quick: false,
         }
     }
 
@@ -878,19 +837,19 @@ mod tests {
             wide: 13.5,
             ..Pose::small()
         };
-        let drawn = Dressed::new(skin(), false).draw(None, pose, 100, 160);
+        let drawn = Dressed::new(&skin(), false, None).draw(pose, 100, 160);
         // The head's middle: 12 above the figure's.
         drawn.get_pixel(50, 80 - 46).0
     }
 
     #[test]
     fn its_face_is_in_front() {
-        let [blue, green, red, alpha] = face_of(0.);
+        let [red, green, blue, alpha] = face_of(0.);
         assert!(
             red > 200 && green == 0 && blue == 0 && alpha == 255,
             "{red}"
         );
-        let [blue, _, red, _] = face_of(PI);
+        let [red, _, blue, _] = face_of(PI);
         assert!(blue > 100 && red == 0);
     }
 
@@ -902,7 +861,7 @@ mod tests {
                 yaw,
                 ..Pose::small()
             };
-            let drawn = Dressed::new(skin(), true).draw(Some(&cape), pose, 100, 160);
+            let drawn = Dressed::new(&skin(), true, Some(&cape)).draw(pose, 100, 160);
             drawn
                 .pixels()
                 .filter(|pixel| pixel.0[0] > 60 && pixel.0[2] > 60)

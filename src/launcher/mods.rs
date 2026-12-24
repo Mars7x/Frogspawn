@@ -2,7 +2,7 @@
 //! and the pages to find more on.
 
 use super::home::{WIDEST, bold_title, small};
-use super::{Launcher, Open, Page, column, page_room, still};
+use super::{Launcher, Open, Page, column, page_room};
 use crate::finds::{About, Newer, Outcome, Results, Task};
 use crate::holds::{Change, Holds};
 use crate::work::{Ask, Stopped, Wanted};
@@ -413,6 +413,34 @@ impl Launcher {
         let (side, width) = page_room(room, WIDEST);
         let phone = room < 550.;
         let title = of.map_or("Mod packs".to_owned(), |one| format!("Add to {}", one.name));
+        let (same, one) = (self.same(&self.browse_scroll, style), of.cloned());
+        let inside = Self::still(cx, "browse-still", same, move |launcher, style, _, cx| {
+            launcher.browse_inside(one.as_ref(), width, phone, style, cx)
+        });
+        NavigationPage::new("browse", title.clone())
+            .header(self.back_header("browse-header", style, cx).title(
+                skaera::widgets::navigation::page_title("browse-title", title, style),
+            ))
+            .background(style.main)
+            .scroll(&self.browse_scroll.0)
+            .content(column(
+                "browse",
+                &self.browse_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
+    }
+
+    fn browse_inside(
+        &self,
+        of: Option<&Installation>,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let search = SearchEntry::new("search-modrinth", self.words.clone()).build(style, cx);
         let kinds = of.map(|one| {
             let sort = self.finds.sort;
@@ -474,32 +502,15 @@ impl Launcher {
             div().flex().flex_wrap().gap(px(space::S)).children(each)
         });
         let results = self.results(of, width, phone, style, cx);
-        let inside = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(space::L))
             .child(search)
             .children(kinds)
             .children(abouts)
-            .child(results);
-        NavigationPage::new("browse", title.clone())
-            .header(self.back_header("browse-header", style, cx).title(
-                skaera::widgets::navigation::page_title("browse-title", title, style),
-            ))
-            .background(style.main)
-            .scroll(&self.browse_scroll.0)
-            .content(column(
-                "browse",
-                &self.browse_scroll,
-                side,
-                width,
-                still(
-                    "browse-still",
-                    self.same(&self.browse_scroll, style),
-                    inside,
-                ),
-                style,
-            ))
+            .child(results)
+            .into_any_element()
     }
 
     fn results(
@@ -1116,27 +1127,64 @@ impl Launcher {
     ) -> NavigationPage {
         let (side, width) = page_room(room, 640.);
         let phone = room < 550.;
-        let there = of.and_then(|one| self.has(&one.id, key)).cloned();
-        let file = key.starts_with("file:");
-        if !file && !self.abouts.contains_key(key) {
+        if !key.starts_with("file:") && !self.abouts.contains_key(key) {
             self.abouts.insert(key.to_owned(), None);
             self.ask(Ask::About(key.to_owned()));
         }
-        let about = self.abouts.get(key).and_then(Option::as_ref);
-        let about = about.and_then(|about| about.as_ref().ok()).cloned();
-        let hit = match &self.finds.results {
-            Some(Ok(results)) => {
-                let mut all = results.found.hits.iter().chain(&results.others);
-                all.find(|hit| hit.id == key).cloned()
-            }
-            _ => None,
-        };
-        let name = there
-            .as_ref()
-            .map(|added| added.name.clone())
-            .or(about.as_ref().map(|about| about.project.title.clone()))
-            .or(hit.as_ref().map(|hit| hit.title.clone()))
-            .unwrap_or_default();
+        let same = self.same(&self.spot_scroll, style);
+        let (one, which) = (of.cloned(), key.to_owned());
+        let inside = Self::still(cx, "project-still", same, move |launcher, style, _, cx| {
+            launcher.project_inside(one.as_ref(), &which, width, phone, style, cx)
+        });
+        let name = self.project_name(of, key);
+        NavigationPage::new(format!("project-{key}"), name)
+            .header(self.back_header("project-header", style, cx))
+            .background(style.main)
+            .scroll(&self.spot_scroll.0)
+            .content(column(
+                "project",
+                &self.spot_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
+    }
+
+    /// What Modrinth says about one, once it has.
+    fn about_of(&self, key: &str) -> Option<&About> {
+        self.abouts.get(key)?.as_ref()?.as_ref().ok()
+    }
+
+    /// It among what was found.
+    fn hit_of(&self, key: &str) -> Option<&Hit> {
+        let results = self.finds.results.as_ref()?.as_ref().ok()?;
+        let mut all = results.found.hits.iter().chain(&results.others);
+        all.find(|hit| hit.id == key)
+    }
+
+    fn project_name(&self, of: Option<&Installation>, key: &str) -> String {
+        let there = of.and_then(|one| self.has(&one.id, key));
+        there
+            .map(|added| &added.name)
+            .or_else(|| Some(&self.about_of(key)?.project.title))
+            .or_else(|| Some(&self.hit_of(key)?.title))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn project_inside(
+        &self,
+        of: Option<&Installation>,
+        key: &str,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let there = of.and_then(|one| self.has(&one.id, key)).cloned();
+        let (about, hit) = (self.about_of(key).cloned(), self.hit_of(key).cloned());
+        let name = self.project_name(of, key);
         let words = about
             .as_ref()
             .map(|about| about.project.description.clone())
@@ -1175,7 +1223,7 @@ impl Launcher {
                     })),
             )
             .children(action);
-        let inside = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(space::XL))
@@ -1187,19 +1235,8 @@ impl Launcher {
                     .text_color(style.muted)
                     .child("Modrinth can’t be reached, so there’s no more to show.")
             }))
-            .children(parts);
-        NavigationPage::new(format!("project-{key}"), name)
-            .header(self.back_header("project-header", style, cx))
-            .background(style.main)
-            .scroll(&self.spot_scroll.0)
-            .content(column(
-                "project",
-                &self.spot_scroll,
-                side,
-                width,
-                still("project-still", self.same(&self.spot_scroll, style), inside),
-                style,
-            ))
+            .children(parts)
+            .into_any_element()
     }
 
     /// Its first pictures.

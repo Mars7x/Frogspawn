@@ -57,9 +57,9 @@ use skaera::widgets::{
     Toast, ToastOverlay, Toasts, window,
 };
 use skaera::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, div, kept,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, div, kept, prelude::*,
+    px,
 };
 use skins::{Drawn, Figure};
 use std::collections::HashMap;
@@ -539,9 +539,28 @@ impl Launcher {
         }
     }
 
-    /// For [`still`], in what `scroll` scrolls.
+    /// For [`Launcher::still`], in what `scroll` scrolls.
     fn same(&self, scroll: &Scroller, style: &Style) -> Still {
         (self.heard, style.clone(), scroll.about())
+    }
+
+    /// A part of a page that `build` makes: only when it has to be, as it's
+    /// drawn from a recording while the page scrolls and it's the `same`.
+    fn still(
+        cx: &Context<Self>,
+        id: &'static str,
+        same: Still,
+        build: impl FnOnce(&mut Self, &Style, &mut Window, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> AnyElement {
+        let launcher = cx.entity();
+        let style = same.1.clone();
+        kept(id, same, move |window, cx| {
+            launcher.update(cx, |launcher, cx| build(launcher, &style, window, cx))
+        })
+        .fits()
+        .w_full()
+        .flex_none()
+        .into_any_element()
     }
 
     fn hear(&mut self, news: News, window: &mut Window, cx: &mut Context<Self>) {
@@ -1317,16 +1336,6 @@ fn page_room(room: f32, most: f32) -> (f32, f32) {
 /// its colours, and about where it had scrolled to, for lists that draw only
 /// what's near.
 type Still = (u64, Style, i32);
-
-/// `part` of a page: drawn from a recording while the page scrolls, for as
-/// long as it's the same.
-fn still(id: impl Into<ElementId>, same: Still, part: impl IntoElement + 'static) -> AnyElement {
-    kept(id, same, |_, _| part.into_any_element())
-        .fits()
-        .w_full()
-        .flex_none()
-        .into_any_element()
-}
 
 /// A page's content, scrolling as a whole, in a centred column. The page has
 /// the shadow under its header.

@@ -2,7 +2,7 @@
 //! others as cards under it.
 
 use super::worlds::Spot;
-use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room, still};
+use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
 use crate::blocks::block;
 use frogspawn_core::installation::Installation;
 use frogspawn_core::modrinth::Sort;
@@ -40,7 +40,7 @@ impl Launcher {
     ) -> NavigationPage {
         match page {
             Some(Page::Installation(id)) => match self.one(id).cloned() {
-                Some(one) => self.installation_page(&one, room, style, window, cx),
+                Some(one) => self.installation_page(&one, room, style, cx),
                 None => self.gone_page(style, cx),
             },
             Some(Page::Browse(id)) => {
@@ -92,6 +92,34 @@ impl Launcher {
         };
         let (side, width) = page_room(room, WIDEST);
         let phone = room < 550.;
+        let same = self.same(&self.home_scroll, style);
+        let inside = Self::still(
+            cx,
+            "home-still",
+            same,
+            move |launcher, style, window, cx| {
+                launcher.home_inside(first, width, phone, style, window, cx)
+            },
+        );
+        page.scroll(&self.home_scroll.0).content(column(
+            "home",
+            &self.home_scroll,
+            side,
+            width,
+            inside,
+            style,
+        ))
+    }
+
+    fn home_inside(
+        &self,
+        first: Installation,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let across = match phone {
             true => 1,
             false => ((width + GAP) / (CARD + GAP)).floor().max(1.) as usize,
@@ -189,17 +217,10 @@ impl Launcher {
         let cards = others
             .iter()
             .map(|one| self.card(one, card, phone, style, cx));
-        let inside = inside
+        inside
             .child(section(title, buttons))
-            .child(grid().children(cards));
-        page.scroll(&self.home_scroll.0).content(column(
-            "home",
-            &self.home_scroll,
-            side,
-            width,
-            still("home-still", self.same(&self.home_scroll, style), inside),
-            style,
-        ))
+            .child(grid().children(cards))
+            .into_any_element()
     }
 
     /// The world or server last played, large.
