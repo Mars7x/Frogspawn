@@ -482,7 +482,10 @@ impl Launcher {
     fn fail(&self, what: impl Into<SharedString>, why: impl ToString, cx: &mut Context<Self>) {
         let why = why.to_string();
         let full = why == Error::Full.to_string();
-        let mut toast = Toast::new(what).detail(why).failed().stays();
+        // Not as its detail: Skaera 2026.12.24 puts words outside a message
+        // that has one.
+        let words = format!("{}\n{why}", what.into());
+        let mut toast = Toast::new(words).failed().stays();
         // There's room to be made there.
         if full {
             toast = toast.action("storage", "Storage");

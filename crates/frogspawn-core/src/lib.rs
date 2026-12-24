@@ -69,7 +69,7 @@ pub enum Error {
     Offline,
     #[error("The download server answered with error {0}")]
     Server(u16),
-    #[error("A downloaded file was damaged")]
+    #[error("A file was damaged")]
     Damaged(String),
     #[error("The disk is full")]
     Full,
@@ -83,6 +83,12 @@ pub enum Error {
     NotFor(String),
     #[error("It isn’t a mod, a texture pack or a shader")]
     NotAMod,
+    #[error("There’s no world in it")]
+    NotAWorld,
+    #[error("A skin is a PNG picture, 64 by 64 dots")]
+    NotASkin,
+    #[error("A cape is a PNG picture, 64 by 32 dots")]
+    NotACape,
     #[error("It isn’t an installation that was sent")]
     NotAPack,
     #[error("This version’s files aren’t in a form Frogspawn knows")]

@@ -603,7 +603,7 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
         .filter_map(|name| name.strip_suffix("level.dat"))
         .filter(|top| top.is_empty() || top.ends_with('/'))
         .min_by_key(|top| top.len())
-        .ok_or_else(|| Error::Damaged("no world in it".to_owned()))?
+        .ok_or(Error::NotAWorld)?
         .to_owned();
     let world = to.join("world");
     std::fs::create_dir(&world)?;
