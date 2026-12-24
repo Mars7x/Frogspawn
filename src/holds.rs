@@ -3,9 +3,11 @@
 
 use crate::blocks::free;
 use crate::settings::Account;
+use frogspawn_core::fetch::Fetcher;
 use frogspawn_core::installation::{self, Installation};
 use frogspawn_core::mods::{self, Added, Before, Removed};
 use frogspawn_core::nbt::Value;
+use frogspawn_core::packs;
 use frogspawn_core::prepare::opens_worlds;
 use frogspawn_core::skins::Kind;
 use frogspawn_core::store::{Store, write};
@@ -61,11 +63,18 @@ pub enum Change {
     GoBack(String, Backup),
     Move(String, Installation),
     SaveAs(String, PathBuf),
+    /// Another just like it, with this name and block.
+    Copy(String, &'static str),
+    /// To a file for a friend, with its worlds or without.
+    Send(PathBuf, bool),
     AddServer(Server),
     RemoveServer(Server),
     AddFile(PathBuf),
     Turn(String, bool),
+    TurnOff(Vec<String>),
     RemoveMod(String),
+    /// None, but what waits for the last one hears it's done.
+    Nothing,
     /// The last change to its mods stays: no more way back.
     Keep,
     /// The game has closed: what was played since then is backed up.
@@ -92,6 +101,8 @@ pub enum Undo {
 pub enum Done {
     Quietly,
     Say(String),
+    /// Another installation is there.
+    Made(Installation),
     Deleted(String, Undo),
 }
 
@@ -128,6 +139,13 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             worlds::save_as(store, one, &world, &file)?;
             return Ok(Done::Say("Saved".to_owned()));
         }
+        Change::Copy(name, block) => {
+            return installation::copy(store, one, &name, block).map(Done::Made);
+        }
+        Change::Send(file, worlds) => {
+            packs::send(&Fetcher::default(), store, one, worlds, &file)?;
+            return Ok(Done::Say("Saved".to_owned()));
+        }
         Change::AddServer(server) => worlds::add_server(store, one, &server)?,
         Change::RemoveServer(server) => {
             let was = worlds::remove_server(store, one, &server.address)?;
@@ -136,6 +154,11 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
         }
         Change::AddFile(file) => mods::add_file(store, one, &file)?,
         Change::Turn(file, on) => mods::turn(store, one, &file, on)?,
+        Change::TurnOff(files) => {
+            for file in files {
+                mods::turn(store, one, &file, false)?;
+            }
+        }
         Change::RemoveMod(file) => {
             let all = mods::list(store, one);
             let named = all.into_iter().find(|added| added.file == file);
@@ -144,6 +167,7 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             let undo = Undo::Mods(one.clone(), removed);
             return Ok(Done::Deleted(format!("{name} removed"), undo));
         }
+        Change::Nothing => {}
         Change::Keep => mods::keep(store, one)?,
         Change::Played(since) => {
             let played = worlds::list(store, one)

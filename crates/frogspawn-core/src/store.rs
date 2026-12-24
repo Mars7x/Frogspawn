@@ -24,6 +24,11 @@ impl Store {
         self.root.join("settings.json")
     }
 
+    /// The keys and the mouse as last set in a game.
+    pub fn controls(&self) -> PathBuf {
+        self.root.join("controls.txt")
+    }
+
     /// Small copies of screenshots, by installation.
     pub fn previews(&self) -> PathBuf {
         self.root.join("previews")

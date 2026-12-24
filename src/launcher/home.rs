@@ -307,6 +307,9 @@ impl Launcher {
                 .build_with(style, ring);
             header = header.title(tabs);
         }
+        if let Some(downloads) = self.downloads_button(style, window, cx) {
+            header = header.end(downloads);
+        }
         page.header(header.end(self.main_menu(style, window, cx)))
     }
 
@@ -330,10 +333,13 @@ impl Launcher {
             .on_activate(Self::act(cx, |launcher, window, cx| {
                 launcher.show_dialog(Open::About, window, cx)
             }));
+        let settings = MenuItem::new("menu-settings", "Settings")
+            .shortcut("ctrl-,")
+            .on_activate(Self::act(cx, Self::show_settings));
         MenuButton::new("main-menu")
             .icon("open-menu")
             .label("Menu")
-            .menu(Menu::new().item(shortcuts).item(about))
+            .menu(Menu::new().item(shortcuts).item(about).item(settings))
             .focus_ring(&self.ring)
             .build(style, window, cx)
     }

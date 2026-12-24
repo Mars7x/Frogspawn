@@ -4,7 +4,7 @@ What changed in Frogspawn, newest first.
 
 ## Unreleased
 
-- Make installations of Minecraft 1.19 and later, and play them.
+- Make installations of Minecraft 1.13 and later, and play them.
 - The game opens inside the window. Move to the top edge to show the launcher, with
   the game still open.
 - Each game runs in a sandbox of its own, and sees only its own files.
@@ -14,3 +14,22 @@ What changed in Frogspawn, newest first.
   Edition can play.
 - Mods, modpacks, shaders and texture packs from Modrinth, with Fabric, Quilt and
   NeoForge.
+- Downloads, in the header while there are any: how far each has got, stop one, or try it
+  again.
+- Settings: light or dark, full screen, backups, a speed limit, and what takes up space.
+- Keys set in one installation are set in the others too.
+- When Minecraft stops by itself, Frogspawn says what most likely caused it and offers to
+  turn that mod off, go back, or give it more memory.
+- Frogspawn says so when Minecraft has frozen.
+- Make a copy of an installation, or change a copy instead when a new version would cost
+  you a mod.
+- Send an installation to a friend as a file, with your worlds if you like. Other
+  launchers can open it too, and when you send it again it updates theirs.
+- A mod pack that was stopped partway goes on from there.
+- The mouse is held while you look around, and the screen stays on while you play.
+- Choose a skin or a cape you own and everyone sees it. A cape you don't own is yours alone
+  to see, and you choose what others see instead.
+- Mods that won't work are named before you play, and can be turned off there.
+- Snapshots, behind a switch among the versions.
+- Tell me when everything works: an installation waits for all its mods to be ready for a
+  version, and says so.

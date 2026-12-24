@@ -1,9 +1,13 @@
 //! The window from the keyboard, and what a screen reader hears of it.
 
 use super::*;
-use crate::settings::Account;
+use crate::finds::Differs;
+use crate::settings::{Account, Look};
+use frogspawn_core::crash::{Cause, Crash};
+use frogspawn_core::packs::Coming;
 use frogspawn_core::signin::Refused;
 use frogspawn_core::skins::{self, Kind};
+use frogspawn_stage::{Buffer, Event, Picture};
 use skaera::{Entity, Role, TestAppContext, VisualTestContext, size};
 
 struct Tried<'a> {
@@ -121,7 +125,7 @@ fn one_is_made_and_gets_ready(cx: &mut TestAppContext) {
     );
     assert_eq!(installation::list(&tried.store).unwrap().len(), 1);
 
-    tried.hear(News::Ready(id.clone(), Err("No internet".into())));
+    tried.hear(News::Ready(id.clone(), Err(Some("No internet".into()))));
     assert!(tried.has(|launcher| launcher.stopped.contains_key(&id)));
     tried.choose("Try again");
     assert!(tried.has(|launcher| launcher.getting.contains_key(&id)));
@@ -405,4 +409,205 @@ fn a_block_is_picked_from_the_keyboard(cx: &mut TestAppContext) {
     assert_ne!(tried.has(|launcher| launcher.block), before);
     tried.press("escape");
     assert!(tried.has(|launcher| launcher.open.is_none()));
+}
+
+#[skaera::test]
+fn downloads_stop_and_go_on(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.choose("Downloads");
+    tried.choose("Stop");
+    let progress = tried.has(|launcher| launcher.getting[&id].clone());
+    assert!(progress.check().is_err());
+    tried.hear(News::Ready(id.clone(), Err(None)));
+    assert_eq!(
+        tried.has(|launcher| launcher.stopped[&id].clone()),
+        "You stopped it"
+    );
+    tried.choose("Try again");
+    assert!(tried.has(|launcher| launcher.getting.contains_key(&id)));
+    tried.hear(News::Ready(id, Ok(())));
+    assert!(tried.has(|launcher| launcher.stopped.is_empty() && !launcher.is_busy()));
+}
+
+#[skaera::test]
+fn settings_are_kept(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.press("ctrl-,");
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Settings)));
+    tried.choose("Light");
+    let light = tried.window.update(|_, cx| cx.global::<Style>().light);
+    assert!(light);
+    tried.choose("Play in full screen");
+    let kept = Settings::read(&tried.store);
+    assert_eq!((kept.look, kept.full), (Look::Light, true));
+    tried.choose("Storage");
+    let all = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    assert!(
+        all.into_iter()
+            .any(|ask| matches!(ask, Ask::Storage(_, false)))
+    );
+    let found = Storage {
+        unused: 640_000_000,
+        ..Storage::default()
+    };
+    tried.hear(News::Storage(found, 84_000_000_000));
+    tried.choose("Clear");
+    let all = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    assert!(
+        all.into_iter()
+            .any(|ask| matches!(ask, Ask::Storage(_, true)))
+    );
+}
+
+#[skaera::test]
+fn a_crash_is_explained_and_mended(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let play = |tried: &mut Tried| {
+        let (launcher, id) = (tried.launcher.clone(), id.clone());
+        tried.window.update(|window, cx| {
+            launcher.update(cx, |launcher, cx| launcher.play(&id, window, cx));
+        });
+        tried.hear(News::Ended(Ok(false)));
+    };
+    let asked = |tried: &Tried| -> Vec<Ask> {
+        std::iter::from_fn(|| tried.asked.try_recv().ok()).collect()
+    };
+    play(&mut tried);
+    assert!(
+        asked(&tried)
+            .iter()
+            .any(|ask| matches!(ask, Ask::Crash(..)))
+    );
+    let crash = |cause| Crash {
+        cause,
+        report: "What it said".into(),
+    };
+    let cause = Cause::Mod("clouds.jar".into(), "Soft Clouds".into());
+    tried.hear(News::Crash(id.clone(), crash(cause)));
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Crashed)));
+    tried.choose("Details");
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Report)));
+    tried.press("escape");
+
+    play(&mut tried);
+    asked(&tried);
+    tried.hear(News::Crash(id.clone(), crash(Cause::Memory)));
+    tried.choose("Give it 6 GB and play");
+    assert_eq!(tried.has(|launcher| launcher.all[0].memory), 6);
+    assert!(tried.has(|launcher| launcher.game.is_none()));
+    tried.hear(News::Changed(Ok(Done::Quietly)));
+    assert!(tried.has(|launcher| launcher.game.is_some()));
+}
+
+#[skaera::test]
+fn a_game_holds_the_pointer_to_look_around(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    tried.window.update(|window, cx| {
+        window.activate_window();
+        launcher.update(cx, |launcher, cx| launcher.play(&id, window, cx));
+    });
+    tried.window.run_until_parked();
+    let looks = |locked| {
+        News::Game(Event::Pointer {
+            hidden: locked,
+            locked,
+        })
+    };
+    // Not before there's anything to look at.
+    tried.hear(looks(true));
+    assert!(!tried.window.pointer_lock().0);
+    let fd: std::os::fd::OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
+    let buffer = Buffer {
+        fd: Arc::new(fd),
+        key: 1,
+        width: 8,
+        height: 8,
+        stride: 32,
+        offset: 0,
+        modifier: 0,
+        opaque: true,
+    };
+    tried.hear(News::Game(Event::Picture(Picture { number: 1, buffer })));
+    assert!(tried.window.pointer_lock().0 && tried.window.keeps_screen_on());
+    tried.hear(looks(false));
+    assert!(!tried.window.pointer_lock().0);
+    tried.hear(looks(true));
+    assert!(tried.window.pointer_lock().0);
+    tried.hear(News::Ended(Ok(true)));
+    assert!(!tried.window.pointer_lock().0 && !tried.window.keeps_screen_on());
+}
+
+#[skaera::test]
+fn a_copy_is_made_and_changed_instead(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    let (launcher, of) = (tried.launcher.clone(), id.clone());
+    tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, _| {
+            launcher.then_change = Some(("Changing version".into(), Task::GoBack));
+            launcher.copy(&of);
+        });
+    });
+    let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    let copy = asked.find_map(|ask| match ask {
+        Ask::Change(one, Change::Copy(name, block), _) => Some((one, name, block)),
+        _ => None,
+    });
+    let (one, name, block) = copy.unwrap();
+    assert_eq!(name, "My Minecraft copy");
+    let made = installation::copy(&tried.store, &one, &name, block).unwrap();
+    tried.hear(News::Changed(Ok(Done::Made(made.clone()))));
+    let changed = std::iter::from_fn(|| tried.asked.try_recv().ok())
+        .any(|ask| matches!(ask, Ask::Task(_, one, Task::GoBack, ..) if one.id == made.id));
+    assert!(changed);
+    assert_eq!(tried.has(|launcher| launcher.all.len()), 2);
+}
+
+#[skaera::test]
+fn what_a_friend_sent_is_opened(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let sent = |here| Sent {
+        file: "/tmp/farm.mrpack".into(),
+        name: "Moss’s farm".into(),
+        here,
+    };
+    let same = Some((id.clone(), Differs::default()));
+    tried.hear(News::Sent(Ok(sent(same))));
+    assert!(tried.has(|launcher| launcher.open.is_none() && launcher.jobs.is_empty()));
+
+    let differs = Differs {
+        adds: vec!["Soft Clouds".into()],
+        ..Differs::default()
+    };
+    tried.hear(News::Sent(Ok(sent(Some((id.clone(), differs))))));
+    tried.press("enter");
+    assert!(tried.has(|launcher| launcher.open.is_none()));
+    let friend = |job: &mods::Job| matches!(job.task, Some(Task::Friend(_)));
+    assert!(tried.has(|launcher| launcher.jobs.iter().any(friend)));
+
+    // One that's new, stopped partway: the rest of it, not another.
+    tried.hear(News::Sent(Ok(sent(None))));
+    let number = tried.has(|launcher| launcher.jobs.last().unwrap().number);
+    let mut one = installation::create(&tried.store, "Moss’s farm", "lake", "26.4.1").unwrap();
+    one.coming = Some(Coming::File);
+    tried.hear(News::Made(number, one.clone()));
+    tried.hear(News::Tasked(number, Err(None)));
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    let (launcher, of) = (tried.launcher.clone(), one.id.clone());
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| launcher.play(&of, window, cx));
+    });
+    let rest = std::iter::from_fn(|| tried.asked.try_recv().ok())
+        .any(|ask| matches!(ask, Ask::Pack(_, Wanted::Rest(rest), _) if rest.id == one.id));
+    assert!(rest && tried.has(|launcher| launcher.game.is_none()));
 }

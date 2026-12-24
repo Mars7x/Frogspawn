@@ -81,6 +81,7 @@ impl Launcher {
                 self.settings.me = match there {
                     Some(at) => {
                         accounts[at].name = account.name;
+                        accounts[at].capes = account.capes;
                         at
                     }
                     None => {

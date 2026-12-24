@@ -28,6 +28,9 @@ pub enum Input {
     Modifiers { held: u32, locked: u32 },
     /// Where the pointer is, in pixels.
     Motion(f64, f64),
+    /// How far a held pointer went, as the desktop's pointer speed has it and
+    /// as the mouse itself says.
+    Turn { by: (f64, f64), raw: (f64, f64) },
     /// A mouse button by its Linux number.
     Button(u32, bool),
     /// The wheel's steps, right and down.
@@ -48,6 +51,8 @@ pub enum Event {
         hidden: bool,
         locked: bool,
     },
+    /// Whether it has stopped answering, for a good while.
+    Frozen(bool),
     /// The game's last connection closed.
     Gone,
 }
@@ -71,4 +76,6 @@ pub struct Buffer {
     pub stride: u32,
     pub offset: u32,
     pub modifier: u64,
+    /// Whether its fourth byte means nothing, and it covers what's behind it.
+    pub opaque: bool,
 }

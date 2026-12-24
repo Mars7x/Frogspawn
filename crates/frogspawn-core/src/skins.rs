@@ -213,22 +213,23 @@ pub fn unpack(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// Fetches the picture of a cape someone owns, if it isn't here yet.
+pub fn fetch_cape(fetcher: &Fetcher, store: &Store, id: &str) -> Result<()> {
+    if !named(id) || cape(store, id).is_some() {
+        return Ok(());
+    }
+    let bytes = fetcher.text(&format!("{TEXTURES}{id}"))?;
+    if size(&bytes) != Some((64, 32)) {
+        return Err(Error::Damaged(format!("The cape {id} isn’t one.")));
+    }
+    let folder = store.looks().join("game/capes");
+    write(&folder.join(format!("{id}.png")), &bytes)
+}
+
 /// Fetches the game's capes that aren't here yet.
 pub fn capes(fetcher: &Fetcher, store: &Store) -> Result<()> {
     std::thread::scope(|scope| {
-        let each = CAPES.map(|(_, id)| {
-            scope.spawn(move || {
-                if cape(store, id).is_some() {
-                    return Ok(());
-                }
-                let bytes = fetcher.text(&format!("{TEXTURES}{id}"))?;
-                if size(&bytes) != Some((64, 32)) {
-                    return Err(Error::Damaged(format!("The cape {id} isn’t one.")));
-                }
-                let folder = store.looks().join("game/capes");
-                write(&folder.join(format!("{id}.png")), &bytes)
-            })
-        });
+        let each = CAPES.map(|(_, id)| scope.spawn(move || fetch_cape(fetcher, store, id)));
         each.into_iter()
             .try_for_each(|one| one.join().unwrap_or(Err(Error::Stopped)))
     })

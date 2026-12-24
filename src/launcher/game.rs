@@ -17,8 +17,8 @@ use skaera::widgets::style::space;
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
 use skaera::{
     AnyElement, Bounds, Context, CursorStyle, DmaBufFrame, FocusHandle, KeyDownEvent, KeyUpEvent,
-    ModifiersChangedEvent, MouseButton, Pixels, Point, ScrollDelta, Window, black, canvas, div,
-    linear_color_stop, linear_gradient, prelude::*, px, white,
+    ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta, Window,
+    black, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -39,6 +39,8 @@ pub(super) struct Game {
     pub place: Place,
     /// When it was opened, in seconds since 1970.
     began: u64,
+    /// When it was played the time before.
+    last: u64,
     progress: Arc<Progress>,
     stage: Option<Rc<Stage>>,
     /// When its display opened: from then on it's starting.
@@ -47,6 +49,10 @@ pub(super) struct Game {
     /// Whether it shows no pointer, or holds it to look around.
     hidden: bool,
     locked: bool,
+    /// Whether the window holds the pointer for it, or has asked to.
+    holds: bool,
+    /// Whether the screen is kept on for it.
+    awake: bool,
     /// Whether it's what the window shows, and how far it's come.
     shown: bool,
     grown: Track,
@@ -54,6 +60,8 @@ pub(super) struct Game {
     focus: FocusHandle,
     /// Where it's drawn.
     area: Rc<Cell<Bounds<Pixels>>>,
+    /// Whether the window filled the screen for it.
+    filled: bool,
     /// What's to happen once it's closed.
     then: Then,
 }
@@ -126,6 +134,16 @@ impl Launcher {
         let Some(one) = self.one(id).cloned() else {
             return;
         };
+        if one.coming.is_some() {
+            self.get_ready(id, cx);
+            return;
+        }
+        let troubles = self.troubles(id).into_iter().map(|(file, ..)| file);
+        let troubles: Vec<String> = troubles.collect();
+        if !troubles.is_empty() && self.dared.get(id) != Some(&troubles) {
+            self.show_dialog(Open::Trouble(id.to_owned(), place), window, cx);
+            return;
+        }
         // Play is for those who've signed in with an account that owns the game.
         let me = self.me();
         let Some(member) = me.member else {
@@ -141,9 +159,12 @@ impl Launcher {
         room.height -= shadow;
         let scale = window.scale_factor();
         let pixels = |length: Pixels| (f32::from(length) * scale).round().max(1.) as i32;
+        let last = one.played.unwrap_or(0);
         self.ask(Ask::Play {
             installation: one,
+            carry: self.settings.carry,
             member: Member {
+                capes: Vec::new(),
                 id: member,
                 name: me.name,
                 skin: None,
@@ -154,16 +175,24 @@ impl Launcher {
         });
         let mut grown = Track::new(GROW, GROW, 0.);
         grown.set(true, animate);
+        let filled = self.settings.full && !window.is_fullscreen();
+        if filled {
+            window.toggle_fullscreen();
+        }
         let game = Game {
+            filled,
             id: id.to_owned(),
             place,
             began: now(),
+            last,
             progress,
             stage: None,
             since: None,
             picture: None,
             hidden: false,
             locked: false,
+            holds: false,
+            awake: false,
             shown: true,
             grown,
             bar: false,
@@ -192,6 +221,59 @@ impl Launcher {
         }
     }
 
+    /// Holds the pointer while the game looks around with it, and keeps the
+    /// screen on while it's played.
+    pub(super) fn hold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let covered = self.open.is_some();
+        let Some(game) = &mut self.game else {
+            return;
+        };
+        let on = game.shown && !covered && !game.is_starting() && window.is_window_active();
+        if game.awake != on {
+            game.awake = on;
+            window.keep_screen_on(on);
+        }
+        let holds = on && game.locked && game.focus.is_focused(window);
+        if game.holds == holds {
+            return;
+        }
+        game.holds = holds;
+        if !holds {
+            // Where the game puts it: a menu opens with it in the middle.
+            let middle = game.area.get().center();
+            window.unlock_pointer(Some(middle), cx);
+            return;
+        }
+        let launcher = cx.entity().downgrade();
+        let held = window.lock_pointer(move |event, _, cx| {
+            let _ = launcher.update(cx, |launcher, cx| {
+                let Some(game) = &mut launcher.game else {
+                    return;
+                };
+                match event {
+                    PointerLockEvent::Moved { by, raw } => {
+                        let far = |by: &Point<Pixels>| {
+                            (f64::from(f32::from(by.x)), f64::from(f32::from(by.y)))
+                        };
+                        game.tell(Input::Turn {
+                            by: far(by),
+                            raw: far(raw),
+                        });
+                    }
+                    PointerLockEvent::Locked => {}
+                    // Asked for again the next time it's drawn.
+                    PointerLockEvent::Unlocked => {
+                        game.holds = false;
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        if !held {
+            log::info!("The desktop can’t hold the pointer");
+        }
+    }
+
     pub(super) fn game_says(&mut self, event: Event, window: &Window, cx: &mut Context<Self>) {
         let Some(game) = &mut self.game else {
             return;
@@ -217,6 +299,16 @@ impl Launcher {
                 game.locked = locked;
                 game.bar &= !locked;
             }
+            Event::Frozen(true) => {
+                if game.shown && self.open.is_none() {
+                    self.open = Some(Open::Frozen);
+                }
+            }
+            Event::Frozen(false) => {
+                if self.open == Some(Open::Frozen) {
+                    self.close_dialog();
+                }
+            }
             // Its program ends next, which is heard on its own.
             Event::Gone => {}
         }
@@ -231,8 +323,19 @@ impl Launcher {
         let Some(game) = self.game.take() else {
             return;
         };
-        if self.open == Some(Open::Leave) || matches!(self.open, Some(Open::Instead(..))) {
+        if matches!(self.open, Some(Open::Leave | Open::Frozen))
+            || matches!(self.open, Some(Open::Instead(..)))
+        {
             self.close_dialog();
+        }
+        if game.filled && window.is_fullscreen() && !matches!(game.then, Then::Play(..)) {
+            window.toggle_fullscreen();
+        }
+        if game.awake {
+            window.keep_screen_on(false);
+        }
+        if game.holds {
+            window.unlock_pointer(None, cx);
         }
         window.focus(&self.surface);
         // What was played is backed up, and shown as it is now.
@@ -250,11 +353,7 @@ impl Launcher {
             Then::Stay => {}
             Then::Nothing => match ended {
                 Ok(true) => {}
-                Ok(false) => self.fail(
-                    "Minecraft closed unexpectedly",
-                    "Open it again to go on playing.",
-                    cx,
-                ),
+                Ok(false) => self.look_into(game.id, game.place, game.began, game.last),
                 Err(why) => self.fail("Minecraft didn’t open", why, cx),
             },
         }
@@ -277,6 +376,14 @@ impl Launcher {
                 std::thread::sleep(PATIENCE);
                 progress.stop.store(true, Ordering::Relaxed);
             });
+        }
+    }
+
+    /// Stops it at once, saved or not.
+    pub(super) fn kill_game(&mut self) {
+        if let Some(game) = &mut self.game {
+            game.then = Then::Stay;
+            game.progress.stop.store(true, Ordering::Relaxed);
         }
     }
 
@@ -514,6 +621,7 @@ impl Launcher {
         let drawn = {
             let stage = stage.clone();
             let buffer = shown.buffer;
+            let opaque = buffer.opaque;
             let frame = DmaBufFrame {
                 fd: buffer.fd,
                 key: buffer.key,
@@ -535,7 +643,10 @@ impl Launcher {
                             pixels(bounds.size.height).max(1),
                         ));
                     }
-                    window.paint_dma_buf(bounds, frame);
+                    match opaque {
+                        true => window.paint_opaque_dma_buf(bounds, frame),
+                        false => window.paint_dma_buf(bounds, frame),
+                    }
                     stage.send(Input::Drawn(shown.number));
                 },
             )
@@ -582,11 +693,14 @@ impl Launcher {
                     locked: u32::from(event.capslock.on) << 1,
                 });
             })
-            .on_mouse_move(
-                cx.listener(move |launcher, event: &skaera::MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(
+                move |launcher, event: &skaera::MouseMoveEvent, window, cx| {
                     let Some(game) = &mut launcher.game else {
                         return;
                     };
+                    if window.pointer_locked() {
+                        return;
+                    }
                     game.tell(moved(event.position));
                     let from_top = f32::from(event.position.y - game.area.get().origin.y);
                     let near = if game.bar { AWAY } else { NEAR };
@@ -595,8 +709,8 @@ impl Launcher {
                         game.bar = bar;
                         cx.notify();
                     }
-                }),
-            )
+                },
+            ))
             .on_any_mouse_down(cx.listener(
                 move |launcher, event: &skaera::MouseDownEvent, window, _| {
                     window.focus(&focus);

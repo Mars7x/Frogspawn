@@ -165,7 +165,7 @@ pub fn command(
     args.extend(rest.map(|word| fill(word, &version.id)));
     args.extend(goes_to(place, version));
     Ok(Command {
-        program: java::program(store, version.java_version.major_version),
+        program: java::program(store, version.java()),
         args,
         env,
         natives,

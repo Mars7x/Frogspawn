@@ -4,11 +4,11 @@
 use crate::holds::{View, shot_of, view_of};
 use crate::play;
 use frogspawn_core::fetch::{Fetcher, Progress};
-use frogspawn_core::installation::Installation;
+use frogspawn_core::installation::{self, Installation};
 use frogspawn_core::loader::{Kind, Loader, Offered, offered};
 use frogspawn_core::modrinth::{self, Found, Hit, Project, Search, Sort};
 use frogspawn_core::mods::{self, Added, Fit, Next, Updates};
-use frogspawn_core::packs;
+use frogspawn_core::packs::{self, Source};
 use frogspawn_core::prepare::prepare;
 use frogspawn_core::store::Store;
 use frogspawn_core::worlds;
@@ -140,6 +140,8 @@ pub enum Task {
         version: String,
         loader: Option<Loader>,
     },
+    /// What a friend sent of it, anew.
+    Friend(PathBuf),
     GoBack,
 }
 
@@ -245,6 +247,15 @@ pub fn run(
                 number: release.version_number.clone(),
                 ..from
             };
+            let from = Source::Modrinth(from);
+            packs::install(&fetcher, store, &mut one, pack, from, Some(&why), progress)?;
+        }
+        Task::Friend(file) => {
+            let pack = packs::read_file(&file)?;
+            ready(&pack.version, pack.loader.as_ref())?;
+            back_up(&one, "Before updating")?;
+            let why = format!("{} updated", one.name);
+            let from = Source::File(one.shared.clone());
             packs::install(&fetcher, store, &mut one, pack, from, Some(&why), progress)?;
         }
         Task::Move { version, loader } => {
@@ -285,6 +296,8 @@ pub fn run(
                 ),
             };
             back_up(&one, before)?;
+            // Nothing more to wait for.
+            one.wants.take_if(|wanted| *wanted == version);
             let next = Next {
                 version,
                 loader,
@@ -358,6 +371,59 @@ pub fn newer(store: &Store, one: &Installation) -> Result<Newer> {
     Ok(newer)
 }
 
+/// A file a friend sent, looked into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub file: PathBuf,
+    pub name: String,
+    /// Which installation it's of, if it's one that's here, and what would
+    /// change in it.
+    pub here: Option<(String, Differs)>,
+}
+
+/// What a newer one would change, by the mods' names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Differs {
+    pub version: Option<String>,
+    pub adds: Vec<String>,
+    pub updates: Vec<String>,
+    pub removes: Vec<String>,
+}
+
+pub fn sent(store: &Store, file: PathBuf) -> Result<Sent> {
+    let pack = packs::read_file(&file)?;
+    let name = match pack.name.is_empty() {
+        true => "From a friend".to_owned(),
+        false => pack.name.clone(),
+    };
+    let all = installation::list(store)?;
+    let one = pack.shared.as_ref();
+    let one = one.and_then(|id| all.into_iter().find(|one| one.shared.as_ref() == Some(id)));
+    let Some(one) = one else {
+        return Ok(Sent {
+            file,
+            name,
+            here: None,
+        });
+    };
+    let changes = packs::changes(&Fetcher::default(), store, &one, &pack)?;
+    let (mut adds, mut removes) = (changes.come, changes.go);
+    let updates: Vec<String> = adds.extract_if(.., |name| removes.contains(name)).collect();
+    removes.retain(|name| !updates.contains(name));
+    let version = (pack.version != one.version).then_some(pack.version);
+    let differs = Differs {
+        version,
+        adds,
+        updates,
+        removes,
+    };
+    Ok(Sent {
+        file,
+        name,
+        here: Some((one.id, differs)),
+    })
+}
+
 /// For each project, the versions of the game and the loaders it's for.
 pub type Reach = HashMap<String, (Vec<String>, Vec<String>)>;
 
@@ -392,6 +458,27 @@ pub fn left_out(
         of(|fit| matches!(fit, Fit::None)),
         of(|fit| matches!(fit, Fit::Unsure)),
     ))
+}
+
+/// The names of what `one` has that doesn't work yet with the version it
+/// waits for: its mods, or its loader where there's none for that.
+pub fn waits(store: &Store, one: &Installation) -> Result<Vec<String>> {
+    let Some(version) = &one.wants else {
+        return Ok(Vec::new());
+    };
+    let fetcher = Fetcher::default();
+    let loader = match &one.loader {
+        None => None,
+        Some(loader) => match offered(&fetcher, store)?.of(loader.kind, version) {
+            Some(loader) => Some(loader),
+            None => return Ok(vec![loader.kind.name().to_owned()]),
+        },
+    };
+    let all = mods::identify(&fetcher, store, one)?;
+    let on: Vec<Added> = all.into_iter().filter(|added| added.on).collect();
+    let (out, _) = left_out(&on, version, loader.as_ref())?;
+    let names = on.into_iter().filter(|added| out.contains(&added.file));
+    Ok(names.map(|added| added.name).collect())
 }
 
 /// The loaders to offer, in the order they're offered.

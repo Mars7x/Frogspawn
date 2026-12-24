@@ -51,6 +51,8 @@ pub enum Refused {
     SignedOut,
     #[error("Mojang hasn’t approved Frogspawn for signing in yet.")]
     NotReady,
+    #[error("Mojang only lets it change so often. Try again in a minute.")]
+    TooOften,
     #[error("There’s no internet connection, or Microsoft isn’t answering.")]
     Offline,
     #[error("Microsoft’s answer wasn’t one Frogspawn knows.")]
@@ -78,6 +80,19 @@ pub struct Member {
     pub name: String,
     /// What they wear, as Mojang has it.
     pub skin: Option<Worn>,
+    /// The capes they own.
+    pub capes: Vec<Owned>,
+}
+
+/// A cape someone owns, which others can see on them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owned {
+    pub id: String,
+    pub name: String,
+    /// Its picture's name among the game's textures.
+    pub picture: String,
+    /// Whether it's the one others see.
+    pub worn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,6 +266,50 @@ impl Door {
         })
     }
 
+    /// Has everyone see `picture`, a PNG, as `member`'s skin.
+    pub fn wear_skin(
+        &self,
+        store: &Store,
+        member: &Member,
+        picture: &[u8],
+        slim: bool,
+    ) -> Result<()> {
+        let player = self.player(store, member)?;
+        const EDGE: &str = "frogspawn-7f2c1e90b4d8";
+        let arms = if slim { "slim" } else { "classic" };
+        let mut form = format!(
+            "--{EDGE}\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n{arms}\r\n\
+             --{EDGE}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n\
+             Content-Type: image/png\r\n\r\n"
+        )
+        .into_bytes();
+        form.extend_from_slice(picture);
+        form.extend_from_slice(format!("\r\n--{EDGE}--\r\n").as_bytes());
+        let request = self
+            .agent
+            .post(format!("{}/minecraft/profile/skins", self.places.game))
+            .content_type(format!("multipart/form-data; boundary={EDGE}"))
+            .header("Authorization", format!("Bearer {}", player.token));
+        changed("the skin", heard(request.send(&form[..]))?)
+    }
+
+    /// Has everyone see the cape `member` owns by this id, or none.
+    pub fn wear_cape(&self, store: &Store, member: &Member, cape: Option<&str>) -> Result<()> {
+        let player = self.player(store, member)?;
+        let url = format!("{}/minecraft/profile/capes/active", self.places.game);
+        let key = format!("Bearer {}", player.token);
+        let answer = match cape {
+            Some(id) => self
+                .agent
+                .put(url)
+                .content_type("application/json")
+                .header("Authorization", key)
+                .send(json!({ "capeId": id }).to_string()),
+            None => self.agent.delete(url).header("Authorization", key).call(),
+        };
+        changed("the cape", heard(answer)?)
+    }
+
     fn token(&self, form: &[(&str, &str)]) -> std::result::Result<(String, String), Waiting> {
         let (status, said) = self.form(&self.places.token, form).map_err(Waiting::No)?;
         let words = |key: &str| said[key].as_str().map(str::to_owned);
@@ -321,6 +380,7 @@ impl Door {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 skin: worn(&who),
+                capes: owned(&who),
             })
         })();
         if let Some(member) = member {
@@ -401,6 +461,28 @@ fn rest(long: Duration, progress: &Progress) -> Result<()> {
         rested += STEP;
     }
     progress.check().map_err(|_| Refused::Stopped)
+}
+
+fn changed(what: &str, (status, said): (u16, Value)) -> Result<()> {
+    match status {
+        200..=299 => Ok(()),
+        401 => Err(Refused::SignedOut),
+        429 => Err(Refused::TooOften),
+        _ => Err(unknown(what, status, &said)),
+    }
+}
+
+fn owned(who: &Value) -> Vec<Owned> {
+    let capes = who["capes"].as_array().into_iter().flatten();
+    let each = capes.filter_map(|cape| {
+        Some(Owned {
+            id: cape["id"].as_str()?.to_owned(),
+            name: cape["alias"].as_str()?.to_owned(),
+            picture: cape["url"].as_str()?.rsplit('/').next()?.to_owned(),
+            worn: cape["state"] == "ACTIVE",
+        })
+    });
+    each.collect()
 }
 
 fn worn(who: &Value) -> Option<Worn> {
@@ -487,7 +569,7 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 let path = first.split(' ').nth(1).unwrap().to_owned();
-                let said = String::from_utf8(body).unwrap();
+                let said = String::from_utf8_lossy(&body);
                 heard.lock().unwrap().push(format!("{path} {said}"));
                 let at = answers.iter().position(|(to, ..)| *to == path).unwrap();
                 let again = answers.iter().filter(|(to, ..)| *to == path).count() > 1;
@@ -534,8 +616,13 @@ mod tests {
                 json!({ "id": ID, "name": "Fern", "skins": [{
                     "state": "ACTIVE", "variant": "SLIM",
                     "url": "http://textures.minecraft.net/texture/a",
+                }], "capes": [{
+                    "id": "c1", "state": "ACTIVE", "alias": "Migrator",
+                    "url": "http://textures.minecraft.net/texture/b",
                 }] }),
             ),
+            ("/minecraft/profile/skins", 200, json!({})),
+            ("/minecraft/profile/capes/active", 200, json!({})),
         ]
     }
 
@@ -610,6 +697,34 @@ mod tests {
 
         forget_others(&store, &[]);
         assert_eq!(door.player(&store, &member), Err(Refused::SignedOut));
+    }
+
+    #[test]
+    fn others_see_what_they_wear() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let (door, asked) = answering(&good());
+        let member = sign_in(&door, &store).unwrap();
+        assert_eq!(member.capes[0].picture, "b");
+        assert!(member.capes[0].worn);
+        door.wear_skin(&store, &member, b"\x89PNG", true).unwrap();
+        door.wear_cape(&store, &member, Some("c1")).unwrap();
+        door.wear_cape(&store, &member, None).unwrap();
+        let asked = asked.lock().unwrap();
+        let of = |path: &str| -> Vec<&String> {
+            asked.iter().filter(|one| one.starts_with(path)).collect()
+        };
+        let skin = of("/minecraft/profile/skins")[0];
+        assert!(skin.contains("\r\n\r\nslim\r\n") && skin.contains("PNG\r\n--"));
+        let capes = of("/minecraft/profile/capes/active");
+        assert!(capes[0].contains(r#"{"capeId":"c1"}"#) && capes.len() == 2);
+        drop(asked);
+
+        let often = with("/minecraft/profile/skins", 429, json!({}));
+        let (door, _) = answering(&often);
+        let member = sign_in(&door, &store).unwrap();
+        let refused = door.wear_skin(&store, &member, b"", false);
+        assert_eq!(refused, Err(Refused::TooOften));
     }
 
     #[test]

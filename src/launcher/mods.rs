@@ -6,12 +6,13 @@ use super::worlds::scene;
 use super::{Launcher, Open, Page, column, page_room};
 use crate::finds::{About, LOADERS, Newer, Outcome, Results, Task};
 use crate::holds::{Change, Holds};
-use crate::work::Ask;
+use crate::work::{Ask, Stopped, Wanted};
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::Installation;
 use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
 use frogspawn_core::mods::{Added, needed_by};
+use frogspawn_core::version::is_snapshot;
 use skaera::widgets::icons::icon;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
@@ -19,8 +20,8 @@ use skaera::widgets::{
     ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch, Toggle, ToggleGroup,
 };
 use skaera::{
-    AnyElement, Context, Div, ElementId, FontWeight, ObjectFit, PathPromptOptions, Window, div,
-    img, prelude::*, px,
+    AnyElement, Context, Div, ElementId, FileType, FontWeight, ObjectFit, PathPromptOptions,
+    Window, div, img, prelude::*, px,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,8 +60,9 @@ pub(super) struct Job {
     pub name: String,
     pub progress: Arc<Progress>,
     pub failed: Option<String>,
-    /// To try again with.
-    task: Option<Task>,
+    /// To try again with: a change, or a pack to make one from.
+    pub task: Option<Task>,
+    pub wanted: Option<Wanted>,
 }
 
 /// What's looked for, and what was found.
@@ -129,6 +131,7 @@ impl Launcher {
             name,
             progress: progress.clone(),
             failed: None,
+            wanted: None,
             task: Some(task.clone()),
         });
         let keep = self.settings.keep;
@@ -136,21 +139,39 @@ impl Launcher {
         self.watch(cx);
     }
 
-    fn begin_pack(&mut self, project: String, name: String, cx: &mut Context<Self>) {
-        self.jobs
-            .retain(|job| job.project.as_ref() != Some(&project) || job.failed.is_none());
+    pub(super) fn begin_pack(
+        &mut self,
+        project: Option<String>,
+        wanted: Wanted,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let of = match &wanted {
+            Wanted::Rest(one) => Some(one.id.clone()),
+            _ => None,
+        };
+        self.jobs.retain(|job| {
+            let same = job.wanted.is_some()
+                && (project.is_some() && job.project == project || of.is_some() && job.of == of);
+            !same || job.failed.is_none()
+        });
         self.last_job += 1;
         let progress = Arc::new(Progress::default());
         self.jobs.push(Job {
             number: self.last_job,
-            of: None,
-            project: Some(project.clone()),
+            of: of.clone(),
+            project,
             name,
             progress: progress.clone(),
             failed: None,
             task: None,
+            wanted: Some(wanted.clone()),
         });
-        self.ask(Ask::Pack(self.last_job, project, progress));
+        if let Some(of) = of {
+            self.stopped.remove(&of);
+            self.getting.insert(of, progress.clone());
+        }
+        self.ask(Ask::Pack(self.last_job, wanted, progress));
         self.watch(cx);
     }
 
@@ -161,9 +182,13 @@ impl Launcher {
         };
         let job = self.jobs.remove(at);
         let one = job.of.as_deref().and_then(|id| self.one(id)).cloned();
-        match (one, job.task, job.project) {
+        match (one, job.task, job.wanted) {
             (Some(one), Some(task), _) => self.begin(&one, job.name, task, cx),
-            (_, None, Some(project)) => self.begin_pack(project, job.name, cx),
+            // Begun already: the rest of it.
+            (Some(one), None, _) => {
+                self.begin_pack(job.project, Wanted::Rest(one), job.name, cx);
+            }
+            (None, None, Some(wanted)) => self.begin_pack(job.project, wanted, job.name, cx),
             _ => {}
         }
     }
@@ -181,14 +206,13 @@ impl Launcher {
     pub(super) fn tasked(
         &mut self,
         number: u64,
-        outcome: Result<Outcome, String>,
+        outcome: Result<Outcome, Stopped>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(at) = self.jobs.iter().position(|job| job.number == number) else {
             return;
         };
-        let asked = self.jobs[at].progress.check().is_err();
         let pack = self.jobs[at].task.is_none();
         match outcome {
             Ok(Outcome::Done(now)) => {
@@ -197,18 +221,23 @@ impl Launcher {
                 // Only what the change was of: its name may be another by now.
                 if let Some(one) = self.all.iter_mut().find(|one| one.id == id) {
                     one.version = now.version;
+                    one.wants = now.wants;
                     one.loader = now.loader;
                     one.pack = now.pack;
+                    one.shared = now.shared;
+                    one.coming = now.coming;
                 }
                 if pack {
                     self.getting.remove(&id);
                     self.say(format!("{} is ready to play", job.name), cx);
+                    self.tell_of(job.name, window, cx);
                 }
                 self.newer.remove(&id);
                 self.look_at(&id);
                 if !matches!(job.task, Some(Task::Add { .. })) {
                     self.look_for_newer(&id);
                 }
+                self.go_on_playing(window, cx);
             }
             Ok(Outcome::Clash(with)) => {
                 let job = self.jobs.remove(at);
@@ -223,10 +252,16 @@ impl Launcher {
                     self.show_dialog(open, window, cx);
                 }
             }
-            Err(_) if asked => {
-                self.jobs.remove(at);
+            Err(None) => {
+                let job = self.jobs.remove(at);
+                // A pack's installation stays, to go on with.
+                if let Some(id) = job.of.filter(|_| pack) {
+                    self.getting.remove(&id);
+                    self.stopped.insert(id, "You stopped it".to_owned());
+                }
             }
-            Err(why) => {
+            Err(Some(why)) => {
+                self.then_play = None;
                 let job = &mut self.jobs[at];
                 job.failed = Some(why.clone());
                 let name = job.name.clone();
@@ -565,7 +600,12 @@ impl Launcher {
     }
 
     /// Why something for `versions` and `loaders` won't work in `one`.
-    fn why_not(&self, one: &Installation, versions: &[String], loaders: &[String]) -> String {
+    pub(super) fn why_not(
+        &self,
+        one: &Installation,
+        versions: &[String],
+        loaders: &[String],
+    ) -> String {
         if !versions.contains(&one.version) {
             let known: &[String] = match &self.versions {
                 super::Versions::Known(all) => all,
@@ -574,10 +614,11 @@ impl Launcher {
             // The newest is first.
             let at = |version: &String| known.iter().position(|one| one == version);
             let here = at(&one.version);
-            let newest = versions.iter().filter_map(at).min();
+            let done = || versions.iter().filter(|id| !is_snapshot(id));
+            let newest = done().filter_map(at).min();
             return match (here, newest) {
                 (Some(here), Some(newest)) if newest < here => {
-                    let oldest = versions.iter().filter_map(at).filter(|at| *at < here).max();
+                    let oldest = done().filter_map(at).filter(|at| *at < here).max();
                     let oldest = oldest.and_then(|at| known.get(at));
                     match oldest {
                         Some(oldest) => format!("Needs version {oldest} or newer"),
@@ -705,7 +746,8 @@ impl Launcher {
         let (of, project, name) = (of.map(str::to_owned), project.to_owned(), name.to_owned());
         self.button(id, button, style, cx, move |launcher, _, cx| {
             let Some(id) = &of else {
-                launcher.begin_pack(project.clone(), name.clone(), cx);
+                let wanted = Wanted::Project(project.clone());
+                launcher.begin_pack(Some(project.clone()), wanted, name.clone(), cx);
                 return;
             };
             let Some(one) = launcher.one(id).cloned() else {
@@ -730,12 +772,17 @@ impl Launcher {
         let Some(one) = self.one(id).cloned() else {
             return;
         };
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
+        let options = PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
             prompt: Some("Add".into()),
-        });
+        };
+        let kinds = [
+            FileType::new("Mods, texture packs and shaders", ["jar", "zip"]),
+            FileType::any("All files"),
+        ];
+        let chosen = cx.prompt_for_paths_of(options, kinds);
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {
@@ -798,6 +845,7 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::M))
+            .children(self.waits_news(one, phone, style, cx))
             .children(self.mods_news(one, phone, style, cx))
             .child(
                 div()

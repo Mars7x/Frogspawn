@@ -1,0 +1,246 @@
+//! What's downloading: the header's button, there while anything is, and the
+//! card it opens.
+
+use super::Launcher;
+use super::mods::Job;
+use crate::work::Stopped;
+use frogspawn_core::fetch::Progress;
+
+use skaera::widgets::menu::Popover;
+use skaera::widgets::style::space;
+use skaera::widgets::{
+    Button, ButtonSize, MenuButton, PreferencesGroup, ProgressRow, ProgressState, Style,
+};
+use skaera::{Context, SharedString, Window, div, prelude::*, px};
+use std::sync::atomic::Ordering;
+
+/// Which of them it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Which {
+    /// An installation's own files.
+    Files(String),
+    Job(u64),
+}
+
+struct Download {
+    which: Which,
+    name: String,
+    state: ProgressState,
+    detail: String,
+}
+
+/// "12 of 340 MB", once that's known.
+fn so_far(progress: &Progress) -> String {
+    let mb = |bytes: u64| bytes / 1_000_000;
+    let total = progress.total.load(Ordering::Relaxed);
+    let done = progress.done.load(Ordering::Relaxed).min(total);
+    match mb(total) {
+        0 => String::new(),
+        most => format!("{} of {most} MB", mb(done)),
+    }
+}
+
+fn running(progress: &Progress) -> (ProgressState, String) {
+    let state = match progress.total.load(Ordering::Relaxed) {
+        0 => ProgressState::Indeterminate,
+        _ => ProgressState::Running(progress.fraction()),
+    };
+    (state, so_far(progress))
+}
+
+impl Launcher {
+    fn downloads(&self) -> Vec<Download> {
+        let mut all = Vec::new();
+        for one in &self.all {
+            // A pack's files are its own download's.
+            let packed = |job: &&Job| job.of.as_ref() == Some(&one.id) && job.task.is_none();
+            if self.jobs.iter().any(|job| packed(&job)) {
+                continue;
+            }
+            let (state, detail) = match (self.getting.get(&one.id), self.stopped.get(&one.id)) {
+                (Some(progress), _) => running(progress),
+                (_, Some(why)) => (ProgressState::Failed(0.), why.clone()),
+                _ => continue,
+            };
+            all.push(Download {
+                which: Which::Files(one.id.clone()),
+                name: one.name.clone(),
+                state,
+                detail,
+            });
+        }
+        all.extend(self.jobs.iter().map(|job| {
+            let (state, detail) = match &job.failed {
+                Some(why) => (ProgressState::Failed(job.progress.fraction()), why.clone()),
+                None => running(&job.progress),
+            };
+            Download {
+                which: Which::Job(job.number),
+                name: job.name.clone(),
+                state,
+                detail,
+            }
+        }));
+        all
+    }
+
+    /// Whether anything is on its way that uses the game files.
+    pub(super) fn is_busy(&self) -> bool {
+        !self.getting.is_empty()
+            || self.jobs.iter().any(|job| job.failed.is_none())
+            || self.game.is_some()
+    }
+
+    fn stop(&mut self, which: &Which) {
+        match which {
+            Which::Files(id) => {
+                if let Some(progress) = self.getting.get(id) {
+                    progress.stop.store(true, Ordering::Relaxed);
+                }
+            }
+            Which::Job(number) => {
+                if let Some(job) = self.jobs.iter().find(|job| job.number == *number) {
+                    job.progress.stop.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    fn retry(&mut self, which: &Which, cx: &mut Context<Self>) {
+        match which {
+            Which::Files(id) => self.get_ready(id, cx),
+            Which::Job(number) => self.again(*number, cx),
+        }
+    }
+
+    /// An installation's files are here, or aren't.
+    pub(super) fn got_ready(
+        &mut self,
+        id: String,
+        done: Result<(), Stopped>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.getting.remove(&id).is_none() {
+            // Deleted meanwhile.
+            return;
+        }
+        match done {
+            Ok(()) => {
+                self.look_at(&id);
+                let name = self.one(&id).map(|one| one.name.clone());
+                self.tell_of(name.unwrap_or_default(), window, cx);
+            }
+            Err(why) => {
+                let why = why.unwrap_or_else(|| "You stopped it".to_owned());
+                self.stopped.insert(id, why);
+            }
+        }
+    }
+
+    /// Tells the desktop that `name` is ready, where the window isn't being
+    /// looked at.
+    pub(super) fn tell_of(&self, name: String, window: &Window, cx: &mut Context<Self>) {
+        self.tell_desktop(format!("{name} is ready to play"), window, cx);
+    }
+
+    /// Has the desktop say `words`, where nobody's looking at the window.
+    pub(super) fn tell_desktop(&self, words: String, window: &Window, cx: &mut Context<Self>) {
+        if !self.settings.tell || window.is_window_active() || cfg!(test) {
+            return;
+        }
+        cx.background_executor()
+            .spawn(async move {
+                use ashpd::desktop::notification::{Notification, NotificationProxy};
+                let told = async {
+                    let desktop = NotificationProxy::new().await?;
+                    let told = Notification::new(&words);
+                    desktop.add_notification("download", told).await
+                };
+                if let Err(error) = told.await {
+                    log::info!("The desktop wasn’t told: {error}");
+                }
+            })
+            .detach();
+    }
+
+    /// The header's button, while there's anything to show.
+    pub(super) fn downloads_button(
+        &self,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let all = self.downloads();
+        if all.is_empty() {
+            return None;
+        }
+        let going = |one: &&Download| !matches!(one.state, ProgressState::Failed(_));
+        let count = all.iter().filter(going).count();
+        let raised = style.raised();
+        let mut rows = PreferencesGroup::new();
+        for one in &all {
+            let id: SharedString = match &one.which {
+                Which::Files(id) => format!("download-{id}").into(),
+                Which::Job(number) => format!("download-job-{number}").into(),
+            };
+            let which = one.which.clone();
+            let failed = matches!(one.state, ProgressState::Failed(_));
+            let act = Self::act(cx, move |launcher, _, cx| match failed {
+                true => launcher.retry(&which, cx),
+                false => launcher.stop(&which),
+            });
+            let (symbol, label) = match failed {
+                true => ("view-refresh", "Try again"),
+                false => ("stop", "Stop"),
+            };
+            rows = rows.row(
+                ProgressRow::new(id.clone(), one.name.clone())
+                    .detail(one.detail.clone())
+                    .state(one.state)
+                    .narrow(true)
+                    .icon_action(
+                        SharedString::from(format!("{id}-act")),
+                        symbol,
+                        label,
+                        move |_, window, cx| act(window, cx),
+                    )
+                    .focus_ring(&self.ring)
+                    .build(&raised, cx),
+            );
+        }
+        let all_of_them = (count > 1).then(|| {
+            let button = Button::new("stop-all")
+                .size(ButtonSize::Small)
+                .label("Stop all");
+            let button = self.button("stop-all", button, &raised, cx, |launcher, _, _| {
+                for one in launcher.downloads() {
+                    launcher.stop(&one.which);
+                }
+            });
+            div().flex().justify_end().child(button)
+        });
+        let card = Popover::new("downloads-card")
+            .label("Downloads")
+            .width(360.)
+            .palette(&raised)
+            .child(
+                div()
+                    .id("downloads-list")
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .child(rows.build(&raised)),
+            )
+            .children(all_of_them);
+        Some(
+            div().pr(px(space::XS)).child(
+                MenuButton::new("downloads")
+                    .icon("download")
+                    .label("Downloads")
+                    .popover(card)
+                    .focus_ring(&self.ring)
+                    .build(style, window, cx),
+            ),
+        )
+    }
+}

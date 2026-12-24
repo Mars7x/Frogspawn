@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many files download at once.
 const AT_ONCE: usize = 12;
@@ -65,6 +65,34 @@ impl Progress {
             true => Err(Error::Stopped),
             false => Ok(()),
         }
+    }
+}
+
+/// The most to download in a second, in bytes, all together. None is 0.
+static LIMIT: AtomicU64 = AtomicU64::new(0);
+/// When the next part may come, where there's a limit.
+static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Downloads no faster than this, in bytes a second.
+pub fn limit(speed: Option<u64>) {
+    LIMIT.store(speed.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// How long to wait after `read` bytes at `speed` a second.
+fn wait(next: &mut Option<Instant>, now: Instant, read: usize, speed: u64) -> Duration {
+    let from = next.filter(|next| *next > now).unwrap_or(now);
+    let next = next.insert(from + Duration::from_secs_f64(read as f64 / speed as f64));
+    next.duration_since(now)
+}
+
+/// Waits its turn, where there's a limit.
+fn slow(read: usize) {
+    let speed = LIMIT.load(Ordering::Relaxed);
+    if speed > 0 {
+        let wait = NEXT
+            .lock()
+            .map(|mut next| wait(&mut next, Instant::now(), read, speed));
+        std::thread::sleep(wait.unwrap_or_default());
     }
 }
 
@@ -222,6 +250,7 @@ impl Fetcher {
             if read == 0 {
                 break;
             }
+            slow(read);
             let part = &buffer[..read];
             match check {
                 Check::Sha256(_) => sha256.update(part),
@@ -354,6 +383,18 @@ mod tests {
             check,
             size,
         }
+    }
+
+    #[test]
+    fn a_limit_is_for_all_of_them_together() {
+        let (mut next, now) = (None, Instant::now());
+        assert_eq!(wait(&mut next, now, 500, 1000), Duration::from_millis(500));
+        assert_eq!(wait(&mut next, now, 500, 1000), Duration::from_secs(1));
+        let later = now + Duration::from_secs(9);
+        assert_eq!(
+            wait(&mut next, later, 100, 1000),
+            Duration::from_millis(100)
+        );
     }
 
     #[test]

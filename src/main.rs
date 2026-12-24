@@ -18,7 +18,6 @@ mod work;
 
 use frogspawn_core::store::Store;
 use launcher::Launcher;
-use skaera::widgets::Style;
 use skaera::{
     App, Application, AssetSource, Bounds, SharedString, WindowBackgroundAppearance, WindowBounds,
     WindowDecorations, WindowOptions, prelude::*, px, size,
@@ -88,13 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ..Default::default()
             };
             let opened = cx.open_window(options, |window, cx| {
-                cx.new(|cx| {
-                    cx.observe_window_appearance(window, |_, window, cx| {
-                        Style::follow_window(window, cx);
-                    })
-                    .detach();
-                    Launcher::new(store, asks, news, window, cx)
-                })
+                cx.new(|cx| Launcher::new(store, asks, news, window, cx))
             });
             if let Err(error) = opened {
                 log::error!("Couldn’t open a window: {error:?}");

@@ -565,6 +565,44 @@ pub fn needed_by<'a>(all: &'a [Added], added: &Added) -> Vec<&'a str> {
     needing.map(|one| one.name.as_str()).collect()
 }
 
+/// Why a mod that's on won't work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble<'a> {
+    /// It's for another version of the game, or another loader.
+    Unfit,
+    /// It can't be used with this one, which is on too.
+    Clash(&'a Added),
+}
+
+/// The mods of `all` that won't work in `one`, as far as Modrinth says.
+/// Files it doesn't know aren't judged.
+pub fn troubles<'a>(one: &Installation, all: &'a [Added]) -> Vec<(&'a Added, Trouble<'a>)> {
+    let runs = one.loader.as_ref().map(|loader| loader.kind.runs());
+    let on = all
+        .iter()
+        .filter(|added| added.on && added.sort == Sort::Mod);
+    let on: Vec<&Added> = on.collect();
+    let fits = |added: &Added| {
+        let Some(from) = &added.from else {
+            return true;
+        };
+        let ours = |loader: &String| runs.is_some_and(|runs| runs.contains(&loader.as_str()));
+        from.games.contains(&one.version) && from.loaders.iter().any(ours)
+    };
+    let mut found: Vec<(&Added, Trouble)> = Vec::new();
+    for (at, added) in on.iter().enumerate() {
+        if !fits(added) {
+            found.push((added, Trouble::Unfit));
+        } else if let Some(other) = on[..at]
+            .iter()
+            .find(|other| fits(other) && added.clashes(other))
+        {
+            found.push((added, Trouble::Clash(other)));
+        }
+    }
+    found
+}
+
 // ---- changing them
 
 /// How an installation was before a change, to go back to.
@@ -1024,5 +1062,42 @@ mod tests {
         for bad in ["../a.jar", "a/b.jar", "/a.jar", "", "a\\b.jar"] {
             assert!(plain(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn says_what_wont_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one = installation::create(&store, "One", "hill", "1.21").unwrap();
+        one.loader = Some(Loader {
+            kind: Kind::Fabric,
+            version: "1".to_owned(),
+        });
+        let made = |name: &str, game: &str, loader: &str| {
+            let mut made = added(name, "1", &[]);
+            let from = made.from.as_mut().unwrap();
+            (from.games, from.loaders) = (vec![game.to_owned()], vec![loader.to_owned()]);
+            made
+        };
+        let mut all = vec![
+            made("fine", "1.21", "fabric"),
+            made("old", "1.20.1", "fabric"),
+            made("other", "1.21", "neoforge"),
+            made("clash", "1.21", "fabric"),
+        ];
+        all[3].from.as_mut().unwrap().clashes = vec!["fine".to_owned()];
+        let found = troubles(&one, &all);
+        assert_eq!(
+            found,
+            [
+                (&all[1], Trouble::Unfit),
+                (&all[2], Trouble::Unfit),
+                (&all[3], Trouble::Clash(&all[0])),
+            ]
+        );
+        for one in &mut all {
+            one.on = false;
+        }
+        assert!(troubles(&one, &all).is_empty());
     }
 }

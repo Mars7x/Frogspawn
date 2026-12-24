@@ -2,28 +2,43 @@
 //! making them ready, running a game and deleting one.
 
 use crate::blocks::free;
-use crate::finds::{self, About, Newer, Outcome, Reach, Results, Task};
+use crate::finds::{self, About, Newer, Outcome, Reach, Results, Sent, Task};
 use crate::holds::{self, AllHolds, Change, Done, Undo, View};
 use crate::launcher::Step;
 use crate::play;
 use crate::screenshots::{self, Screenshot};
 use crate::settings::Account;
 use async_channel::{Receiver, Sender};
+use frogspawn_core::Error;
+use frogspawn_core::controls;
+use frogspawn_core::crash::{self, Crash};
 use frogspawn_core::fetch::{Fetcher, Progress};
 use frogspawn_core::installation::{self, Installation};
 use frogspawn_core::launch::Place;
 use frogspawn_core::loader::{Loader, Offered};
 use frogspawn_core::modrinth::{self, Search};
 use frogspawn_core::mods::Added;
-use frogspawn_core::packs;
+use frogspawn_core::packs::{self, Coming, Source};
 use frogspawn_core::prepare::{manifest, prepare};
 use frogspawn_core::signin::{self, Door, Member, Refused};
 use frogspawn_core::skins::{self, Kind};
+use frogspawn_core::storage::{self, Storage};
 use frogspawn_core::store::Store;
 use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// The pack to make an installation from.
+#[derive(Clone, Debug)]
+pub enum Wanted {
+    /// By its project on Modrinth.
+    Project(String),
+    /// A friend's.
+    Sent(Sent),
+    /// The rest of the one this was being made from.
+    Rest(Installation),
+}
 
 /// What the window asks for.
 #[allow(clippy::large_enum_variant)] // One at a time, and rarely.
@@ -33,6 +48,8 @@ pub enum Ask {
     GetReady(Installation, Arc<Progress>),
     Play {
         installation: Installation,
+        /// With the keys as they were last set, in whichever it was.
+        carry: bool,
         member: Member,
         place: Place,
         /// The room there is, in pixels.
@@ -56,6 +73,9 @@ pub enum Ask {
     Looks,
     /// One of the player's own, from a file.
     AddLook(Kind, PathBuf),
+    /// Has everyone see a skin, with slim arms or not, or a cape they own.
+    ShowSkin(Member, PathBuf, bool),
+    ShowCape(Member, Option<String>),
     /// Pictures from there, by address.
     Pictures(Vec<String>),
     /// The same, but large.
@@ -64,7 +84,7 @@ pub enum Ask {
     /// worlds first. The number is its download's.
     Task(u64, Installation, Task, usize, Arc<Progress>),
     /// A mod pack, as a new installation.
-    Pack(u64, String, Arc<Progress>),
+    Pack(u64, Wanted, Arc<Progress>),
     /// Whether there's anything newer.
     Newer(Installation),
     /// What an installation's mods can be used with.
@@ -72,6 +92,25 @@ pub enum Ask {
     /// Which of an installation's mods a version and a loader leave out.
     LeftOut(Vec<Added>, String, Option<Loader>),
     Screenshots,
+    /// What the version this waits for still leaves out.
+    Waits(Installation),
+    /// Looks into a file a friend sent.
+    Sent(PathBuf),
+    /// Why the game stopped, which was opened then.
+    Crash(Installation, u64),
+    /// How much room these and the rest take, once what no installation uses
+    /// is deleted, if it's to be.
+    Storage(Vec<Installation>, bool),
+}
+
+/// Why a download stopped: nothing where it was asked to.
+pub type Stopped = Option<String>;
+
+fn stopped(error: Error) -> Stopped {
+    match error {
+        Error::Stopped => None,
+        other => Some(other.to_string()),
+    }
 }
 
 /// What it's told.
@@ -79,7 +118,7 @@ pub enum News {
     /// The versions there are, newest first.
     Versions(Result<Vec<String>, String>),
     /// An installation is ready to play, or why not.
-    Ready(String, Result<(), String>),
+    Ready(String, Result<(), Stopped>),
     /// The game's display is open.
     Opened(Stage),
     /// Something from the running game.
@@ -89,15 +128,24 @@ pub enum News {
     Screenshots(Vec<Screenshot>),
     Holds(AllHolds),
     Changed(Result<Done, String>),
+    Sent(Result<Sent, String>),
+    /// What an installation still waits for, and for which version.
+    Waits(String, String, Vec<String>),
+    /// Why an installation's game stopped.
+    Crash(String, Crash),
+    /// How large everything is, and the room that's left.
+    Storage(Storage, u64),
     Found(Search, Result<Results, String>),
     About(String, Result<About, String>),
     /// The player's own skins, and capes. The game's may be here now too.
     Looks(Vec<String>, Vec<String>),
     LookAdded(Kind, Result<String, String>),
+    /// Whether everyone sees it now.
+    Shown(Kind, Result<(), String>),
     Picture(String, Option<View>),
     Shot(String, Option<PathBuf>),
     /// A change to mods is over.
-    Tasked(u64, Result<Outcome, String>),
+    Tasked(u64, Result<Outcome, Stopped>),
     /// A mod pack is known, and its installation made: its files are next.
     Made(u64, Installation),
     Newer(String, Result<Newer, String>),
@@ -156,16 +204,23 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             if let Err(error) = &done {
                 log::warn!("{} isn’t ready: {error:?}", one.version);
             }
-            News::Ready(one.id, done.map(|_| ()).map_err(|error| error.to_string()))
+            News::Ready(one.id, done.map(|_| ()).map_err(stopped))
         }
         Ask::Play {
             installation,
+            carry,
             member,
             place,
             size,
             progress,
         } => {
+            if carry && let Err(error) = controls::give(store, &installation) {
+                log::warn!("The controls weren’t carried over: {error}");
+            }
             let ended = game(store, &installation, &member, &place, size, &progress, tell);
+            if carry && let Err(error) = controls::keep(store, &installation) {
+                log::info!("The controls weren’t kept: {error}");
+            }
             if let Err(error) = &ended {
                 log::warn!("The game didn’t start: {error}");
                 if error.downcast_ref() == Some(&Refused::SignedOut) {
@@ -192,6 +247,16 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 .and_then(|bytes| skins::add(store, kind, &bytes));
             let _ = tell.try_send(own_looks(store));
             News::LookAdded(kind, added.map_err(|error| error.to_string()))
+        }
+        Ask::ShowSkin(member, picture, slim) => {
+            let picture = std::fs::read(picture).unwrap_or_default();
+            let door = Door::open();
+            let shown = door.wear_skin(store, &member, &picture, slim);
+            News::Shown(Kind::Skin, shown.map_err(|why| why.to_string()))
+        }
+        Ask::ShowCape(member, cape) => {
+            let shown = Door::open().wear_cape(store, &member, cape.as_deref());
+            News::Shown(Kind::Cape, shown.map_err(|why| why.to_string()))
         }
         Ask::Screenshots => News::Screenshots(screenshots::list(store)),
         Ask::Look(all) => {
@@ -257,17 +322,18 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             }
             let held = HashMap::from([(one.id.clone(), holds::look(store, &one))]);
             let _ = tell.try_send(News::Holds(held));
-            News::Tasked(number, done.map_err(|error| error.to_string()))
+            News::Tasked(number, done.map_err(stopped))
         }
-        Ask::Pack(number, project, progress) => {
-            let made = pack(store, number, &project, &progress, tell);
+        Ask::Pack(number, wanted, progress) => {
+            let made = pack(store, number, wanted, &progress, tell);
             if let Err(error) = &made {
                 log::warn!("A pack isn’t ready: {error:?}");
             }
-            News::Tasked(
-                number,
-                made.map(Outcome::Done).map_err(|error| error.to_string()),
-            )
+            News::Tasked(number, made.map(Outcome::Done).map_err(stopped))
+        }
+        Ask::Sent(file) => {
+            let sent = finds::sent(store, file).map_err(|error| error.to_string());
+            News::Sent(sent)
         }
         Ask::Newer(one) => {
             let newer = finds::newer(store, &one).map_err(|error| error.to_string());
@@ -276,6 +342,16 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let _ = tell.try_send(News::Holds(held));
             News::Newer(one.id, newer)
         }
+        Ask::Waits(one) => {
+            let version = one.wants.clone().unwrap_or_default();
+            match finds::waits(store, &one) {
+                Ok(names) => News::Waits(one.id, version, names),
+                Err(error) => {
+                    log::info!("What {} waits for isn’t known: {error}", one.id);
+                    return;
+                }
+            }
+        }
         Ask::Reach(id, all) => {
             let reach = finds::reach(store, &all).map_err(|error| error.to_string());
             News::Reach(id, reach)
@@ -283,6 +359,18 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         Ask::LeftOut(all, version, loader) => {
             let out = finds::left_out(&all, &version, loader.as_ref());
             News::LeftOut(version, loader, out.map_err(|error| error.to_string()))
+        }
+        Ask::Crash(one, began) => {
+            let crash = crash::look(store, &one, began);
+            News::Crash(one.id, crash)
+        }
+        Ask::Storage(all, clear) => {
+            if clear && let Err(error) = storage::clear(store, &all) {
+                log::warn!("What nothing uses is still there: {error}");
+            }
+            let free = rustix::fs::statvfs(store.installations());
+            let free = free.map_or(0, |disk| disk.f_bavail * disk.f_frsize);
+            News::Storage(storage::measure(store, &all), free)
         }
         Ask::Delete(one) => match installation::delete(store, &one) {
             Ok(place) => {
@@ -295,39 +383,82 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
     let _ = tell.try_send(news);
 }
 
-/// Makes an installation from the mod pack `project`.
+/// Makes an installation from a pack.
 fn pack(
     store: &Store,
     number: u64,
-    project: &str,
+    wanted: Wanted,
     progress: &Progress,
     tell: &Sender<News>,
 ) -> frogspawn_core::Result<Installation> {
     let fetcher = Fetcher::default();
-    let about = modrinth::project(&fetcher, project)?;
-    let release = packs::newest(&fetcher, project)?;
-    let pack = packs::read(&fetcher, store, &release, progress)?;
-    let all = installation::list(store)?;
-    let name = installation::free_name(&about.title, &all);
-    let mut one = installation::create(store, &name, free(&all), &pack.version)?;
-    let _ = tell.try_send(News::Made(number, one.clone()));
-    let from = packs::From {
-        project: about.id,
-        version: release.id,
-        number: release.version_number,
-        name: about.title,
+    let make = |name: &str, version: &str, coming: Coming| {
+        let all = installation::list(store)?;
+        let name = installation::free_name(name, &all);
+        let mut one = installation::create(store, &name, free(&all), version)?;
+        one.coming = Some(coming);
+        installation::save(store, &one)?;
+        Ok::<_, Error>(one)
     };
-    let done = packs::install(&fetcher, store, &mut one, pack, from, None, progress);
-    done.and_then(|()| {
-        prepare(
-            &fetcher,
-            store,
-            &one.version,
-            one.loader.as_ref(),
-            progress,
-            &|step| play::step(step, progress),
-        )
-    })?;
+    // One that's begun goes on from there: another isn't made.
+    let (project, begun) = match wanted {
+        Wanted::Project(project) => (Some(project), None),
+        Wanted::Sent(sent) => {
+            let pack = packs::read_file(&sent.file)?;
+            let one = make(&sent.name, &pack.version, Coming::File)?;
+            // It's there to go on with, wherever it came from.
+            std::fs::copy(&sent.file, packs::waiting(store, &one))?;
+            let _ = tell.try_send(News::Made(number, one.clone()));
+            (None, Some(one))
+        }
+        Wanted::Rest(one) => match &one.coming {
+            Some(Coming::Project(project)) => (Some(project.clone()), Some(one)),
+            _ => (None, Some(one)),
+        },
+    };
+    let (mut one, pack, from) = match (project, begun) {
+        (Some(project), begun) => {
+            let about = modrinth::project(&fetcher, &project)?;
+            let release = packs::newest(&fetcher, &project)?;
+            let pack = packs::read(&fetcher, store, &release, progress)?;
+            let one = match begun {
+                Some(one) => one,
+                None => {
+                    let coming = Coming::Project(about.id.clone());
+                    let one = make(&about.title, &pack.version, coming)?;
+                    let _ = tell.try_send(News::Made(number, one.clone()));
+                    one
+                }
+            };
+            let from = packs::From {
+                project: about.id,
+                version: release.id,
+                number: release.version_number,
+                name: about.title,
+            };
+            (one, pack, Source::Modrinth(from))
+        }
+        (None, Some(one)) => {
+            let pack = packs::read_file(&packs::waiting(store, &one))?;
+            let from = Source::File(pack.shared.clone());
+            (one, pack, from)
+        }
+        (None, None) => return Err(Error::NotAPack),
+    };
+    packs::install(&fetcher, store, &mut one, pack, from, None, progress)?;
+    let step = |step: &_| play::step(step, progress);
+    let loader = one.loader.clone();
+    prepare(
+        &fetcher,
+        store,
+        &one.version,
+        loader.as_ref(),
+        progress,
+        &step,
+    )?;
+    one.coming = None;
+    installation::save(store, &one)?;
+    let _ = std::fs::remove_file(packs::waiting(store, &one));
     Ok(one)
 }
 
@@ -348,6 +479,15 @@ fn sign_in(
         member: Some(member.id),
         ..Account::default()
     };
+    for cape in &member.capes {
+        if let Err(error) = skins::fetch_cape(&Fetcher::default(), store, &cape.picture) {
+            log::info!("A cape isn’t here: {error}");
+        }
+        if cape.worn {
+            account.cape = Some(cape.picture.clone());
+        }
+    }
+    account.capes = member.capes;
     // What they wear, if it can be had: it's no reason not to come in.
     if let Some(worn) = member.skin
         && let Ok(picture) = Fetcher::default().text(&worn.url)
