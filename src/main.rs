@@ -11,6 +11,7 @@ mod doll;
 mod finds;
 mod holds;
 mod launcher;
+mod messages;
 mod play;
 mod screenshots;
 mod settings;
@@ -68,7 +69,7 @@ fn folder() -> Option<PathBuf> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     skaera::sandbox::dispatch();
-    env_logger::init();
+    messages::start();
     // Asked for first, to be answered while the GPU starts.
     let desktop = skaera::widgets::Desktop::request();
     let store = Store::new(folder().ok_or("There’s no home folder to keep games in")?);
