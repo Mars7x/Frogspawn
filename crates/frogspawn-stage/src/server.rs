@@ -189,6 +189,8 @@ struct State {
     events: async_channel::Sender<Event>,
     start: Instant,
     size: (i32, i32),
+    /// Whether the game asked to fill the screen.
+    fills: bool,
     serial: u32,
     number: u64,
 
@@ -230,6 +232,7 @@ impl State {
             events,
             start: Instant::now(),
             size: (size.0.max(1), size.1.max(1)),
+            fills: false,
             serial: 0,
             number: 0,
             surface: None,
@@ -272,10 +275,14 @@ impl State {
     fn configure(&mut self) {
         let serial = self.serial();
         if let Some((surface, toplevel)) = &self.window {
-            let states = [
-                xdg_toplevel::State::Fullscreen,
-                xdg_toplevel::State::Activated,
-            ];
+            // Either way it takes the size it's given. It's only told it fills
+            // the screen when it asked to: 26.3 asks out of it when it didn't,
+            // and in again after, without end.
+            let fills = match self.fills {
+                true => xdg_toplevel::State::Fullscreen,
+                false => xdg_toplevel::State::Maximized,
+            };
+            let states = [fills, xdg_toplevel::State::Activated];
             let states = states
                 .iter()
                 .flat_map(|state| u32::from(*state).to_ne_bytes())
@@ -575,6 +582,7 @@ impl State {
         self.window = None;
         self.shown = false;
         self.entered = false;
+        self.fills = false;
         self.finishing.clear();
         self.passed.clear();
         self.callbacks.clear();
@@ -987,10 +995,12 @@ requests!(
         match request {
             // Whatever size it asks for, it has all the room there is.
             Request::SetFullscreen { .. } => {
+                state.fills = true;
                 state.tell(Event::Fill(true));
                 state.configure();
             }
             Request::UnsetFullscreen => {
+                state.fills = false;
                 state.tell(Event::Fill(false));
                 state.configure();
             }
