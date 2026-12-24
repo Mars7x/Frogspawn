@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::finds::Differs;
+use crate::holds::Holds;
 use crate::settings::{Account, Look};
 use frogspawn_core::crash::{Cause, Crash};
+use frogspawn_core::modrinth::Sort;
+use frogspawn_core::mods::Added;
 use frogspawn_core::packs::Coming;
 use frogspawn_core::signin::Refused;
 use frogspawn_core::skins::{self, Kind};
@@ -635,6 +638,39 @@ fn what_a_friend_sent_is_opened(cx: &mut TestAppContext) {
     let rest = std::iter::from_fn(|| tried.asked.try_recv().ok())
         .any(|ask| matches!(ask, Ask::Pack(_, Wanted::Rest(rest), _) if rest.id == one.id));
     assert!(rest && tried.has(|launcher| launcher.game.is_none()));
+}
+
+/// What came in a friend's file, which is no pack of Modrinth's.
+#[skaera::test]
+fn mods_from_a_friend_are_listed(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = Added {
+        sort: Sort::Mod,
+        file: "clouds.jar".into(),
+        name: "Soft Clouds".into(),
+        on: true,
+        sha1: String::new(),
+        size: 1,
+        from: None,
+        helper: false,
+        packed: true,
+    };
+    let holds = Holds {
+        mods: vec![one],
+        ..Holds::default()
+    };
+    tried.hear(News::Holds(AllHolds::from([(id.clone(), holds)])));
+    let launcher = tried.launcher.clone();
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.go(Page::Installation(id), window);
+            cx.notify();
+        });
+    });
+    tried.window.run_until_parked();
+    tried.choose("Remove Soft Clouds");
 }
 
 #[skaera::test]
