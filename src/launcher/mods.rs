@@ -2,7 +2,6 @@
 //! and the pages to find more on.
 
 use super::home::{WIDEST, bold_title, small};
-use super::worlds::scene;
 use super::{Launcher, Open, Page, column, page_room};
 use crate::finds::{About, LOADERS, Newer, Outcome, Results, Task};
 use crate::holds::{Change, Holds};
@@ -29,8 +28,10 @@ use std::time::Duration;
 
 /// How long after the last letter typed it's looked for.
 const TYPING: Duration = Duration::from_millis(250);
-const TILE: f32 = 230.;
-const GAP: f32 = 14.;
+const TILE: f32 = 400.;
+const GAP: f32 = 10.;
+/// How large a mod's picture is, beside its name.
+const ICON: f32 = 64.;
 
 /// What to look for, and what Modrinth calls it.
 const ABOUT: [(&str, Option<&str>); 9] = [
@@ -540,14 +541,9 @@ impl Launcher {
                 .build(style)
                 .into_any_element();
         }
-        let across = match phone {
-            true => 1.,
-            false => ((width + GAP) / (TILE + GAP)).floor().max(1.),
-        };
+        let across = ((width + GAP) / (TILE + GAP)).floor().max(1.);
         let wide = ((width - GAP * (across - 1.)) / across).floor();
-        let tiles = hits
-            .iter()
-            .map(|hit| self.tile(of, hit, wide, phone, style, cx));
+        let tiles = hits.iter().map(|hit| self.tile(of, hit, wide, style, cx));
         let more = (hits.len() < results.found.total && hits.len() >= PAGE).then(|| {
             let button = Button::new("show-more")
                 .label("Show more")
@@ -664,24 +660,15 @@ impl Launcher {
         of: Option<&Installation>,
         hit: &Hit,
         width: f32,
-        phone: bool,
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = of.map(|one| one.id.as_str());
-        let view = hit.icon_url.as_ref();
-        let view = view.and_then(|url| self.pictures.get(url)?.as_ref());
         let sort = self.finds.sort.unwrap_or(Sort::Mod);
         self.card_frame(
             &hit.id,
             hit.title.clone(),
-            scene(
-                view,
-                "package",
-                0x4a4f5e,
-                if phone { 40. } else { 72. },
-                radius::ROW,
-            ),
+            self.badge(hit.icon_url.as_deref(), "package", ICON, style),
             small(style)
                 .h(text::SECONDARY.line_px() * 2.)
                 .line_clamp(2)
@@ -690,7 +677,7 @@ impl Launcher {
             Some(self.add_button(id, &hit.id, &hit.title, sort, style, cx)),
             Page::Project(id.map(str::to_owned), hit.id.clone()),
             width,
-            phone,
+            Some((ICON, ICON)),
             style,
             cx,
         )

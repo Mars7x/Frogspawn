@@ -8,6 +8,7 @@ use frogspawn_core::installation::{self, Installation};
 use frogspawn_core::mods::{self, Added, Before, Removed};
 use frogspawn_core::nbt::Value;
 use frogspawn_core::packs;
+use frogspawn_core::pictures::{art, near};
 use frogspawn_core::prepare::opens_worlds;
 use frogspawn_core::skins::Kind;
 use frogspawn_core::store::{Store, write};
@@ -16,7 +17,7 @@ use frogspawn_core::{Error, Result};
 use image::imageops::FilterType;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 /// The small square picture the game makes of a world, or a server sends, and
@@ -27,8 +28,23 @@ pub struct View {
     pub back: PathBuf,
 }
 
+/// A world as it is where the player was, drawn: once for where there's room,
+/// and once for a card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drawn {
+    pub wide: PathBuf,
+    pub card: PathBuf,
+}
+
+/// How large those are, in points. They're drawn twice as fine.
+const WIDE: (usize, usize) = (1040, 316);
+const CARD: (usize, usize) = (288, 162);
+/// Another number has every world drawn anew: for when the drawing changes.
+const DRAWING: u32 = 1;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldWorld {
+    pub drawn: Option<Drawn>,
     pub world: World,
     pub backups: Vec<Backup>,
     pub view: Option<View>,
@@ -227,6 +243,10 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
             .ok()
     };
     let worlds = worlds::list(store, one).into_iter().map(|world| HeldWorld {
+        drawn: worlds::home(store, one, &world.folder)
+            .and_then(|home| draw(&home, &world, &views))
+            .inspect_err(|error| log::warn!("A world isn’t drawn: {error}"))
+            .unwrap_or_default(),
         backups: worlds::backups(store, one, &world.folder),
         view: world
             .picture
@@ -250,17 +270,50 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
     }
 }
 
+/// Draws the world in `home`, once for each time it's played.
+fn draw(home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
+    let mut hasher = DefaultHasher::new();
+    world.folder.hash(&mut hasher);
+    let whose = format!("world-{:016x}-", hasher.finish());
+    let name = format!("{whose}{}-{DRAWING}", world.played);
+    let drawn = Drawn {
+        wide: folder.join(format!("{name}-wide.png")),
+        card: folder.join(format!("{name}-card.png")),
+    };
+    if drawn.wide.exists() && drawn.card.exists() {
+        return Ok(Some(drawn));
+    }
+    let Some(scene) = near::read(home)? else {
+        return Ok(None);
+    };
+    // Those from when it was played before.
+    for old in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if old.file_name().to_string_lossy().starts_with(&whose) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    for ((wide, tall), path) in [(WIDE, &drawn.wide), (CARD, &drawn.card)] {
+        let (wide, tall) = (wide * 2, tall * 2);
+        let dots = art::paint(&scene, wide, tall, 2.);
+        let bad = || Error::Damaged(world.name.clone());
+        let size = |length: usize| u32::try_from(length).map_err(|_| bad());
+        let picture = image::RgbaImage::from_raw(size(wide)?, size(tall)?, dots).ok_or_else(bad)?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture
+            .write_to(&mut png, image::ImageFormat::Png)
+            .map_err(|error| Error::Damaged(error.to_string()))?;
+        write(path, png.get_ref())?;
+    }
+    Ok(Some(drawn))
+}
+
 /// Makes both pictures of a small PNG, once for each there is.
-fn view(png: &[u8], folder: &std::path::Path) -> Result<View> {
+fn view(png: &[u8], folder: &Path) -> Result<View> {
     view_of(png, Some(image::ImageFormat::Png), folder)
 }
 
 /// The same of a picture of any kind, as Modrinth has them.
-pub fn view_of(
-    bytes: &[u8],
-    format: Option<image::ImageFormat>,
-    folder: &std::path::Path,
-) -> Result<View> {
+pub fn view_of(bytes: &[u8], format: Option<image::ImageFormat>, folder: &Path) -> Result<View> {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let name = format!("{:016x}", hasher.finish());
@@ -310,7 +363,7 @@ pub fn view_of(
 }
 
 /// A large picture as a file of its own, at most 960 across.
-pub fn shot_of(bytes: &[u8], folder: &std::path::Path) -> Result<PathBuf> {
+pub fn shot_of(bytes: &[u8], folder: &Path) -> Result<PathBuf> {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let path = folder.join(format!("{:016x}-large.jpg", hasher.finish()));
@@ -365,6 +418,27 @@ mod tests {
         // One never played isn't backed up after playing.
         let done = change(&store, &one, Change::Played(0), 5).unwrap();
         assert!(matches!(done, Done::Quietly));
+    }
+
+    /// A world that hasn't been opened has no land to draw yet, and a damaged one
+    /// says so.
+    #[test]
+    fn a_world_not_opened_yet_isnt_drawn() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "One", "hill", "26.4.1").unwrap();
+        change(
+            &store,
+            &one,
+            Change::NewWorld("Home".into(), Mode::Survival),
+            5,
+        )
+        .unwrap();
+        let world = look(&store, &one).worlds.remove(0);
+        assert_eq!(world.drawn, None);
+        let home = worlds::home(&store, &one, &world.world.folder).unwrap();
+        std::fs::write(home.join("level.dat"), b"no").unwrap();
+        assert!(draw(&home, &world.world, folder.path()).is_err());
     }
 
     #[test]

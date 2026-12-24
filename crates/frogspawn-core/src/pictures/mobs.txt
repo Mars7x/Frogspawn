@@ -1,0 +1,3257 @@
+# Every mob, in shapes of our own. One sixteenth of a block each way, feet at
+# 0, x forward from the middle. The larger shapes come first, then what's on
+# them.
+#   = name        starts one; other names it goes by, or went by, follow
+#   way air       in the air or the water, not on the ground
+#   back 21       how high somebody sits on it
+#   var A c c c   a colour, by its coat where there are several; - is none,
+#                 and dye is one of the sixteen
+#   var2 A c c c  the same, by its marks
+#   like name     draws all of another, with its own colours
+#   b x y w h c   a box, lit from above and shaded behind
+#   h x y w h c   a head: a box that stands out from what's behind it
+#   r x y w h c   plain
+#   l x y w h c   shines
+#   g x w h c     a pair of legs, the far one darker
+#   c x y w h     a collar, on those that are tamed
+#   s x y w h c   a saddle, on those that have one
+#   size 2        drawn that many times as large
+#   art x y       a picture, its rows below from the top, its foot at y
+var K 1b1924
+var W ffffff
+
+= cow
+var A 463527 b06a30 7c3a28
+var B d0cbc3 c98444 8f4a34
+var M dedbd4 e2b98c d9a58e
+var N 8f8882 7a4a34 5a3028
+var H 8c8a86 5a4636 efe6d4
+g -10 4 12 A
+g 3 4 12 A
+r -10 0 4 1 1d1712
+r 3 0 4 1 1d1712
+r -8 5 2 3 B
+r 4 4 2 3 B
+b -11 12 18 10 A
+r -6 11 5 1 e79a9a
+art -10 12
+|...BBBBBB.......
+|...BBBBBB.......
+|....BBBB........
+|.....BB.........
+|................
+|.............BB.
+|BB..........BBB.
+|BBB.........BB..
+|BBBB............
+r -12 12 1 9 A
+r -12 11 1 2 B
+h 5 15 8 8 A
+art 4 15
+|.H......H.
+|HHBBAABBHH
+|.BBAAAABB.
+|.KWAAAAWK.
+|.AAAAAAAA.
+|.BAMMMMAB.
+|.BMKMMKMB.
+|.BMNNNNMB.
+|.BANNNNAB.
+
+= mooshroom mushroomcow
+var A a81f22 8a5a3a
+var B d8d2cc e6d6c0
+var M d8d2cc e6d6c0
+var N 6f6264 6f5446
+var H d8d2c4
+like cow
+art -11 22
+|..RRRR.......RRR.
+|.RRWRRR.....RWRRR
+|.RRRRWR.....RRRWR
+|...PP.........P..
+|...PP.........P..
+var R e0302c a8764a
+var P f0e6d6
+art 6 24
+|.RRRR.
+|RRWRRR
+|..PP..
+
+= pig
+var A f0a09f d9c49a c06a30
+var D d97f80 8a6b50 7e3c1c
+var L f8b9b6 ebdcb8 d88848
+g -9 4 6 A
+g 3 4 6 A
+r -9 0 4 1 D
+r 3 0 4 1 D
+b -9 6 16 8 A
+r -10 11 1 2 D
+r -7 12 9 1 L
+h 5 6 8 8 A
+art 5 6
+|AAAAAAAA
+|AALLLLAA
+|AAAAAAAA
+|KWAAAAWK
+|AADDDDAA
+|AADNNDAA
+|AALLLLAA
+|AAAAAAAA
+var N 8a3f46
+art 7 8
+|LLLL
+|NLLN
+|DDDD
+s -4 13 7 2 9a4a26
+s -3 9 1 4 6a3820
+
+= sheep
+var A dye
+var F c9a486
+var D b08a6c
+g -8 4 8 F
+g 3 4 8 F
+r -8 0 4 1 6a5040
+r 3 0 4 1 6a5040
+r -9 5 6 3 A
+r 2 5 6 3 A
+b -10 8 18 14 A
+h 5 14 10 9 A
+art 6 15
+|.FFFFFF.
+|FFFFFFFF
+|KWFFFFWK
+|FFFFFFFF
+|FFFPPFFF
+|.FFPPFF.
+var P e59a94
+
+= sheared_sheep
+var F e2c9b0
+var D c9a88a
+var P e59a94
+g -7 4 11 F
+g 3 4 11 F
+r -7 0 4 1 6a5040
+r 3 0 4 1 6a5040
+b -9 11 16 8 F
+r -6 13 3 1 D
+r 0 16 3 1 D
+h 6 14 8 8 F
+art 6 15
+|FFFFFFFF
+|FFFFFFFF
+|KWFFFFWK
+|FFFFFFFF
+|FFFPPFFF
+|FFFPPFFF
+
+= chicken
+var A f4f2ec 77727f e9b465
+var D d9d5cb 5a5664 c98a3a
+var F ffffff 928d9a f6d294
+g -2 1 5 e0b04a
+r -1 0 2 1 e0b04a
+r 2 0 1 1 a87c2e
+b -5 5 8 6 A
+r -7 8 2 3 D
+r -4 6 6 4 D
+r -3 7 5 1 F
+h 1 9 5 7 A
+art 0 7
+|.FFFFF.
+|.AAAAA.
+|.KAAAK.
+|.AAAAA.
+|.AYYYA.
+|.AZZZA.
+|.ARRRA.
+|..RR...
+|..RR...
+var Y dcb050
+var Z b88a34
+var R e02a24
+
+= wolf
+var A d3cfcb d98a3c f3f2ef 3b3a43 a29cab b86236 9a7c54 a58a78 d9bd8c
+var S bcb6b1 35303a e0dbd1 2b2a32 837d90 90472a 5a452e 7a5f50 -
+var Z - - - - - - - - 5f4833
+var F ecdfcc 4a4248 ece0d0 56545e f3eff4 f2dfc8 d8bf94 e8dacb 4a3a30
+var L c4bfba f2e9dc e8e4da 32313a efeaf0 f0d8bc c9ac7e d6c5b4 e9d6b0
+var E a89f98 35303a cfc6ba 26252c 6f697c 7a3a22 4a3826 6a5042 4a3a30
+# A slim body behind a thicker chest, a tail that hangs, a short muzzle.
+r -10 9 2 3 A
+r -12 7 3 3 A
+r -13 5 2 3 A
+r -14 3 2 3 L
+g -8 2 8 L
+g 1 2 8 L
+b -9 7 9 6 A
+r -9 11 9 2 S
+r -7 8 1 5 Z
+r -4 8 1 5 Z
+b -1 6 7 8 A
+r -1 12 7 2 S
+c 1 6 6 2
+h 3 8 8 7 A
+art 3 8
+|EA....AE
+|EE....EE
+|AAAAAAAA
+|ASAAAASA
+|AKWAAWKA
+|AAFKKFAA
+|AFFFFFFA
+|FFFKKFFF
+|.FFFFFF.
+
+= cat
+var A 8f6d48 1f1d29 eb9b32 e8decf 8f9092 f3efe7 ecc690 ede7dd f6f6f4 f0f0ee 17151f
+var S 5b3f29 - c9771c - 7a7b7e dd8f3f d4a066 cbbeac - 6b6c70 -
+var Q 5b3f29 - c9771c - 7a7b7e 3d343a d4a066 cbbeac - 6b6c70 -
+var F f1e8da f4f2ec faf1e2 5a463c a9aaac ffffff f8ead2 ffffff ffffff ffffff 17151f
+var E 5b3f29 1f1d29 c9771c 4a3a34 6d6e72 dd8f3f d9a86c 7d6a58 e8dcd8 6b6c70 17151f
+var T 4a3322 17151f c9771c 4a3a34 7a7b7e 3d343a d4a066 7d6a58 e4e4e0 5a5b60 17151f
+var G 76c94c 76c94c 76c94c 5ab8f2 eab23a eab23a 5ab8f2 5ab8f2 5ab8f2 76c94c f4b93a
+# Long, low and thin, on short legs; a small round head with upright ears
+# and slanted eyes; a long tail held up.
+r -12 9 2 2 A
+r -14 10 2 2 A
+r -15 11 2 5 A
+r -15 14 2 3 T
+r -14 16 2 2 T
+g -9 2 5 A
+g 1 2 5 A
+r -9 0 2 1 F
+r 1 0 2 1 F
+r 4 0 2 1 F
+b -11 5 15 5 A
+r -9 7 1 3 S
+r -7 6 1 4 Q
+r -5 7 1 3 S
+r -3 6 1 4 Q
+r -1 7 1 3 S
+c 1 5 6 1
+h 1 6 7 6 A
+art 0 5
+|.E.....E.
+|.EE...EE.
+|.EPAAAPE.
+|.AASQSAA.
+|.AGGAGGA.
+|.AGKAKGA.
+|WAFFPFFAW
+|.FFKFKFF.
+|W.FFFFF.W
+var P f09aa0
+
+= ocelot ozelot
+var A f0cc62
+var S 8a5a2a
+var Q 6a4220
+var F fbf0cc
+var E 6a4220
+var T 6a4220
+var G 6fd04a
+like cat
+r -10 7 1 1 Q
+r -8 8 1 1 Q
+r -6 6 1 1 Q
+r -4 8 1 1 Q
+r -2 6 1 1 Q
+r -15 12 2 1 Q
+
+= fox
+var A e27a26 eef2f2
+var F f8f1e6 ffffff
+var D 2a1c1a 8fa0a8
+var T f8f1e6 ffffff
+var S c4601a dbe4e6
+g -7 2 6 S
+g 1 2 6 S
+r -7 0 2 2 D
+r -4 0 2 2 D
+r 1 0 2 2 D
+r 4 0 2 2 D
+b -8 5 11 6 A
+r -7 5 9 1 F
+b -16 5 9 5 A
+r -15 9 7 1 S
+r -18 6 3 4 T
+h 1 6 8 6 A
+art 1 6
+|AF....FA
+|AF....FA
+|AAAAAAAA
+|SAAAAAAS
+|AAAAAAAA
+|WKAAAAKW
+|FFFKKFFF
+|.FFFFFF.
+
+= rabbit
+var A a37a55 f4f2ee 3b3842 f4f2ee f0d9a2 8a7862
+var L b98f68 ffffff 4a4753 ffffff f9e8bd 9f8d76
+var D 85603f d5d1cb 25232c d5d1cb d6b87a 6b5b48
+var B a37a55 f4f2ee 3b3842 403c48 f0d9a2 8a7862
+var M b98f68 ffffff 4a4753 545060 f9e8bd 9f8d76
+var C 7d5a3a cdc8c1 211f28 2a2730 cfb072 645542
+var Q a37a55 f4f2ee 3b3842 403c48 f0d9a2 8a7862
+var F d8bb98 ffffff 6a6772 ffffff fff6dc c4b49a
+var E 1e1410 c8322e 0a090d 1e1a22 1e1a1a 1a1614
+var P eda6aa
+# From the side: a round back, a big haunch with its long foot under it, a
+# tail, and ears straight up.
+art -9 0
+|...........C.QQ....
+|...........C.QP....
+|...........C.QP....
+|...........C.QP....
+|...........CQQQ....
+|...........QQQQQ...
+|......MMMLLAQQEQA..
+|....MMBBBBAAAQEQAP.
+|...MBBBBBBAAAAAAF..
+|..MBBBBBBBAADAFFF..
+|.FBBCCCBBBAAADDD...
+|FFBCMMMCBBAAAAF....
+|FFBBBBBBCBAAAFF....
+|.CBBBBBBCBAADAF....
+|..CBBBBBCCDADAA....
+|..FFFFFFF..FF.FF...
+
+= toast
+like rabbit
+var A f6f4f0
+var L ffffff
+var D d2cec9
+var B 2f2c37
+var M 45414f
+var C 1a1820
+var Q 2f2c37
+var F ffffff
+var E f6f4f0
+
+= killer_bunny
+like rabbit
+var A ffffff
+var L ffffff
+var D dad6d0
+var B ffffff
+var M ffffff
+var C d2cdc6
+var Q ffffff
+var F ffffff
+var E e02020
+
+= horse entityhorse
+var A e6e4e0 dba65e a45c2c 6e4428 2b2a33 77777d 45291d
+var D c4c1bc b98646 854622 553219 1e1d25 5f5f66 341d14
+var M c9c6c2 f6e8c8 3a2215 2c1a11 15141a 4a4a50 1f110b
+var N a9a4a0 a97840 6a3a20 472a1a 1a1920 505058 2b1810
+var2 X - f3f1ec - - -
+var2 Y - - f3f1ec - -
+var2 Z - - - f3f1ec 26242a
+# Its tail slopes back, its neck leans well forward, its head slopes down.
+art -18 8
+|.....MM
+|....MMM
+|....MMM
+|...MMM.
+|...MMM.
+|..MMM..
+|..MMM..
+|.MMM...
+|.MMM...
+|MMM....
+|MMM....
+|.M.....
+g -11 4 12 A
+g 5 4 12 A
+r -11 0 4 2 9a958e
+r 5 0 4 2 9a958e
+r -11 2 4 2 X
+r 5 2 4 2 X
+b -11 12 21 10 A
+r -8 13 9 6 Y
+r 4 14 4 5 Y
+r -9 18 2 2 Z
+r -5 14 2 2 Z
+r -2 19 2 2 Z
+r 1 15 1 1 Z
+art 2 17
+|.........MM.............
+|.........MAA.............
+|........MMAAAA...........
+|........MAAAAAAA.........
+|.......MMAAAWKAAA........
+|.......MAAAAKKAAAAA......
+|......MMAAAAAAAAAAAAA....
+|......MAAAAAAAAAAAAAAA...
+|.....MMAAAAAAADAAAAANNN..
+|.....MAAAAAAAADDAAANNKN..
+|....MMAAAAAAAD..DAAANNN..
+|....MAAAAAAAAD....DNNN...
+|...MMAAAAAAAD......DN....
+|...MAAAAAAAAD............
+|..MMAAAAAAAD.............
+|..MAAAAAAAAD.............
+|..MAAAAAAAD..............
+|..AAAAAAAAD..............
+|..AAAAAAAD...............
+|..AAAAAAA................
+art 14 27
+|XX...
+|.XXX.
+|...XX
+s -5 20 9 3 8a4222
+s -6 22 2 2 6a3018
+s 3 22 2 2 6a3018
+s -2 14 2 6 6a3018
+s -3 12 4 2 b8bcc4
+s 17 26 2 5 6a3018
+s 12 28 2 6 6a3018
+
+= donkey
+var A 8c7c6e
+var D 6e6056
+var M 40362f
+var N ddd3c6
+art -16 7
+|.....DD
+|....DDD
+|....DD.
+|...DDD.
+|...DD..
+|..MMM..
+|..MM...
+|.MMM...
+|.MM....
+|MM.....
+g -10 4 11 A
+g 4 4 11 A
+r -10 0 4 2 3a312b
+r 4 0 4 2 3a312b
+b -11 10 19 9 A
+r -9 10 14 2 N
+art 1 14
+|.....AA..................
+|.....ADAA................
+|......ADAA...............
+|......AADAA..............
+|.......AADA..............
+|........MAAAA............
+|.......MMAAAAAA..........
+|.......MAAAWKAAA.........
+|......MMAAAKKAAAAA.......
+|......MAAAAAAAAAANNN.....
+|.....MMAAAAAADAANNNNN....
+|.....MAAAAAAAD.DNNNKN....
+|....MMAAAAAAD....NNNN....
+|....MAAAAAAAD.....NN.....
+|...MMAAAAAAD.............
+|...MAAAAAAAD.............
+|..MMAAAAAAD..............
+|..AAAAAAAD...............
+|..AAAAAAA................
+s -5 17 9 3 8a4222
+s -2 12 2 5 6a3018
+
+= mule
+var A 633826
+var D 4a281b
+var M 2c1a12
+var F 8a5a40
+like donkey
+
+= skeleton_horse
+var A dcd9cf
+var D a5a298
+g -11 3 12 A
+g 6 3 12 A
+r -11 0 3 2 4a4640
+r 6 0 3 2 4a4640
+art -16 9
+|....DD
+|...DD.
+|...DD.
+|..DD..
+|..DD..
+|.DD...
+|.DD...
+|DD....
+b -11 19 21 2 A
+r -10 13 1 6 A
+r -7 12 1 7 A
+r -4 12 1 7 A
+r -1 12 1 7 A
+r 2 12 1 7 A
+r 5 12 1 7 A
+r 8 13 1 6 A
+r -9 12 17 1 D
+art 6 20
+|.....AAAA..........
+|....AAAAAAAA.......
+|....AAKKAAAAAA.....
+|....AAKKAAAAAAAA...
+|....AAAAAAAAAAKA...
+|....DAAAKAKAKAAA...
+|...AAD..DADADAD....
+|...DAA.............
+|..AAD..............
+|..DAA..............
+|.AAD...............
+|.DAA...............
+|AAD................
+
+= zombie_horse
+var A 5a8a56
+var D 416a42
+var M 2c4230
+var N 365a3a
+like horse
+r -7 14 5 4 9c3f3a
+r -6 15 3 1 e6dccb
+r 2 18 3 2 3a5a40
+r 8 27 3 2 3a5a40
+
+= camel
+var A e0a24c
+var D c0813a
+var F f0c47a
+r -14 18 2 9 D
+r -15 16 3 3 6a4628
+g -11 5 18 A
+g 6 5 18 A
+r -11 0 5 1 6a4628
+r 6 0 5 1 6a4628
+b -12 18 25 12 A
+r -10 18 20 2 D
+b -5 30 11 5 A
+# Its neck goes forward and then straight up.
+b 11 20 12 8 A
+b 16 24 7 19 A
+r 16 26 1 12 D
+b 16 37 7 6 A
+b 22 37 6 5 F
+r 23 38 5 1 6a4628
+r 27 40 1 1 K
+r 19 40 3 1 6a4628
+r 20 39 2 1 K
+r 16 42 1 2 D
+r 19 42 1 2 D
+s -9 30 4 3 a33a34
+s 6 30 4 3 a33a34
+s -7 19 2 11 6a3018
+
+= camel_husk
+var A 6b583f
+var D 4d3e2c
+var F 8a7554
+like camel
+r -7 21 6 4 c9b795
+r -5 22 1 3 4d3e2c
+r -3 22 1 3 4d3e2c
+r 18 29 3 3 c9b795
+
+= llama trader_llama
+var A ead8ac f1ede4 86502a c9c6b8
+var D cdb688 d5d0c4 643819 a5a294
+var F f8edd0 ffffff e6cfa6 e4e2d6
+g -9 4 12 A
+g 3 4 12 A
+r -9 0 4 1 6a5a48
+r 3 0 4 1 6a5a48
+b -10 11 17 10 A
+r -9 11 15 2 D
+r -12 17 2 4 D
+b 3 14 8 14 A
+c -6 14 9 7
+h 3 24 8 8 A
+art 3 24
+|DA....AD
+|DP....PD
+|DA....AD
+|AAAAAAAA
+|AAAAAAAA
+|AEEAAEEA
+|AWKAAKWA
+|AAFFFFAA
+|AAFKKFAA
+|AADEEDAA
+|AAAAAAAA
+var E 6a4a34
+var P c9a088
+
+= goat
+var A f1ede4
+var D d6cbb6
+var H 77736f
+g -8 3 7 A
+g 3 3 7 A
+r -8 0 3 2 6f6658
+r 3 0 3 2 6f6658
+b -9 8 16 11 A
+art -9 6
+|..D....D...D....
+|..D..D.D...D..D.
+|D.D..D....D...D.
+|D....D.D..D.....
+|...D...D.....D..
+|...D......D..D..
+|A.AA.A.AAA.A.AA.
+|A..A.A..A..A..A.
+r -10 16 1 2 A
+h 5 12 7 10 A
+art 1 8
+|.....HH.HH.....
+|.....HH.HH.....
+|.....HH.HH.....
+|.....HH.HH.....
+|.....HH.HH.....
+|....AAAAAAA....
+|.DDAAAAAAAAADD.
+|..DDAAAAAAADD..
+|....KWAAAWK....
+|....AAAAAAA....
+|....AAKKKAA....
+|....AGGGGGA....
+|....AGGGGGA....
+|....AAGGGAA....
+|......DAD......
+|......DAD......
+|.......D.......
+var G a09c96
+
+= panda
+var A 18171f 6b4a34
+var F f2f1ed f1e9de
+g -12 6 8 A
+g 3 6 8 A
+b -12 7 21 13 F
+b -3 7 11 13 A
+art -12 17
+|AA...
+|AAA..
+|A....
+h 5 6 13 11 F
+art 5 6
+|AAA.......AAA
+|AAA.......AAA
+|AAFFFFFFFFFAA
+|FFFFFFFFFFFFF
+|FFAAAFFFAAAFF
+|FAAAAAFAAAAAF
+|FAWAAAFAAAWAF
+|FAAAAFFFAAAAF
+|FAAAFAAAFAAAF
+|FFFFFFAFFFFFF
+|GFFFFFFFFFFFG
+|GGFFGFFFGFFGG
+|.GGFFGGGFFGG.
+var G c4c2bc
+
+= polar_bear polarbear
+var A f5f5f1
+var D dedccf
+var E a49f97
+g -13 6 10 A
+g 3 6 10 A
+r -13 0 6 1 2a2f2a
+r 3 0 6 1 2a2f2a
+b -14 9 25 14 A
+r -13 9 23 2 D
+r -4 18 1 5 D
+r -15 14 1 3 A
+h 8 11 9 9 A
+art 7 11
+|.EE.....EE.
+|.AEAAAAAEA.
+|.AAAAAAAAA.
+|.AAAAAAAAA.
+|.AKDAAADKA.
+|.AADEEEDAA.
+|.DADKKKDAD.
+|.DADKKKDAD.
+|.DDDDDDDDD.
+|.ADDDDDDDA.
+
+= turtle
+var A 58b84c
+var D 2c6f3c
+var F d8c88c
+# A dark shell over a pale one, and long flat flippers.
+r -11 1 6 1 A
+r -13 0 5 1 A
+r 2 2 4 1 A
+r 0 1 4 1 A
+r -5 0 7 1 A
+b -9 2 17 3 F
+b -10 5 18 5 D
+b -8 9 14 2 D
+art -9 5
+|...LL..LLL..LL..
+|................
+|.LLL..LLLL..LLL.
+|.L.L..L..L..L.L.
+|................
+|LL..LLL..LLL..LL
+var L 4a9450
+h 7 4 6 5 A
+art 7 4
+|AAAAAA
+|AAAAAA
+|KAAAAK
+|AADDAA
+|AAAAAA
+
+= frog
+var A d8733a 5c8f30 c3c5a8
+var L ec9058 77ab45 d9dac2
+var D a9522a 41691f 9a9c80
+var F f0c680 dbd68e efeedd
+var S d6a45e bdb76c d3d2ba
+var Y d2dc7a d8d070 e6e2a0
+# From the front: its eyes stand up out of its head, over a wide mouth, a
+# pale throat, and arms with its haunches behind them.
+art -7 0
+|..LLL.....LLL..
+|..YKK.....KKY..
+|..YKKLLLLLKKY..
+|..LLLLLLLLLLL..
+|..AAAAAAAAAAA..
+|..DDDDDDDDDDD..
+|..SFFFFFFFFFS..
+|.LAFFFFFFFFFAL.
+|LAAASFFFFFSAAAL
+|DAADASSSSSADAAD
+|DDD.DAD.DAD.DDD
+
+= armadillo
+var A a65852
+var D 7f3f3e
+var F dd9d92
+r -11 5 2 2 F
+r -13 3 2 3 F
+g -6 2 3 F
+g 2 2 3 F
+b -9 2 14 10 A
+art -8 3
+|.DD...DD....
+|D..D.D..D..D
+|....D....DD.
+|D..D.D..D..D
+|.DD...DD....
+|............
+|DDDDDDDDDDDD
+h 4 3 5 5 F
+art 3 3
+|.FF.FF.
+|.FF.FF.
+|.EF.FE.
+|.EF.FE.
+|.FFFFF.
+|.KFFFK.
+|.FFFFF.
+|.FEEEF.
+|..EKE..
+var E efb8b0
+
+= sniffer
+var A 8f2320
+var D 5f1213
+var G 2c7a52
+var H 1c5a40
+var L 3f9a78
+var Y f2bd34
+var N d99a1e
+r -17 0 7 5 332741
+r -4 0 7 5 332741
+r 9 0 7 5 332741
+r -17 0 7 1 1f1829
+r -4 0 7 1 1f1829
+r 9 0 7 1 1f1829
+b -19 3 34 10 A
+art -19 3
+|.D..D...D..D...D..D..D...D..D...D.
+|.D..D.D.D..D.D.D..D..D.D.D..D.D.D.
+|DD.D..D.D.D..D.DD.D.D..D.D.D..D.DD
+|DD.D.DD.DDD.DD.DD.DDD.DD.DDD.DD.DD
+b -20 12 36 18 G
+art -20 9
+|.L..LL..L..LL...L..LL..L..L.LL..L...
+|L..L..L..LL..L.L..L..LL..L..L..L..L.
+|.H.L..H..L..H..L.H..L..H.L..H..L.H..
+|.H....H.....H....H.....H....H....H..
+|....H....H....H....H.....H....H....H
+|H...H....H....H....H.....H....H....H
+|H.H...H....H....H....H.H....H...H...
+|..H.H.H..H.H..H.H..H.H.H..H.H.H.H.H.
+|H.H.H.HH.H.HH.H.HH.H.H.HH.H.H.HH.H.H
+|HHH.HHHH.HHHH.HHHH.HHH.HHHH.HHHH.HHH
+|HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH
+|HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH
+|GHGHHGHGHHGHGHHGHGHHGHGHHGHGHHGHGHHG
+|.H.GH.H.HG.H.GH.H.HG.H.GH.H.HG.H.GH.
+|...H....H....H....H....H....H....H..
+# Its beak faces us, two nostrils high on it and a long mouth.
+h 6 2 16 16 A
+art 6 2
+|GHGGHGGGGHGGHGGH
+|AAAAAAAAAAAAAAAA
+|DAYYYYYYYYYYYYAD
+|DAYYRRYYYYRRYYAD
+|DAYYRRYYYYRRYYAD
+|DAYYRRYYYYRRYYAD
+|DAYYYYYYYYYYYYAD
+|DAYYYYYYYYYYYYAD
+|DANYYNYYYNYYYNAD
+|DARRRRRRRRRRRRAD
+|DANNYNNYNNYNNNAD
+|DAYYYYYYYYYYYYAD
+|DAYYYYYYYYYYYYAD
+|DANYYYYYYYYYYNAD
+|GHNNNNNNNNNNNNHG
+|.H............H.
+var R 8a5410
+
+= hoglin
+var A d4845c
+var D ad5f40
+var L e6a173
+var B 8a5238
+var Y f2eaa0
+var S 3c444c
+var T 77828a
+g -14 6 11 A
+g 3 6 11 A
+r -14 0 6 2 453a30
+r 3 0 6 2 453a30
+b -15 11 26 14 A
+r -15 11 26 3 D
+r -12 20 15 2 L
+r -9 17 12 1 D
+art -9 25
+|....T.S..T.....
+|.S..TST.ST.T...
+|.ST.TSTSST.TS..
+|TSTSTSTSSTSTS.T
+|TSTSTSTSSTSTSST
+h 5 6 14 17 A
+art 1 6
+|....AAAAAAAAAAAAAA....
+|....AAAALLLLLLAAAA....
+|...DAAAAAAAAAAAAAAD...
+|..DAAAALLLLLLLLAAAAD..
+|.DAAAAAAAAAAAAAAAAAAD.
+|DDAAKWAAAAAAAAAAWKAADD
+|DD..AAAAAAAAAAAAAA..DD
+|...YYAAADDDDDDAAAYY...
+|...YYAAAAAAAAAAAAYY...
+|...YYAADDDDDDDDAAYY...
+|...GYAAAAAAAAAAAAYG...
+|...GGAADDDDDDDDAAGG...
+|...GGAAAAAAAAAAAAGG...
+|....BBBBBBBBBBBBBB....
+|....BKKKBBBBBBKKKB....
+|....BKKKBBBBBBKKKB....
+|.....BBBBBBBBBBBB.....
+var G b8a860
+
+= zoglin
+var A e08278
+var D b35a5c
+var L efa399
+var B 8a4a4c
+var Y f4f0e4
+var S 5a7a48
+var T 86a05e
+like hoglin
+r -8 13 8 6 6d8a4a
+r -7 14 1 5 efe8d8
+r -5 14 1 5 efe8d8
+r -3 14 1 5 efe8d8
+r 13 18 4 3 6d8a4a
+
+= strider
+var A a5333a 7a5068
+var D 6e1c25 4f3447
+var L d9b9a6 cbb6c4
+var N 6b4248 584a5c
+r -7 0 4 16 N
+r 3 0 4 16 N
+r -7 0 4 2 A
+r 3 0 4 2 A
+r -7 9 2 7 A
+r 5 9 2 7 A
+r -7 4 1 3 A
+r 6 4 1 3 A
+b -8 16 16 14 A
+art -13 16
+|..........................
+|.L......................L.
+|..LLL................LLL..
+|..........................
+|.L......................L.
+|..LLL................LLL..
+|.LL...DD..........DD...LL.
+|L......................L.L
+|.....AAAAAAAAAAAAAAAA.....
+|..LL.AWKAAAAAAAAAAKWA.LL..
+|.L...AAAAAAAAAAAAAAAA...L.
+|L....AAADDDDDDDDDDAAA....L
+|.....AAADAAAAAAAADAAA.....
+|.....DDDDDDDDDDDDDDDD.....
+s -5 29 10 2 9a4a26
+
+= ravager
+var A 63564f
+var D 473d39
+var L 7a6b62
+var G 5f8886
+var H a9c6c0
+var N 2c2a2a
+var U 9aa58c
+g -23 8 37 A
+g -2 8 37 A
+# Its armour: a plate over each leg, and more by each foot.
+art -23 0
+|HHHHHHHH.............HHHHHHHH
+|GGHGGHGG.............GGHGGHGG
+|GHGGGGHG.............GHGGGGHG
+|HHHHHHHH.............HHHHHHHH
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|HHHHHHHH.............HHHHHHHH
+|GGGHGGGG.............GGGHGGGG
+|.............................
+|.............................
+|.............................
+|.............................
+|.............................
+|HHHHHHHH.............HHHHHHHH
+|GHGGGGHG.............GHGGGGHG
+|GGHGGHGG.............GGHGGHGG
+|HHHHHHHH.............HHHHHHHH
+|.............................
+|.............................
+|.............................
+|.............................
+|DDDDDDDD.............DDDDDDDD
+b -15 16 13 21 A
+r -15 16 13 3 D
+r -13 30 6 2 L
+r -10 23 7 2 L
+r -10 19 2 18 G
+r -14 18 9 4 b8501f
+r -14 18 9 1 8a3a16
+h 4 13 18 21 A
+art 0 9
+|.UU...................UU.
+|.UUU.................UUU.
+|..UUU...............UUU..
+|...UUUAAAAAAAAAAAAAUUU...
+|....UUAAALLLLLLLAAAUU....
+|....AAAAALLLLLLLAAAAA....
+|....AAAALLLLLLLLLAAAA....
+|....ALAAALLLLLLLAAALA....
+|....AAAAAALLLLLAAAAAA....
+|....AAAAAALLLLLAAAAAA....
+|....NNNNNNNNNNNNNNNNN....
+|....NNNNNNNNNNNNNNNNN....
+|....AANWWVNNNNNVWWNAA....
+|....AAANWVNNNNNVWNAAA....
+|....AAAAAANNNNNAAAAAA....
+|....ADAAAANNNNNAAAADA....
+|....AAAAAANNNNNAAAAAA....
+|....ALAAAANNNNNAAAALA....
+|....AAAAAANNNNNAAAAAA....
+|....NNNNNNNNNNNNNNNNN....
+|....NHNNNNNNNNNNNNNHN....
+|....AAAAAANNNNNAAAAAA....
+|....DDDDDDNNNNNDDDDDD....
+|..........NNNNN..........
+|..........NNNNN..........
+var V 4fa060
+
+= zombie giant
+var S 63994a
+var D 3f6d32
+var A 1fa5a5
+var C 158386
+var P 47409a
+var Q 37317c
+var B 5a5a64
+b -4 0 4 12 P
+b 0 0 4 12 Q
+r -4 0 8 2 B
+b -4 12 8 12 A
+b -8 12 4 12 A
+b 4 12 4 12 C
+r -8 12 4 8 S
+r 4 12 4 8 S
+r -8 12 4 1 D
+r 4 12 4 1 D
+art -4 12
+|AAASSAAA
+|AAAASAAA
+|AAAAAAAA
+|ACAAAAAA
+|AAAAAACA
+|AAAAAAAA
+|ACAAAAAA
+|AACAAACA
+|AAACAAAA
+|QCAQAACQ
+|PQPPQPPP
+|PPPPPPPP
+h -4 24 8 8 S
+art -4 24
+|DDDDDDDD
+|DSDSSDSD
+|SSSSSSSS
+|SDSSSSDS
+|SKKSSKKS
+|SSSDDSSS
+|SSDSSDSS
+|SSDDDDSS
+
+= zombie_villager
+var S 63994a
+var D 3f6d32
+var2 A 6b4c3c d08a3a a88a3a 8a2f38 a9c0c4 5a7a3a 7a6250
+var2 C 523a2e a86a28 7a6428 641f28 7d989e 41592a 5c4839
+var H - 8a8a92 a84a48 e8c860 7a3a86 e0c048 b08a50 a87a44 6f4a30 a8342e 5a5a60 - 8a4a3a 5a4a40 3a3a42
+r -4 0 3 4 S
+r 1 0 3 4 S
+b -4 3 8 20 A
+r -1 3 2 16 C
+b -8 12 4 11 C
+b 4 12 4 11 C
+r -8 12 4 6 S
+r 4 12 4 6 S
+h -4 23 8 10 S
+art -4 23
+|SSSSSSSS
+|SDSSSSDS
+|SSSSSSSS
+|SDDDDDDS
+|SRRSSRRS
+|SSSSSSSS
+|SSSSSSSS
+|SSSSSSSS
+|DSSSSSSD
+|SDDDDDDS
+b -1 22 2 5 D
+r -4 32 8 2 H
+r -5 31 10 1 H
+var R c8352e
+
+= husk
+var S 9b7f52
+var D 6d5836
+var A d8bb7a
+var C b8985a
+var P 54452e
+var Q 443724
+var B 3a2f20
+like zombie
+art -4 9
+|A..AA..A
+|AA.AAA.A
+|AAAAAAAA
+art -4 26
+|DDDDDDDD
+|ADDAADDA
+|ADSSSSDA
+|SSSSSSSS
+|SKKSSKKS
+|SSSSSSSS
+
+= drowned
+var S 4f9c90
+var D 2f6c66
+var A 7a5640
+var C 5a3f30
+var P 46707c
+var Q 365864
+var B 3f8478
+like zombie
+art -5 26
+|.V.SSDSVVV
+|.VVSSSDSVV
+|.SDSSSSSVS
+|.SSSDSSDSS
+|.SGGSSGGS.
+|.SSSCCSSS.
+r -2 25 5 1 9ff2e6
+r -2 14 2 5 S
+r 2 18 1 4 V
+r -8 20 2 3 V
+r -3 4 2 3 S
+r 2 7 1 4 V
+r -4 7 8 5 A
+r -3 8 3 2 C
+var V 55a03a
+var G 9ff2e6
+
+= frostbite
+var S 6fa3a4
+var D 4b8088
+var A 234f74
+var C 1c3f60
+var P 70503a
+var Q 5a3f2e
+var B dcf2f8
+like zombie
+art -5 24
+|.SSDSSWWIW
+|.SSSSDSWIW
+|.DSSSSSIW.
+|.SSDDSSSW.
+|.SEESSEES.
+|WISSDDSSS.
+|WSSSSSSSI.
+|.DSSDDSSD.
+var E 2a1c16
+art -9 18
+|WWIWWW......WWIWWW
+|WWWWIWW....WWWWWWI
+|WIWW.WWWIIWWW.WWIW
+|I.W....WWW...I.W..
+|..W.....I......W..
+|..I............I..
+art -5 0
+|.....W....
+|.W...WI.W.
+|.WI.WWW.WI
+|WWWWWWWWWW
+|WIWWWWWWIW
+var I bfe2f0
+var W f4fbff
+
+= skeleton
+var S cfcfcb
+var L e4e4df
+var D 85858a
+r -3 0 2 12 S
+r 1 0 2 12 S
+r -3 0 1 12 D
+r 1 0 1 12 D
+r -4 0 3 1 S
+r 1 0 3 1 S
+r -1 12 2 12 D
+art -4 12
+|SSSSSSSS
+|DSSSSSSD
+|.SDSSDS.
+|.SSSSSS.
+|.D.SS.D.
+|.SSSSSS.
+|.D.SS.D.
+|..SSSS..
+|...SS...
+|...DD...
+|.SSSSSS.
+|.SSDDSS.
+r -6 12 2 11 S
+r -6 12 1 11 D
+r 4 12 2 11 S
+h -4 24 8 8 S
+art -4 24
+|LLLLLLLL
+|LSSSSSSL
+|SSSSSSSS
+|SSSSSSSS
+|SKKSSKKS
+|SSSDDSSS
+|SKKKKKKS
+|SSSSSSSS
+# Its bow.
+art 5 6
+|.FF....
+|..FF...
+|..W.F..
+|..W..F.
+|..W..F.
+|..W..F.
+|..W..G.
+|..W..G.
+|..W..F.
+|..W..F.
+|..W..F.
+|..W.F..
+|..FF...
+|.FF....
+var F 8a5a34
+var G 4a3a30
+
+= stray
+var S 9fb0b4
+var L 5d767c
+var D 5a6f76
+like skeleton
+art -6 8
+|CC.CCCCCC.CC
+|CCCCCDDCCCCC
+|CCCCCCCCCCCC
+|CD.CCDDCC.DC
+|.C.CDCCDC.C.
+|.C.CCCCCC.CC
+|.D.DC..CD.D.
+|CC.CCCCCC.C.
+|C...CCCC...C
+|...CCCCCC...
+|...C.CC.C...
+|...C..C.C...
+|....C...C...
+art -5 24
+|CCCCCCCCCC
+|CCDCCCCDCC
+|CCCCCCCCCC
+|CC.CCCC.CC
+|C..CSSC..C
+|C.EE..EE.C
+|C........C
+|..SDDDDS..
+|..SSSSSS..
+var C 526a70
+var E f2f8fa
+
+= bogged
+var S c8c79c
+var L 5f7a2f
+var D 7b7d54
+like skeleton
+art -6 17
+|MM.MMDMMM.MM
+|MD.MMMMDM.MM
+|M..MDMMMM.DM
+|....M.MM..M.
+|......M.....
+art -4 24
+|MMMMMMMM
+|MMDMMMSM
+|MMMDMSSS
+|M.MM.SSM
+|MUUMSUUS
+|MMDMSSSS
+|DKKKKKKS
+|MM.MSS.S
+art -5 32
+|.....RRR..
+|.....RRWR.
+|EE..RRRRRR
+|.E.....E..
+var M 5f7a2f
+var R d8322c
+var E c98a6a
+var U eef4c0
+
+= parched
+var S 8f8878
+var L d9bc7e
+var D 5e594d
+like skeleton
+art -4 13
+|CCCCCCCC
+|CCDCCCDC
+|..CCCC..
+|.CCCCCC.
+|...CC...
+|.CCCCCC.
+|........
+|.CCCC...
+r -6 19 2 4 C
+r 4 20 2 3 C
+r -3 5 2 3 C
+r 1 2 2 4 C
+r -4 30 8 2 C
+r 3 25 1 5 C
+r -4 26 1 3 C
+r -3 27 2 1 fbe8c0
+r 1 27 2 1 fbe8c0
+var C d9bc7e
+
+= wither_skeleton
+var S 33333a
+var L 45454e
+var D 1e1e24
+r -3 0 2 15 S
+r 1 0 2 15 S
+r -3 0 1 15 D
+r 1 0 1 15 D
+r -1 14 2 13 D
+art -4 15
+|SSSSSSSS
+|DSSSSSSD
+|.SDSSDS.
+|.SSSSSS.
+|.D.SS.D.
+|.SSSSSS.
+|.D.SS.D.
+|..SSSS..
+|...SS...
+|...DD...
+|.SSSSSS.
+|.SSDDSS.
+r -6 14 2 13 S
+r -6 14 1 13 D
+r 4 14 2 13 S
+h -4 27 8 8 S
+art -4 27
+|LLLLLLLL
+|LSSSSSSL
+|SSSSSSSS
+|SSSSSSSS
+|SKKSSKKS
+|SSSDDSSS
+|SKKKKKKS
+|SSSSSSSS
+# A stone sword, held up.
+art 3 11
+|........GG
+|.......GHG
+|......GHG.
+|.....GHG..
+|....GHG...
+|...GHG....
+|G.GHG.....
+|GGHG......
+|.GG.......
+|FGGG......
+|F.........
+var G 6b6b70
+var H 9a9aa0
+var F 6a4a30
+
+= creeper
+var A 57b04c
+var D 3c8636
+var L 9bd98c
+var P b8e8a8
+b -4 0 4 6 D
+b 0 0 4 6 A
+r -4 0 8 1 2a4a28
+art -4 0
+|ADAALAAD
+|LAADAALA
+|ADAAADAA
+|DAADDAAD
+|DDAADDAA
+|KDKDKDKD
+b -4 6 8 12 A
+art -4 6
+|ADAALAAL
+|LALAADAA
+|ADAPAAAD
+|AALADALA
+|DAAALAAA
+|ALADAALA
+|AAPAALAD
+|DAAADAAA
+|ALADAAPA
+|AADALAAD
+|DAAAADAA
+|ADALAAAD
+h -4 18 8 8 A
+art -4 18
+|ALAADAAL
+|LAADAALA
+|AKKAAKKA
+|AKKAAKKA
+|LAAKKAAD
+|AAKKKKAA
+|DAKKKKAL
+|AAKAAKAA
+s -5 0 1 27 7fd0ff
+s 4 0 1 27 7fd0ff
+s -5 26 10 1 7fd0ff
+s -5 9 10 1 7fd0ff
+s -5 18 10 1 bfeaff
+
+= enderman
+var A 17151f
+var D 0e0c15
+var L 262332
+r -3 0 2 30 A
+r 1 0 2 30 A
+r -3 0 1 30 D
+r 1 0 1 30 D
+b -4 29 8 13 A
+r -2 33 1 3 L
+r 1 37 2 1 L
+r -6 13 2 29 A
+r 4 13 2 29 A
+r -6 13 1 29 D
+h -4 42 8 8 L
+r -4 42 8 7 A
+l -4 45 3 1 e58cff
+l 1 45 3 1 e58cff
+l -3 45 1 1 ffffff
+l 2 45 1 1 ffffff
+
+= villager
+# Its clothes by where it's from, then what it does.
+var S c18a6c
+var T a87356
+var N 8f5b42
+var2 A 6a4c3c e8882c c9a02e 8a2434 dcd6c4 4a7030 6f6a62
+var2 C 513930 f0c890 5a9a3c 5a5230 6f9298 345020 3a3634
+var2 J - e8641c - 7a8a3a 5f93a0 48782c -
+var H - 7d7f88 b04a48 - 5a2f66 e2bd3e c9964a 8a5a34 - 9c2a2a - - 7a3a30 - 2c2a30
+var I - 7d7f88 d8d4cc e2b83a 7a3f8c c8503a 5a8fb0 d9d2c0 8a4a24 e4e0d4 2f2c30 7a9a3c e8e2d4 3a3436 4a4048
+r -4 0 3 3 S
+r 1 0 3 3 S
+b -4 2 8 20 A
+art -4 2
+|C.C..C.C
+|C.CCCC.C
+|CCCCCCCC
+r -1 5 2 10 C
+r -4 9 8 1 I
+r -3 10 6 6 I
+b -8 16 4 7 A
+b 4 16 4 7 A
+b -8 14 16 4 S
+r -4 14 8 4 T
+r -1 14 1 4 N
+r -4 14 8 1 N
+h -4 23 8 10 S
+art -5 21
+|.STSSSSTS.
+|.SSSSSTSS.
+|.SSTSSSSS.
+|.SSSSSSSS.
+|.SSSSSSSS.
+|.SBBBBBBS.
+|.SWGSSGWS.
+|.TSSSSSST.
+|.TSNSSNST.
+|CTSSSSSSTC
+|CCTSSSSTCC
+|.CCC..CCC.
+r -1 22 2 5 N
+r -4 31 8 1 J
+r -4 32 8 2 H
+r -4 31 8 1 H
+var B 3f281c
+var G 2f9a3a
+
+= farmer_hat
+like villager
+r -8 31 16 1 c9a236
+b -4 32 8 3 dcbb48
+r -4 32 8 1 8a6428
+r -7 31 14 1 dcbb48
+
+= librarian
+like villager
+b -4 31 8 3 9c2326
+art -4 31
+|........
+|FFRRRRFF
+|......R.
+|......R.
+var F efe2c4
+var R c22a2a
+r -3 25 2 1 cfeef6
+r 1 25 2 1 cfeef6
+
+= wandering_trader
+var S c18a6c
+var T a87356
+var N 8f5b42
+var A 33538f
+var C 243c6c
+var Y e2ae3e
+var R 8f1c18
+r -4 0 3 3 S
+r 1 0 3 3 S
+r -4 1 3 1 R
+r 1 1 3 1 R
+b -4 2 8 20 A
+r -2 3 4 17 4a5c36
+r -3 3 1 18 Y
+r 2 3 1 18 Y
+r -2 3 1 14 R
+r 1 3 1 14 R
+r -4 2 8 1 Y
+b -8 16 4 7 A
+b 4 16 4 7 A
+b -8 14 16 4 A
+r -4 14 8 4 S
+r -5 14 1 4 Y
+r 4 14 1 4 Y
+r -4 14 8 1 N
+b -5 28 10 5 A
+r -5 28 10 1 C
+art -5 21
+|.OYYYYYYO.
+|OYRRRRRRYO
+|YSBBBBBBSY
+|YSWGSSGWSY
+|YRRRSSRRRY
+|YRTRRRRRRY
+|ORRSSSSRRO
+|.OYSSSSYO.
+|..YY..YY..
+r -1 23 2 4 N
+var O b8741e
+var B 3f281c
+var G 2f9a3a
+
+= witch
+var S b5a690
+var T 948770
+var A 4d1f72
+var C 38124f
+var V 2b2a34
+var H 201f28
+r -4 0 3 3 4a4640
+r 1 0 3 3 4a4640
+b -4 2 8 20 A
+r -4 2 8 2 C
+r -1 3 2 17 3f5a28
+b -8 16 4 7 A
+b 4 16 4 7 A
+b -8 14 16 4 A
+r -8 14 16 1 C
+r -1 14 2 4 C
+h -4 23 8 9 S
+art -4 21
+|SSSSSSSS
+|SSSSSSSS
+|SBBBBBBS
+|SWPSSPWS
+|TSSSSSST
+|TSSSSSST
+|TSSSSSST
+|HTSSSSTH
+|HHSSSSHH
+|.HHSSHH.
+|..H..H..
+r -1 23 2 5 8f5b42
+r 1 24 1 1 5a7a3a
+var B 33301c
+var P 7a4a9a
+b -6 32 13 2 V
+b -4 34 9 4 V
+r -4 34 9 1 H
+r -2 35 4 2 1f6a2a
+r -1 35 2 2 44c454
+b -2 38 6 4 V
+b 0 42 3 2 V
+r 1 44 2 1 V
+
+= pillager
+var S 93a0a0
+var T 78868a
+var N 6b787c
+var A 4a2a2e
+var C 38323a
+var L 3a2c26
+b -4 0 4 12 C
+b 0 0 4 12 C
+r -4 0 8 4 L
+r -4 3 8 1 6a4a30
+b -4 9 8 15 A
+art -4 9
+|CCWWWWCC
+|CACWWCAC
+|AAACCAAA
+|CACAACAC
+|AAAAAAAA
+|CACAACAC
+|AAAAAAAA
+|CACAACAC
+|AAAAAAAA
+|KKKHHKKK
+|KKKHHKKK
+|CACAACAC
+|AAAAAAAA
+|CACAACAC
+|CCCCCCCC
+var H c9ccd2
+var W b9c0c2
+b -8 12 4 12 A
+r -8 12 4 3 S
+b 4 17 4 7 A
+r 5 15 4 3 S
+h -4 24 8 10 S
+like illager_face
+# Its crossbow, held up.
+art 2 14
+|....HHHHH....
+|..HHH.F.HHH..
+|.HH...F...HH.
+|HH.W..F..W.HH
+|H...W.F.W...H
+|.....WFW.....
+|......F......
+|......F......
+|.....FF......
+|.....FF......
+r 5 15 4 3 S
+var F 8a5a34
+
+= illager_face
+var B 33383a
+art -4 24
+|SSSSSSSS
+|SSSTSSSS
+|SSSSSSTS
+|BBBSSBBB
+|SBBSSBBS
+|SWGSSGWS
+|TSSSSSST
+|TTSSSSTT
+|TTTSSTTT
+|.TTNNTT.
+b -1 22 2 5 N
+var G 2a7a4a
+
+= vindicator
+var S 93a0a0
+var T 78868a
+var N 6b787c
+var C 3a3a3c
+b -4 0 4 12 2f6464
+b 0 0 4 12 275454
+r -4 0 8 2 2a2a2c
+b -4 11 8 13 C
+r -2 11 4 13 b9c0c2
+r -2 11 1 13 55565a
+r 1 11 1 13 55565a
+r -4 11 8 2 2a2a2c
+b -8 12 4 12 C
+r -8 12 4 3 S
+b 4 16 4 8 C
+r 5 14 4 3 S
+h -4 24 8 10 S
+like illager_face
+# Its iron axe, held up.
+r 8 5 2 22 F
+r 9 5 1 22 E
+art 7 18
+|....HHH.
+|...HHHHH
+|.HHHHHHH
+|HHHHHHHI
+|HIHHHHHI
+|..HHHHHI
+|...HHHII
+|....III.
+r 6 13 4 3 S
+var E 6a4326
+var H d8dce2
+var I a6acb6
+var F 8a5a34
+
+= evoker
+var S 93a0a0
+var T 78868a
+var N 6b787c
+var A 211f24
+var Y dcb648
+r -4 0 3 3 55585a
+r 1 0 3 3 55585a
+b -4 2 8 22 A
+r -1 3 2 13 Y
+r -4 2 8 1 Y
+art -4 16
+|Y......Y
+|YY....YY
+|.YY..YY.
+|..YYYY..
+|...YY...
+|...YY...
+b -8 23 4 10 A
+b 4 23 4 10 A
+r -8 33 4 3 S
+r 4 33 4 3 S
+r -8 32 4 1 Y
+r 4 32 4 1 Y
+r -5 23 1 13 111015
+r 4 23 1 13 111015
+h -4 24 8 10 S
+like illager_face
+
+= illusioner
+var S 93a0a0
+var T 78868a
+var N 6b787c
+var A 1f5590
+var C 163f6e
+r -4 0 3 3 55585a
+r 1 0 3 3 55585a
+b -4 2 8 22 A
+r -1 3 2 19 C
+art -4 4
+|.P....Y.
+|........
+|..Y.....
+|.....P..
+|.P......
+|......Y.
+|........
+|..Y..P..
+|........
+|.P....Y.
+var P d98ad0
+var Y e6d24a
+b -8 12 4 12 A
+b 4 17 4 7 A
+r -8 12 4 3 S
+r 5 15 4 3 S
+h -4 24 8 10 S
+like illager_face
+b -5 31 10 5 A
+r -5 24 1 8 A
+r 4 24 1 8 A
+art 5 6
+|.FF....
+|..FF...
+|..W.F..
+|..W..F.
+|..W..F.
+|..W..F.
+|..W..F.
+|..W..F.
+|..W..F.
+|..W..F.
+|..W..F.
+|..W.F..
+|..FF...
+|.FF....
+var F 8a5a34
+
+= piglin
+var S eca679
+var T cd8357
+var A 6a3d25
+var C 4c2a1a
+var Y f2c33a
+b -4 0 4 12 A
+b 0 0 4 12 C
+r -4 0 8 3 S
+r -4 0 8 1 T
+b -4 12 8 12 A
+art -4 12
+|SSSSSSSS
+|ASSSSSSA
+|AASSSSAA
+|AAASSAAA
+|ACAAAACA
+|AAAAAAAA
+|CCCCCCCC
+|CYYYCCCC
+|CCYYYYCC
+|CCCCCYYC
+|AAAAAAAA
+|ACACACAC
+b -8 12 4 12 S
+r -8 18 4 2 C
+b 4 12 4 12 S
+r 4 18 4 2 C
+h -5 24 10 8 S
+# Ears that hang out to the sides, a wide snout and two small tusks.
+art -8 24
+|....................
+|..TSSSSSSSSSST..
+|.TTSSSTSSTSSSTT.
+|.TT.KWSSSSWK.TT.
+|TT.SSSSLLSSSS.TT
+|TT.STSNLLNSTS.TT
+|T..SVLNLLNLVS..T
+|...TVLLLLLLVT...
+var L f8c39a
+var N 8a2f28
+var V fbf6d8
+# A golden sword.
+art 6 8
+|.........
+|......YG.
+|.....YGY.
+|....YGY..
+|...YGY...
+|G.YGY....
+|GGGY.....
+|.GG......
+|FGGG.....
+|F........
+var G ffe680
+var F 7a4a2a
+
+= piglin_brute
+var A 2f2a30
+var C 201c22
+like piglin
+r -4 20 8 2 d9a52e
+r -8 22 5 2 d9a52e
+r 3 22 5 2 d9a52e
+art 7 17
+|YYYY.
+|YGGYY
+|YGGYF
+|.YYFF
+
+= zombified_piglin zombie_pigman pigzombie
+var S ea9791
+var T c76d6c
+var A 6b4a30
+var C 4c3422
+var L f4b3ab
+like piglin
+# Half its face is bone.
+art 0 24
+|MBBBB
+|MMBBB
+|MBBBB
+|MBKKB
+|BBKKB
+|MKBBB
+|MMBBB
+|MBDBD
+var D 9c9a94
+art 0 14
+|MMMM
+|DBBD
+|MMMM
+|DBBD
+|MMMM
+|DBBD
+r -8 13 4 3 M
+r 5 20 3 3 M
+r -3 5 3 4 M
+r -4 28 2 3 M
+var M 5f7a34
+var B dedcd8
+
+= iron_golem villagergolem
+# Shoulders wider than the rest, arms to its knees, a long nose.
+var A dcd1c4
+var D b5a08c
+var L ece6dc
+var V 5f9438
+var Y f2cf3c
+b -7 0 6 16 A
+b 1 0 6 16 A
+r -7 0 6 1 D
+r 1 0 6 1 D
+r -7 7 6 1 D
+r 1 8 6 1 D
+b -5 15 10 6 D
+b -9 20 18 13 A
+r -9 26 18 1 D
+r 0 21 1 5 D
+r -7 30 14 1 L
+b -13 4 4 30 A
+b 9 4 4 30 A
+r -13 9 4 1 D
+r 9 9 4 1 D
+r -13 24 4 1 D
+r -13 16 4 1 D
+r 9 16 4 1 D
+r -13 20 4 2 L
+r 9 13 4 2 L
+r -9 23 18 1 L
+r -9 28 18 2 L
+r -7 3 6 2 L
+r 1 11 6 2 L
+r 9 24 4 1 D
+r -13 4 4 1 D
+r 9 4 4 1 D
+art -9 20
+|V.................
+|VV................
+|.VV...........V...
+|..V..........VV...
+|..VV.........V....
+|...VV......VVY....
+|....V......V......
+|....VV....VV......
+|.....V....V.......
+|..VVVV...VV.......
+|.YV......V........
+|..V......VV.......
+|..........V.......
+art 1 1
+|...V..
+|..VV..
+|.YV...
+|..V...
+|..VV..
+|...V..
+|...VV.
+|....V.
+|...VY.
+|...V..
+|...V..
+art 9 11
+|.V..
+|.VV.
+|..V.
+|.YV.
+|.VV.
+|.V..
+|.VV.
+|..V.
+h -4 32 8 11 A
+art -4 32
+|LLLLLLLL
+|ALAAAALA
+|AAAAAAAA
+|AAAAAAAA
+|ABBBBBBA
+|ARKAAKRA
+|AAAAAAAA
+|AAAAAAAA
+|ADAAAADA
+|AAAAAAAA
+|DAAAAAAD
+var B 6a5a50
+var R c2352e
+b -1 30 2 7 c0a690
+
+= copper_golem
+var A da7850 c89a7c 6faf8c 55ab8a
+var D a44c32 966c50 4f8a6c 38806a
+var L ea8f6c dab498 93cda8 7fcfac
+var K 74301a 5e4030 2f5a48 205046
+var N 4a1a0c 3c2618 1c3a2e 12342e
+var E c2683f b4866a 60a07e 48987a
+# A lamp's knob on a stalk, a wide low head, a barrel body and short feet.
+b -4 0 8 3 A
+r -1 0 2 3 K
+art -4 0
+|DAADDAAD
+|AADAADAA
+|KAADDAAK
+b -4 2 8 10 A
+b -7 2 3 10 A
+b 4 2 3 10 A
+art -7 2
+|LDDL......LDDL
+|LDLAAAAAAAALDL
+|LDDDDDDDDDDDDL
+|LAEEDDDDDDEEAL
+|LAEDEEDDEEDEAL
+|LAEEEDEEDEEEAL
+|LAAAAAAAAAAAAL
+|DKKKKKKKKKKKKD
+|KNNEEEEEEEENNK
+|LLLLLLLLLLLLLL
+h -4 11 8 6 A
+art -4 11
+|LLLLLLLL
+|LKKLLKKL
+|LKNLLNKL
+|LKNEENKL
+|LDKEEKDL
+|DDDEEDDD
+b -1 10 2 4 E
+r -1 10 2 1 D
+r -1 17 2 4 D
+r -1 19 2 1 E
+b -2 20 4 4 A
+r -1 21 2 2 E
+
+= snow_golem snowman
+var A f3f8fb
+var D cfdde6
+b -5 0 11 11 A
+b -4 11 9 9 A
+r -5 0 11 1 D
+r -4 11 9 1 D
+r 0 2 1 2 K
+r 0 5 1 2 K
+r 0 8 1 2 K
+r 0 13 1 2 K
+r 0 16 1 2 K
+# Two sticks, out and down.
+art -10 8
+|.....FF.......FF.....
+|....FF.........FF....
+|....FF.........FF....
+|...FF...........FF...
+|...FF...........FF...
+|..FF.............FF..
+|..FF.............FF..
+|.FF...............FF.
+|.FF...............FF.
+|FF.................FF
+h -4 19 9 9 e8862c
+art -4 19
+|OPOOSOOPO
+|OPOOPOOPO
+|OPOOPOOPO
+|OKKOPOKKO
+|OKKKPKKKO
+|OPOKKKOPO
+|KKOKOKOKK
+|OKKKKKKKO
+|OPOKPKOPO
+var O f09a38
+var P d87a20
+var S 5a6a2a
+var F 7a5030
+
+= creaking
+var A 6b605b
+var D 4c4340
+var L 8a837a
+# All to one side: a narrow head at the left, a long arm, a high shoulder,
+# and three eyes where they please.
+b -6 8 3 24 A
+b 9 11 3 23 A
+b 0 0 3 21 A
+b 4 0 3 17 A
+b 0 16 9 8 A
+b -6 23 18 7 A
+art -6 23
+|DADAADDADAADADAADA
+|ADDADAADDADAADAADD
+|DAADADDAADDADAADAD
+|ADADAADDADAADDAADA
+|ADDADDAADDADAADDAD
+|DAAADAADADDAADADDA
+|ADADADDADAADDADAAD
+art 0 16
+|DADAADDAD
+|ADADDADAA
+|DAADAADLD
+|ADDADADAD
+|DADADDAAD
+|ADAADDALD
+|DADDADAAD
+art -6 8
+|DAL
+|LAD
+|ADL
+|DLA
+|LAD
+|ADA
+|DLD
+|LAA
+|ADL
+|DAL
+|DDA
+|.L.
+art 9 11
+|DLA
+|ADL
+|LAD
+|DAL
+|ADA
+|LDA
+|.LD
+|..L
+art 0 0
+|DAA.DAD
+|ADA.LAD
+|LAD.DDA
+|DAL.ADL
+|DDA.LAD
+|ADL.DAL
+|LAD.ADA
+|DAA.LDD
+|DLA.DAL
+|ADD.ADL
+|LAD.DLA
+|DAL.LAD
+|ADA.DAL
+|LDD.ADA
+art 9 30
+|..D
+|D.A
+|ADA
+|DAD
+h -3 29 6 11 A
+art -3 29
+|D..D.A
+|AD.ADD
+|DADADA
+|ADAADD
+|DADOYO
+|ADADAA
+|OYODAD
+|ADADDA
+|DADAAD
+|AAOYOD
+|DADADA
+|ADADDA
+art -13 30
+|...L.....................
+|....L..............L.....
+|....L................L...
+|...L................L....
+|.LL...................L..
+|..L................LL....
+|...L................L....
+|..L......................
+|...L.....................
+var O f0801e
+var Y ffc45a
+
+= warden
+var A 0c222b
+var D 06141b
+var L 0f3f4a
+var B d6d8ae
+var C a9b08c
+var F 4a6478
+var T 14939a
+var S 32d8de
+b -9 0 6 13 A
+b 3 0 6 13 A
+art -9 0
+|A.AA.A......A.AA.A
+|AFAFFA......AFFAFA
+|FBAFBF......FBFABF
+|BDBDBD......DBDBDB
+b -9 13 18 21 A
+b -17 6 8 28 A
+b 9 6 8 28 A
+r -17 6 8 2 L
+r 9 6 8 2 L
+# Bone from its shoulders, fading down its arms.
+art -17 14
+|.LAALAAL..................LAALAAL.
+|.ABACBAB..................BABCABA.
+|.BBACBBC..................CBBCABB.
+|.BBCCBBC..................CBBCCBB.
+|.BBCCBBB..................BBBCCBB.
+|.BBCCBBB..................BBBCCBB.
+|.CBBCCBB..................BBCCBBC.
+|.CBBCCBC..................CBCCBBC.
+|.FCBFCBC..................CBCFBCF.
+|.FCCFFCF..................FCFFCCF.
+|.LFCLFCF..................FCFLCFL.
+|.LFFLLFF..................FFLLFFL.
+|.LLFALLF..................FLLAFLL.
+|..LLALL....................LLALL..
+|..L.AL......................LA.L..
+# Its ribs, with its souls' light between.
+art -8 16
+|BBBFF.......FFBBB
+|BBBBF.......FBBBB
+|......F...F......
+|..BBBFF...FFBBB..
+|..BBBBF...FBBBB..
+|........S........
+|.BBBFF.S...FFBBB.
+|.BBBBF..S..FBBBB.
+|.................
+|.BBBFF.....FFBBB.
+|.BBBBF..S..FBBBB.
+h -8 34 16 16 A
+art -8 34
+|LLLLLLLLLLLLLLLL
+|LALLALLALALLLALL
+|AALAALAAAALAAALA
+|AAAAAAAAAAAAAAAA
+|AAAAAAAAAAAAAAAA
+|AAAAAAAAAAAAAAAA
+|AAAAALLLLLLAAAAA
+|AAAALDDDDDDLAAAA
+|AAALDDDDDDDDLAAA
+|AALDDDDAADDDDLAA
+|AADDDAAAAAADDDAA
+|AADAAAAAAAAAADAA
+|AAAALLLLLLLLAAAA
+|AAAAAAAAAAAAAAAA
+|DAAAAAAAAAAAAAAD
+|DDDAAAAAAAAAADDD
+# Horns that listen, one from each side of its head.
+art -21 43
+|......SS..........................SS......
+|....S.TTS........................STT.S....
+|......STT........................TTS......
+|........TT......................TT........
+|.S.....TTT......................TTT.....S.
+|.......TTS......................STT.......
+|LLTTTTTTT........................TTTTTTTLL
+|LLLTTTT.S........................S.TTTTLLL
+|LL..S................................S..LL
+
+= blaze
+way air
+# Four rods about its head, more below, and a dark face that glows.
+l -13 14 2 8 f7a01e
+l -13 19 2 3 ffe04a
+l -13 14 2 3 8a3a0a
+l 12 13 2 8 f7a01e
+l 12 18 2 3 ffe04a
+l 12 13 2 3 8a3a0a
+l -8 11 2 8 f7a01e
+l -8 16 2 3 ffe04a
+l -8 11 2 3 8a3a0a
+l 7 11 2 8 f7a01e
+l 7 16 2 3 ffe04a
+l 7 11 2 3 8a3a0a
+l -6 1 2 8 f7a01e
+l -6 6 2 3 ffe04a
+l -6 1 2 3 8a3a0a
+l -2 0 2 8 f7a01e
+l -2 5 2 3 ffe04a
+l -2 0 2 3 8a3a0a
+l 2 2 2 8 f7a01e
+l 2 7 2 3 ffe04a
+l 2 2 2 3 8a3a0a
+l 6 0 2 8 f7a01e
+l 6 5 2 3 ffe04a
+l 6 0 2 3 8a3a0a
+l -4 16 8 8 fbd235
+l -4 22 8 1 fff48a
+l -4 23 3 1 fff48a
+l 2 23 2 1 fff48a
+art -4 16
+|........
+|........
+|O......O
+|WKO..OKW
+|OOPOOPOO
+|POPPOPPO
+|PRPOPPRP
+|RRPRRPRR
+var O e8941c
+var P b8600e
+var R 6a2006
+
+= breeze
+way air
+var A 8a80cc
+var D 49659a
+var L b3a6dc
+var W f2f4fc
+var V d3def6
+art -9 0
+|...VVVVVVVVVVVV...
+|.VV..LLLLLL....VV.
+|VV..LLALLALLL...VV
+|..VVV.AAAAA..VVV..
+|.....AADAADAA.....
+|..VVVVDDDDDVVVVV..
+|....VV......VV....
+|......VVVVVV......
+|.......VVVV.......
+b -4 7 2 6 A
+b 2 7 2 6 A
+b -1 6 2 8 L
+h -4 16 8 8 A
+art -5 16
+|.LLALLLLA.
+|.ALLLALLL.
+|.AALAAALA.
+|.AAAAAAAA.
+|WWWWDDWWWW
+|.WWDDDDWW.
+|.YKDDDDKY.
+|.DDDDDDDD.
+var Y ffd65a
+
+= spider
+var A 4a3f38
+var D 2d2521
+var L 6a5c50
+# Four legs a side, straight out and down from its body.
+art -19 0
+|............DDD...........DDD............
+|.........DDDLD.............DLDDD.........
+|.......DDLDDDDD...........DDDDDLDD.......
+|.....DDLDDDDDDDD.........DDDDDDDDLDD.....
+|...DDLDDD..DDLDDD.......DDDLDD..DDDLDD...
+|..DLDDD...DDLDDDD.......DDDDLDD...DDDLD..
+|DDDDD....DDLD.DDD.......DDD.DLDD....DDDDD
+|DDD.....DDLD..DLD.......DLD..DLDD.....DDD
+|.D.....DDDD...DLD.......DLD...DDDD.....D.
+|........DD....DDD.......DDD....DD........
+|...............D.........D...............
+b -9 7 16 9 D
+r -7 14 12 1 A
+r -4 10 3 2 A
+h -5 5 10 9 A
+art -5 5
+|LAARAARALA
+|AAAAAAAAAL
+|ARALARRALR
+|LRAARRRAAR
+|AAARRRRAAA
+|ALADDDDALA
+|DLLDAADLLD
+|DLLD..DLLD
+|DDDD..DDDD
+var R d82a24
+
+= cave_spider cavespider
+var A 1f4c54
+var D 11303a
+var L 2f6670
+like spider
+
+= silverfish
+var A 9da2a8
+var D 7a8087
+r -13 0 3 1 3a3c42
+r -11 0 3 1 D
+b -9 0 4 3 A
+b -6 0 5 4 A
+b -2 0 5 5 A
+r -3 5 1 1 D
+r 0 5 1 2 D
+r 2 5 1 1 D
+b 3 0 3 3 A
+b 5 0 3 2 A
+r 6 1 1 1 K
+r -9 0 16 1 D
+
+= endermite
+var A 5a3a78
+var D 41285a
+b -6 0 3 3 D
+b -3 0 5 5 A
+b 1 0 4 4 D
+b 4 0 2 2 A
+l 4 1 1 1 e58cff
+
+= slime
+var A 86d070
+var D 63b04e
+var L b8eca4
+b -8 0 16 16 A
+r -6 2 12 12 D
+r -6 2 1 12 A
+art -6 4
+|.KKKK..KKKK.
+|.KKKK..KKKK.
+|.KKKK..KKKK.
+|.KKKK..KKKK.
+|............
+|............
+|......KK....
+|......KK....
+var K 24471f
+r -7 13 4 2 L
+r -3 14 2 1 L
+
+= magma_cube lavaslime
+var A 3f1a18
+var D 2a1012
+b -8 0 16 16 A
+l -8 3 16 1 ff7a1e
+l -8 7 16 1 ff9a2c
+l -8 11 16 1 ff7a1e
+art -8 0
+|DAAADAAAAADAAAAD
+|AADAAAAADAAAADAA
+|AAAADAAAAAADAAAA
+|ADAAAAADAAAAADAA
+|................
+|AAADAAAAADAAAADA
+|................
+|................
+|................
+|DAAAAADAAAAADAAA
+|AADAAAAAADAAAADA
+|AAAAADAAAAAAADAA
+|................
+|ADAAAAAADAAAADAA
+|AAADAAAAAADAAAAA
+|DAAAAADAAAAAAADA
+r -6 8 5 3 D
+r 1 8 5 3 D
+l -6 8 4 2 ffcf3a
+l 2 8 4 2 ffcf3a
+l -4 8 1 2 d8341a
+l 3 8 1 2 d8341a
+
+= sulfur_cube
+var A e9e6a4
+var D c9c87a
+var L f7f4c8
+b -9 0 18 18 A
+art -9 0
+|LLLLLLLLLLLLLLLLLL
+|LAAAAAAAAAAAAAAAAL
+|LAADAAAAAAAAAADAAL
+|AAAAAAHHHHHHAAAAAA
+|AADAAHGGGGGGHAAAAA
+|AAAAHGGGGGGGGHAADA
+|AAAAHGGGGGGGGHAAAA
+|AAAAHGGGGGGGGHAAAA
+|AKKKHGGGGGGGGHKKKA
+|AKKKHGGGGGGGGHKKKA
+|AKKKHGGGGGGGGHKKKA
+|AAAAAHGGGGGGHAAAAA
+|AAAAAAHHHHHHAAAAAA
+|AAAAAAAKKKKAAAAAAA
+|AADAAAAAAAAAAAADAA
+|AAAAAAAAAAAAAAAAAA
+|DAAAAAADAAAAADAAAD
+|DDDDDDDDDDDDDDDDDD
+var G 8fb8cc
+var H c4d6b8
+var K 5a4636
+
+= shulker
+var A a077a6 f0f0ee f09a3c c75ac0 6fb6e0 f5cf45 86c93a f29ab8 555962 a2a49f 2b98a0 8a45b5 4350a8 80543a 62793a b23a36 2b2b34
+var D 7f5a86 c9c9c6 c0701e 9a3f94 4a8cb4 c9a32a 639a26 c8708e 3c4048 7c7e7a 1c747c 672f8a 2f3a80 5f3c28 465a28 862824 1a1a22
+var L bd95c2 ffffff ffba6a e08ad8 9ad2f2 ffe67a aae062 ffbcd2 747a84 c2c4be 4cbac2 ac6ad4 6a78cc a07454 84a050 d05a54 44444e
+b -8 0 16 7 A
+art -8 0
+|LLL.LLLLLLLL.LLL
+|LAA.AAAAAAAA.AAL
+|LAADAAAAAAAADAAL
+|LAADDDDDDDDDDAAL
+|LAAAAAAAAAAAAAAL
+|DDDDDDDDDDDDDDDD
+r -7 6 14 4 K
+h -3 5 6 7 e9dfa0
+r -3 8 2 2 W
+r 1 8 2 2 W
+r -2 8 1 2 K
+r 1 8 1 2 K
+b -8 12 16 10 A
+art -8 11
+|LLLLLLLLLLLLLLLL
+|LAAAAAAAAAAAAAAL
+|LAADDDDDDDDDDAAL
+|LAADLLLLLLLLDAAL
+|LAADLAAAAAALDAAL
+|LAADLAAAAAALDAAL
+|LAADLLLLLLLLDAAL
+|LAADDDDDDDDDDAAL
+|LAAAAAAAAAAAAAAL
+|DDD.DDDDDDDD.DDD
+|DDD..........DDD
+
+= bee
+way air
+var Y f2bb36
+var D 43281f
+var O d98a2a
+# Black eyes at the edges of a plain face, two feelers, six short legs.
+b -9 2 13 7 Y
+r -6 2 2 7 D
+r -2 2 2 7 D
+r 2 2 2 7 D
+r -10 5 1 1 D
+r -7 1 1 1 D
+r -4 1 1 1 D
+r -1 1 1 1 D
+h 2 2 7 7 Y
+art 2 0
+|.D...D.
+|.D...D.
+|YYYYYYY
+|YDYYYDY
+|OYYYYYO
+|DBYYYBD
+|DDYYYDD
+|DDYYYDD
+|OOYYYOO
+|.DD.DD.
+|.DD.DD.
+var B 7ae0ee
+art -8 9
+|.GGGGGG...
+|GGWGGGGGG.
+|GWGGGGWGG.
+|.GGGGGGG..
+var G d4eef6
+
+= bat
+way air
+var A 463328
+var D 2a1f19
+var P 6a4660
+b -2 1 4 7 D
+art -13 1
+|..............................
+|..DD..................DD......
+|.DDDDD..............DDDDD.....
+|DDADDDDD..........DDDDDADD....
+|DDADDADDDD......DDDDADDADD....
+|DDADDADDADD....DDADDADDADD....
+|D.DD.DDDADD....DDADDD.DD.D....
+|.....D.DDD......DDD.D.........
+|.........D......D.............
+h -3 7 7 5 A
+art -3 7
+|AA...AA
+|APA.APA
+|APA.APA
+|APA.APA
+|AAAAAAA
+|AAAAAAA
+|AKWAWKA
+|AADPDAA
+|.AWDWA.
+r -1 0 1 1 D
+r 1 0 1 1 D
+
+= parrot
+way air
+var A e02822 2438c8 86b81e 2fa8dc a8a8a8
+var B e02822 1c2c9a 6a9a14 2388b4 8c8c8c
+var C f5d02e 2438c8 86b81e 2fa8dc e4e4e4
+var D 2a62d8 1c2c9a 5a8410 f2b42a f2e25a
+var F f6f2ea 3a50e0 a8d43a f2b42a f0ece6
+var T e02822 2438c8 a8d43a 5fe08a f2e25a
+var N 3a3a40 3a3a40 3a3a40 3a3a40 3a3a40
+# Its long tail, its wing in bands, a hooked beak and a crest.
+art -9 0
+|.........TT.....
+|........TT......
+|.......TT.T.....
+|........TT......
+|.........AAAA...
+|........AAAAAA..
+|........AFFKANN.
+|........AFFFANNN
+|........AAAAAN.N
+|.......AAAAAA...
+|......BBAAAAA...
+|.....BBBBAAAA...
+|.....CCCBAAAA...
+|....DDCCCAAA....
+|....DDDDCAAA....
+|...DDDDDAAA.....
+|..DDDD.G..G.....
+|.DDDD..G..G.....
+|DDDD............
+|DDD.............
+var G 6a6a70
+
+= allay
+way air
+var A 58d8f6
+var D 2fa4e0
+var L b0f2ff
+art -10 0
+|.......LLLLLLLL..
+|.......LAAAAAAL..
+|.LLL...AAAAAAAA..
+|LGGLL..AAAAAAAA..
+|LGGGLL.AWAAAAWA..
+|.LGGGL.AWAAAAWA..
+|..LGGL.AAAAAAAA..
+|....LL.DAAAAAAD..
+|.....L..AAAAAA...
+|......DDAAAAAADD.
+|......DAAAAAAAAD.
+|......D.AAAAAA.D.
+|........DAAAAD...
+|.......DDAAADD...
+|......DDDDADD....
+|.....DDDDDD......
+|......DDD........
+var G e4fbff
+
+= vex
+way air
+var A a3b8ca
+var D 7f97ac
+var L c8d8e4
+var G f2f7fa
+like allay
+r -3 11 3 1 5a6f84
+r 2 11 3 1 5a6f84
+art 4 4
+|......GH
+|.....GHG
+|....GHG.
+|...GHG..
+|.F.HG...
+|..FF....
+|.FF.....
+var H c4ccd8
+var F 6a4a30
+
+= phantom
+way air
+var A 42519c
+var D 2c3872
+var L 6272c0
+var B c9bd98
+# Seen from the front, its wings high at the shoulder and low at the tips.
+art -30 1
+|.....................LLLLLLLLLLLLLLLLL.....................
+|.............BBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABB.............
+|.........BBBBBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBB.........
+|.....BBBBBBDDDDDDDDDDDAAAAAAAAAAAAAAADDDDDDDDDDDBBBBBB.....
+|..BBBBBDDDDD.........DDDDDDDDDDDDDDDDD.........DDDDDBBBBB..
+|DBBBDDD.................BDBDBDBDBDB.................DDDBBBD
+|DDD.....................................................DDD
+h -4 2 8 5 A
+art -4 2
+|LLLLLLLL
+|AAAAAAAA
+|GGAAAAGG
+|AGAAAAGA
+|DDDDDDDD
+var G 7cff4a
+
+= ghast
+way air
+var A f3f3f5
+var D d3d3da
+var G 6b6b74
+var P d8c0c4
+r -30 0 1 1 -
+b -30 5 7 18 D
+b -20 0 8 22 A
+b -9 6 7 16 D
+b 1 1 8 20 A
+b 12 7 7 15 D
+b 22 3 7 18 A
+b -32 21 64 62 A
+r -32 21 64 3 D
+r -23 58 16 4 G
+r 7 58 16 4 G
+r -21 48 4 10 P
+r 17 48 4 10 P
+r -24 72 8 3 P
+r -16 69 6 3 P
+r 16 72 8 3 P
+r 10 69 6 3 P
+r -9 33 18 4 G
+r -6 32 12 1 G
+r -29 40 5 2 D
+r 24 40 5 2 D
+r -30 34 5 2 D
+r 25 34 5 2 D
+
+= happy_ghast
+way air
+var A fafafa
+var D dcdce4
+var G 4a4a54
+b -30 11 7 12 D
+b -20 3 8 20 A
+b -9 9 7 14 D
+b 1 4 8 18 A
+b 12 10 7 13 D
+b 22 6 7 16 A
+b -32 21 64 62 A
+r -32 21 64 3 D
+r -22 50 10 10 G
+r 12 50 10 10 G
+r -20 56 4 3 W
+r 14 56 4 3 W
+r -10 38 4 4 G
+r 6 38 4 4 G
+r -8 35 16 4 G
+r -29 41 9 4 f4b6c0
+r 20 41 9 4 f4b6c0
+s -32 72 64 11 a8483a
+s -32 71 64 2 e2ae3e
+s -26 46 22 18 5a341e
+s 4 46 22 18 5a341e
+s -5 53 10 4 5a341e
+s -32 53 7 4 5a341e
+s 25 53 7 4 5a341e
+s -23 49 16 12 7fc4cc
+s 7 49 16 12 7fc4cc
+s -20 56 4 4 d8f2f4
+s 10 56 4 4 d8f2f4
+
+= wither witherboss
+way air
+size 2
+var A 23232a
+var D 131318
+var L 3c3c45
+var M 5c5c66
+var E d8dcde
+r -1 0 3 13 A
+r -1 0 1 13 D
+r -2 1 2 2 A
+b -6 5 13 2 A
+b -6 8 13 2 A
+b -6 11 13 2 A
+r -1 5 3 9 A
+r 0 5 1 9 L
+b -10 14 21 3 A
+r -4 17 9 1 D
+h -4 17 8 8 L
+art -4 17
+|ALLALLLA
+|LLMLLMLL
+|LLLLLLLL
+|LMMLLMML
+|DEEDDEED
+|LMMDDMML
+|LEEEEEEL
+|LDDDDDDL
+h -12 15 6 6 L
+h 7 15 6 6 L
+art -12 15
+|LLMLLL.............LLLMLL
+|LLLLLL.............LLLLLL
+|DEDDED.............DEDDED
+|LMDDML.............LMDDML
+|LEEEEL.............LEEEEL
+|LDDDDL.............LDDDDL
+
+= person
+var S d9a07a
+var T bd8562
+var A e8b83a
+var C c99a2a
+var P 3f4f8a
+var Q 344273
+b -4 0 4 12 P
+b 0 0 4 12 Q
+r -4 0 8 2 4a3a3a
+b -4 12 8 12 A
+b -8 12 4 12 A
+b 4 12 4 12 C
+r -8 12 4 8 S
+r 4 12 4 8 S
+b -4 24 8 8 S
+art -4 24
+|HHHHHHHH
+|HHHHHHHH
+|HHSSSSHH
+|HSSSSSSH
+|SWBSSBWS
+|SSSTTSSS
+|SSSSSSSS
+|SSTTTTSS
+var H 5a3622
+var B 3a5a8a
+
+= ender_dragon enderdragon
+way air
+var A 211e29
+var D 14121b
+var G 74727c
+var L 95939d
+var V 3a3348
+# Its far wing.
+r 6 44 8 5 V
+r 2 49 10 5 V
+r -2 54 11 6 V
+r 14 40 5 4 V
+r 8 58 9 4 V
+r 12 44 3 16 G
+# A long tail, a spine at each joint.
+b -100 30 8 5 A
+b -93 30 8 6 A
+b -86 31 8 6 A
+b -79 31 8 7 A
+b -72 32 8 7 A
+b -65 32 8 8 A
+b -58 32 8 9 A
+b -51 32 8 10 A
+b -44 32 9 10 A
+r -98 35 4 2 G
+r -91 36 4 2 G
+r -84 37 4 2 G
+r -77 38 4 2 G
+r -70 39 4 2 G
+r -63 40 4 2 G
+r -56 41 4 2 G
+r -49 42 4 2 G
+r -42 42 4 2 G
+# Hind leg, fore leg, both drawn up as it flies.
+b -34 19 11 12 D
+b -40 14 12 7 D
+b -46 10 8 6 D
+r -49 9 5 3 G
+b 0 20 6 9 D
+b -4 15 7 6 D
+b -7 11 5 5 D
+r -9 10 4 2 G
+b -36 25 46 18 A
+r -36 25 46 3 D
+r -32 43 8 3 G
+r -18 43 8 3 G
+r -4 43 8 3 G
+# Neck and head.
+b 9 28 8 9 A
+b 16 28 8 9 A
+b 23 28 8 9 A
+r 11 37 4 2 G
+r 18 37 4 2 G
+r 25 37 4 2 G
+b 30 27 14 13 A
+r 32 40 3 3 G
+r 39 40 3 3 G
+b 43 28 13 5 A
+b 43 25 12 3 D
+r 53 33 2 2 G
+l 39 34 5 2 e58cff
+l 41 34 2 2 ffffff
+# Its near wing: a bone up from the shoulder, one across, and skin between.
+r -20 40 26 6 V
+r -26 45 30 6 V
+r -33 50 35 6 V
+r -41 55 41 6 V
+r -50 60 48 6 V
+r -58 65 55 5 V
+r -54 58 6 3 V
+r -36 47 5 4 V
+r -14 41 2 24 D
+r -26 46 2 20 D
+r -39 56 2 11 D
+b 2 39 6 6 G
+b 0 44 6 6 G
+b -2 49 6 6 G
+b -4 54 6 6 G
+b -6 59 6 6 G
+b -8 64 6 6 G
+r -34 68 27 3 L
+r -60 69 28 2 G
+
+= squid
+way water
+var A 41586f
+var D 26394b
+var L 647d96
+var T 18293a
+r -6 0 4 18 T
+r -1 0 2 18 T
+r 2 0 4 18 T
+r -5 0 1 18 D
+r 3 0 1 18 D
+b -6 17 12 16 A
+art -6 17
+|DDDDDDDDDDDD
+|DDAAAAAAAADD
+|DAALLLLLLAAD
+|DALLLLLLLLAD
+|DALLLLLLLLAD
+|DWWLLLLLLWWD
+|DKWLLLLLLWKD
+|DALLLLLLLLAD
+|DALLLLLLLLAD
+|DALLLLLLLLAD
+|DALLLLLLLLAD
+|DALLLLLLLLAD
+|DAALLLLLLAAD
+|DDAAAAAAAADD
+|DDDDDDDDDDDD
+|DDDDDDDDDDDD
+
+= glow_squid
+way water
+l -6 0 4 18 157068
+l -1 0 2 18 157068
+l 2 0 4 18 157068
+l -5 0 1 18 2a9e94
+l 3 0 1 18 2a9e94
+l -6 0 2 2 9ff5c8
+l 4 0 2 3 9ff5c8
+l -1 0 2 2 9ff5c8
+l -6 17 12 16 2a9e94
+l -6 17 1 16 157068
+l 5 17 1 16 157068
+l -6 32 12 1 157068
+l -6 17 12 1 157068
+l -4 29 2 2 a8ffd8
+l 1 30 2 1 a8ffd8
+l 2 24 2 2 a8ffd8
+l -2 23 2 1 a8ffd8
+l -4 19 1 2 a8ffd8
+l 1 20 2 1 a8ffd8
+r -5 26 2 2 W
+r 3 26 2 2 W
+r -5 26 1 1 K
+r 4 26 1 1 K
+
+= cod
+way water
+var A c4a077
+var D 96724c
+var F eadcc0
+art -9 0
+|......DDDDD........
+|D....DAAAAAAAAA....
+|DD.DAADAADAAAAAAA..
+|.DDDAAAADAADAAKAAA.
+|.DDFFFFFFFFFFAAAAA.
+|DD.FFFFFFFFFFFFFF..
+|D.....DD...FF......
+
+= salmon
+way water
+var A b8403a
+var D 8a2c2a
+var G 5f7a5a
+art -13 0
+|...........GGG............
+|DD......AAAAAAAAAAAA......
+|DDD..AAADAAADAAADAAAGGGG..
+|.DDDAAAAAAAAAAAAAAAGGKGGG.
+|.DDDAADAAADAAADAAAAGGGGGG.
+|DDD..GGGGGGGGGGGGGGGGDDDD.
+|DD......GGGGGGGGGGGGGGG...
+|.........DD.....DD........
+
+= fish_small
+way water
+var A dye
+var2 B dye
+art -8 0
+|......AAAA.......
+|AA...AAAAAAA.....
+|.AA.AAAAAAAAA....
+|..AAAAAAAAAKAA...
+|.AA.AAAAAAAAA....
+|AA...AAAAAAA.....
+|......AA..A......
+
+= fish_large
+way water
+var A dye
+var2 B dye
+art -9 0
+|......AAAA........
+|.....AAAAAAA......
+|AA..AAAAAAAAA.....
+|AAAAAAAAAAAAAA....
+|.AAAAAAAAAAKAA....
+|.AAAAAAAAAAAAA....
+|AAAAAAAAAAAAA.....
+|AA..AAAAAAAAA.....
+|.....AAAAAAA......
+|......AAA.........
+
+= kob
+way water
+like fish_small
+art -8 0
+|......BBBB.......
+|BB....BB.........
+|......BB..B......
+|......BB..B......
+|......BB..B......
+|BB....BB.........
+
+= sunstreak
+way water
+like fish_small
+art -8 0
+|......BBBB.......
+|.................
+|....BBBBBBBB.....
+|..BB.............
+|....BBBBBBBB.....
+
+= snooper
+way water
+like fish_small
+art -8 0
+|......B..B.......
+|BB.......BB......
+|..........BBB....
+|.........BB.BB...
+|..........BBB....
+|BB.......BB......
+
+= dasher
+way water
+like fish_small
+art -8 0
+|......BBBB.......
+|.....BBBBBB......
+|.......BBB.......
+|.................
+|.......BBB.......
+|BB...BBBBBB......
+
+= brinely
+way water
+like fish_small
+art -8 0
+|......BBBB.......
+|B......B..B......
+|.B....B..B..B....
+|..B..B..B........
+|.B....B..B..B....
+|B......B..B......
+
+= spotty
+way water
+like fish_small
+art -8 0
+|......B..B.......
+|.....B...B.......
+|.B..B..B...B.....
+|...B..B..B.......
+|.B..B..B...B.....
+|.....B...B.......
+
+= flopper
+way water
+like fish_large
+art -9 0
+|......BBBB........
+|........BB........
+|BB......BB........
+|BB......BB...B....
+|........BB...B....
+|........BB...B....
+|BB......BB........
+|BB......BB........
+|........BB........
+|......BBB.........
+
+= stripey
+way water
+like fish_large
+art -9 0
+|......BBBB........
+|.....B.B.B........
+|BB...B.B.B.B......
+|.....B.B.B.B......
+|.....B.B.B........
+|.....B.B.B.B......
+|.....B.B.B.B......
+|BB...B.B.B.B......
+|.....B.B.B........
+
+= glitter
+way water
+like fish_large
+art -9 0
+|......BBBB........
+|.....BBBBBBB......
+|....BBBBBBBB......
+|..BBBB..BB........
+|.BBBB.............
+|..BBBB..BB........
+|....BBBBBBBB......
+
+= blockfish
+way water
+like fish_large
+art -9 0
+|......BBBB........
+|.....BBBBBBB......
+|....BBBBBBBBB.....
+|....BBBBBBBBBB....
+|....BBBBBBB.......
+
+= betty
+way water
+like fish_large
+art -9 0
+|......BBBB........
+|BB................
+|BBB...............
+|BB..........BB....
+|.........BBB......
+|BB..........BB....
+|BBB...............
+|BB................
+|......BBB.........
+
+= clayfish
+way water
+like fish_large
+art -9 0
+|......B..B........
+|.....B...B........
+|B...B...B..B......
+|B..B...B..B.......
+|......B..B........
+|..B..B..B..B......
+|B...B..B..B.......
+|B.....B..B........
+
+= pufferfish
+way water
+var A e8a83a
+var D a8641c
+var F f6efd8
+art -9 0
+|...D...D...D......
+|D.AAAAAAAAAAA.D...
+|.AADAAADAAADAA....
+|.AAAAADAAADAAA....
+|DADAAAAAAAAAAADD..
+|.AWWKAAAAAKWWA....
+|.AWWKAAAAAKWWA....
+|DAAAAAFFFAAAAAD...
+|.FFFFFDDDFFFFF....
+|.FFFFFFFFFFFFF....
+|DFFDFFFDFFFDFFD...
+|..FFFFFFFFFFF.....
+|..D...D...D.......
+
+= tadpole
+way water
+var A 6f4c30
+var D 4a3220
+art -7 0
+|.......AAAAA
+|DD.DDDAAAAAA
+|.DDDD.AAKAAK
+|DD....DDDDDD
+
+= dolphin
+way water
+var A 9db2c6
+var D 7b92aa
+var F e8eff4
+art -22 0
+|....................DDD.....................
+|...................DDDD.....................
+|..................DDDD......................
+|.................DDDDD......................
+|..............AAAAAAAAAAAAAAAAAAA...........
+|..........AAAAAAAAAAAAAAAAAAAAAAAA..........
+|.....AAAAADDDDDDDDDDDDDDDDDAAAAAAA..........
+|...AAAADDAAAAAAAAAAAAAAAAAAAAAWKAAAAA.......
+|DDDDDAAAFFFFFFFFFFFFFFFFFFFFFFAAAAAAAA......
+|DDDDFFFFFFFFFFFFFFFDDDFFFFFFFFFFFFFF........
+|DD................DDDD......................
+|.................DDDD.......................
+|................DDD.........................
+
+= guardian
+way water
+var A 5a8f7e
+var D 3f6e62
+var L 77ab97
+var B f07a28
+var C c84a20
+# Twelve sides of thorns, eight of them seen; one eye; a finned tail.
+art -31 0
+|...................BB...........BB...........BB
+|...................BBC..........BB..........CBB
+|....................CBB.........BC.........BBC.
+|.....................BBC........CC........CBB..
+|......................CBB.......BC.......BBC...
+|.......................BAAAAAAAAAAAAAAAAAAB....
+|........................AAAAAAAAAAAAAAAAAA.....
+|........................AALLAADAAAAADAALLAA.....
+|.BBB....................ALAAAAAAAAAAAAAALA.....
+|BBBBB...................AAAADDDDDDDDDDAAAA.....
+|.BBBBB..................AAADDDDDDDDDDDDAAA.....
+|...BBB............DDDDDAAAAFFFFFFFFFFAAAA.....
+|...BBDDDDDDDDDDDDAAAAADAAAAFFFRRRRFFFAAAABCBBCB
+|...BBDAAAAAAALAAAAAALADAAAAFFFRKKRFFFAAAABCBBCB
+|...BBDDDDDDDDDDDDAAAAADAAAAFFFRRRRFFFAAAA.....
+|...BBB............DDDDDAAAAFFFFFFFFFFAAAA.....
+|.BBBBB..................AAAAADDDDDDDDAAAAA.....
+|BBBBB...................ALAAAAAAAAAAAAAALA.....
+|.BBB....................AALLAADAAAADAALLAA.....
+|........................AAAAAAAAAAAAAAAAAA.....
+|.......................BAAAAAAAAAAAAAAAAAAB....
+|......................CBB.......BC.......BBC...
+|.....................BBC........CC........CBB..
+|....................CBB.........BC.........BBC.
+|...................BBC..........BB..........CBB
+|...................BB...........BB...........BB
+var F e6e2d6
+var R 8f1420
+var K 5a0a14
+
+= elder_guardian
+way water
+size 2
+var A c6bfa4
+var D 9f997f
+var L ddd7c0
+var B 7a6aa8
+var C 58497f
+like guardian
+
+= axolotl
+way water
+var A f5aad0 8a6a48 f6c22c d8ecfa 9c98f4
+var D e0609c 5c442e d88a18 e07ab8 6f5ad8
+var F fbd0e6 a88a66 fbe07a ffffff c0bcff
+art -17 1
+|................D.....D..
+|......DDDDD.....DD...DD..
+|..DDDDAAAAAADDD..AAAAA...
+|DDAAAAAAAAAAAAA.AAAAAAA..
+|.AAAAAAAAAAAAADDAKAAAKADD
+|...AAFFFFFFFFAA.AAAAAAA..
+|.....D.......D.DFFFFFFFD.
+|....DD......DD..D.....D..
+
+= nautilus
+way water
+var A d65a40
+var B e9dccb
+var D 962a28
+var E b8342e
+var G 7a1e20
+var C 8a6440
+# Its shell goes first; it looks out behind, its arms trailing.
+art -15 0
+|..............AABBAABBAABBAAB
+|.............AABBAACCAABBAABB
+|.............ABBAACCAABBAACCB
+|.............BBAACBBAABAACBBA
+|.............BAACBBDDAAACBBAA
+|.............AACBBDDDDAACBAAB
+|.............ACBBADDBDAACBABB
+|.............BCBAADBBAACBBABA
+|.............BCBAAAAACCBBAABA
+|.............ABCBBAACCBBAABBA
+|.EE.EEEEEEEE.AACCCCCBBBAABB..
+|EGEEEGEEEEEEDAABBBBBBAABB....
+|EEGEGEEWKEEEDDAAAAAAAABB.....
+|GEEGEEEEEEEEDDDBBBBBBBB......
+|EEGEEGEEEEEEGDDDCBBCBBBB.....
+|EGEEGEEEEEEEGDDDDCCBBBBBBB...
+|.EE.EEEEEEEEGDDDDDDBBBCBBBBB.
+|...EE.EE.EE..DDDDDDDDDBBBBBBB
+
+= zombie_nautilus
+way water
+var A a9a888
+var B dfe3cc
+var D 5a6a44
+var E 33443c
+var G 1c2a28
+var C 6a6244
+like nautilus
+art -2 5
+|..............VV.
+|............VVUV.
+|............V....
+|..VV.............
+|.VUVV............
+|...V.............
+var V 6a9a1a
+var U 2a8a2a
+r -8 5 1 1 8ff0e6
+
+= armor_stand mannequin
+var A a87c4a
+var D 7d5832
+b -6 0 12 1 9a9a9c
+r -3 1 2 12 A
+r 1 1 2 12 A
+r -4 12 8 2 D
+r -3 14 2 8 A
+r 1 14 2 8 A
+b -6 21 12 3 D
+r -8 12 2 11 A
+r 6 12 2 11 A
+r -1 24 2 7 A

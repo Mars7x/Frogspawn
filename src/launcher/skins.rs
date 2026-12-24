@@ -741,13 +741,23 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn skin_choice(&self, id: &str, me: &Account, style: &Style, cx: &Context<Self>) -> AnyElement {
-        let slim = me.slim;
-        let picture = self.drawn.get(format!("skin-{id}-{slim}"), || {
+    /// The skin `id`, worn, `scale` times as large as beside others.
+    fn worn(&self, id: &str, slim: bool, scale: u32) -> Option<Arc<RenderImage>> {
+        self.drawn.get(format!("skin-{id}-{slim}-{scale}"), || {
             let path = skins::skin(&self.store, id, slim)?;
             let dressed = Dressed::new(doll::open_skin(&path)?, slim);
-            Some(dressed.draw(None, doll::Pose::small(), 116, 184))
-        });
+            Some(dressed.draw(None, doll::Pose::small(), 116 * scale, 184 * scale))
+        })
+    }
+
+    /// Who's signed in, as others see them.
+    pub(super) fn me_drawn(&self) -> Option<Arc<RenderImage>> {
+        let me = self.me();
+        self.worn(&me.skin, me.slim, 2)
+    }
+
+    fn skin_choice(&self, id: &str, me: &Account, style: &Style, cx: &Context<Self>) -> AnyElement {
+        let picture = self.worn(id, me.slim, 1);
         let name = match BUILT_IN.contains(&id) {
             true => {
                 let mut name = id.to_owned();

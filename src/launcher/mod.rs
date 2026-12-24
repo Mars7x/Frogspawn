@@ -43,8 +43,8 @@ use frogspawn_core::version::is_snapshot;
 use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
 use game::Game;
 use mods::{Finds, Job};
-use signin::Signing;
 pub use signin::Step;
+use signin::{First, Signing};
 use skaera::widgets::focus::Ring;
 use skaera::widgets::motion::{self, Presence};
 use skaera::widgets::navigation::SwipeState;
@@ -222,6 +222,7 @@ pub struct Launcher {
     own_skins: Vec<String>,
     own_capes: Vec<String>,
     signing: Signing,
+    first: First,
     /// Stops the signing in that's under way.
     signs: Option<Arc<Progress>>,
     /// What takes back the last thing deleted, while its message shows.
@@ -397,6 +398,7 @@ impl Launcher {
             own_skins: Vec::new(),
             own_capes: Vec::new(),
             signing: Signing::Not,
+            first: First::default(),
             signs: None,
             undo: None,
             crashed: None,
@@ -1089,6 +1091,11 @@ impl Launcher {
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
         if back && self.open.is_none() && !covered && !self.pages.is_empty() {
             self.back(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if back && !covered && self.pages.is_empty() && self.sign_in_back() {
             cx.stop_propagation();
             cx.notify();
             return;

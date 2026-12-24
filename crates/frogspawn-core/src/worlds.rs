@@ -85,7 +85,7 @@ fn saves(store: &Store, one: &Installation) -> PathBuf {
     one.game_folder(store).join("saves")
 }
 
-pub(crate) fn home(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
+pub fn home(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
     let saves = saves(store, one);
     let home = saves.join(inside(world)?);
     match folder(&saves) && folder(&home) {
