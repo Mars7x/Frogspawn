@@ -5,13 +5,17 @@ What changed in Frogspawn, newest first.
 ## Unreleased
 
 - Make installations of any version of Minecraft, and play them.
+- Go straight into a world or a server, from Minecraft 1.20 on.
+- Worlds are backed up after you play and before a change that could harm them. Move one to
+  another installation, or save it as a file.
 - F11 fills the screen in every version.
 - The game opens inside the window. Move to the top edge to show the launcher, with
   the game still open.
 - Each game runs in a sandbox of its own, and sees only its own files.
 - Sound goes through PipeWire. A game can't use the microphone or the camera
   till you let it.
-- Libraries with known security holes are replaced as a version is downloaded.
+- Libraries with a known hole that could let someone take over the game are replaced as a
+  version is downloaded.
 - Screenshots from every installation, on a page of their own.
 - Sign in with Microsoft, in your browser. Only an account that owns Minecraft: Java
   Edition can play.
