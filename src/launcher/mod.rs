@@ -196,6 +196,7 @@ pub struct Launcher {
     shots: Option<Vec<Screenshot>>,
     shots_of: Option<String>,
     shots_rows: LazyRows,
+    mods_rows: LazyRows,
     shots_scroll: Scroller,
     shots_focus: FocusHandle,
     /// The one the keyboard is on.
@@ -356,8 +357,10 @@ impl Launcher {
         cx.spawn_in(window, async move |launcher, cx| {
             while let Ok(news) = news.recv().await {
                 let heard = launcher.update_in(cx, |launcher, window, cx| {
-                    launcher.hear(news, window, cx);
-                    cx.notify();
+                    if let Some(news) = launcher.next_picture(news, window) {
+                        launcher.hear(news, window, cx);
+                        cx.notify();
+                    }
                 });
                 if heard.is_err() {
                     return;
@@ -391,6 +394,7 @@ impl Launcher {
             shots: None,
             shots_of: None,
             shots_rows: LazyRows::default(),
+            mods_rows: LazyRows::default(),
             shots_scroll: Scroller::default(),
             shots_focus: cx.focus_handle().tab_stop(true),
             shots_at: 0,
@@ -539,8 +543,14 @@ impl Launcher {
         }
     }
 
-    /// For [`Launcher::still`], in what `scroll` scrolls.
-    fn same(&self, scroll: &Scroller, style: &Style) -> Still {
+    /// For [`Launcher::still`], where all of it is made at once.
+    fn same(&self, style: &Style) -> Still {
+        (self.heard, style.clone(), 0)
+    }
+
+    /// Where it has a long list, of which only what's near in what `scroll`
+    /// scrolls is made.
+    fn same_near(&self, scroll: &Scroller, style: &Style) -> Still {
         (self.heard, style.clone(), scroll.about())
     }
 
@@ -1291,7 +1301,8 @@ impl Scroller {
     /// Which third of what's shown it has scrolled by.
     fn about(&self) -> i32 {
         let tall = f32::from(self.0.bounds().size.height).max(1.);
-        (f32::from(self.0.offset().y) * 3. / tall).round() as i32
+        self.0
+            .offset_as(move |at| (f32::from(at.y) * 3. / tall).round() as i32)
     }
 
     fn to_top(&self) {

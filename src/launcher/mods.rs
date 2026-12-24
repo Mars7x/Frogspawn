@@ -13,10 +13,12 @@ use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
 use frogspawn_core::mods::{Added, needed_by};
 use frogspawn_core::version::is_snapshot;
 use skaera::widgets::icons::icon;
+use skaera::widgets::preferences::parted;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Banner, BannerKind, Button, ButtonSize, NavigationPage, PreferencesGroup,
-    ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch, Toggle, ToggleGroup,
+    ActionRow, Banner, BannerKind, Button, ButtonSize, LazyLayout, NavigationPage,
+    PreferencesGroup, ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch, Toggle,
+    ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FileType, FontWeight, ObjectFit, PathPromptOptions,
@@ -32,6 +34,8 @@ const TILE: f32 = 400.;
 const GAP: f32 = 10.;
 /// How large a mod's picture is, beside its name.
 const ICON: f32 = 64.;
+/// About how high a mod's row is, with the line under it.
+const MOD_ROW: f32 = 61.;
 
 /// What to look for, and what Modrinth calls it.
 const ABOUT: [(&str, Option<&str>); 9] = [
@@ -413,7 +417,7 @@ impl Launcher {
         let (side, width) = page_room(room, WIDEST);
         let phone = room < 550.;
         let title = of.map_or("Mod packs".to_owned(), |one| format!("Add to {}", one.name));
-        let (same, one) = (self.same(&self.browse_scroll, style), of.cloned());
+        let (same, one) = (self.same(style), of.cloned());
         let inside = Self::still(cx, "browse-still", same, move |launcher, style, _, cx| {
             launcher.browse_inside(one.as_ref(), width, phone, style, cx)
         });
@@ -812,6 +816,12 @@ impl Launcher {
 
     // ---- those there are
 
+    /// Whether an installation has so many mods that only those near what's
+    /// shown are made.
+    pub(super) fn long_mods(&self, id: &str) -> bool {
+        self.holds_of(id).mods.len() > 48
+    }
+
     /// An installation's mods, texture packs and shaders, on its page.
     pub(super) fn mods_pane(
         &self,
@@ -839,12 +849,16 @@ impl Launcher {
             .iter()
             .copied()
             .partition(|added| added.packed && one.pack.is_some());
-        let group = |these: &[&Added]| {
-            let rows = these
-                .iter()
-                .map(|added| self.mod_row(one, added, style, cx));
-            PreferencesGroup::new()
-                .rows(rows.collect::<Vec<_>>())
+        let group = |id: &'static str, these: &[&Added]| {
+            let row = |at: usize| self.mod_row(one, these[at], style, cx).into_any_element();
+            let group = PreferencesGroup::new();
+            if !self.long_mods(&one.id) {
+                return group.rows((0..these.len()).map(row)).build(style);
+            }
+            let row = |at: usize| parted(at, row(at), style);
+            let (rows, scroll) = (LazyLayout::rows(MOD_ROW), &self.page_scroll.0);
+            group
+                .parted(self.mods_rows.rows(id, these.len(), rows, scroll, row))
                 .build(style)
         };
         let named = |words: String| {
@@ -878,19 +892,19 @@ impl Launcher {
         if let Some(pack) = one.pack.as_ref().filter(|_| !packed.is_empty()) {
             pane = pane
                 .child(named(format!("From {} {}", pack.name, pack.number)))
-                .child(group(&packed));
+                .child(group("packed", &packed));
             if !own.is_empty() {
                 pane = pane.child(named("Added by you".to_owned()));
             }
         }
         if !own.is_empty() {
-            pane = pane.child(group(&own));
+            pane = pane.child(group("own", &own));
         }
         if !looks.is_empty() {
             pane = pane
                 .child(div().h(px(space::S)))
                 .child(bold_title("looks", "Texture packs and shaders"))
-                .child(group(&looks));
+                .child(group("looks", &looks));
         }
         pane
     }
@@ -1131,7 +1145,7 @@ impl Launcher {
             self.abouts.insert(key.to_owned(), None);
             self.ask(Ask::About(key.to_owned()));
         }
-        let same = self.same(&self.spot_scroll, style);
+        let same = self.same(style);
         let (one, which) = (of.cloned(), key.to_owned());
         let inside = Self::still(cx, "project-still", same, move |launcher, style, _, cx| {
             launcher.project_inside(one.as_ref(), &which, width, phone, style, cx)

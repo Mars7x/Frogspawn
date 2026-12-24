@@ -20,7 +20,7 @@ use skaera::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, ElementId, FileType, FocusHandle,
     FontWeight, HitboxBehavior, Hsla, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Path, PathPromptOptions, Pixels, Point, RenderImage, Role,
-    SharedString, Window, canvas, deferred, div, img, point, prelude::*, px, rgba,
+    Shapes, SharedString, Window, canvas, deferred, div, img, point, prelude::*, px, rgba,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -144,26 +144,67 @@ type Shadow = (Arc<RenderImage>, [Range<f32>; 2]);
 
 /// The figure that can be turned.
 pub(super) struct Figure {
-    turning: Turning,
+    stand: Rc<RefCell<Stand>>,
     worn: Option<Account>,
-    dressed: Option<Rc<Dressed>>,
-    /// Its shadow, and where that was looked at from.
-    shadow: Option<(doll::Pose, Shadow)>,
-    size: (f32, f32),
-    last: Option<Instant>,
     held: Option<(Point<Pixels>, Instant)>,
     focus: FocusHandle,
+}
+
+/// The figure as it's painted, with nothing else of the window drawn again
+/// while it turns.
+struct Stand {
+    turning: Turning,
+    dressed: Option<Dressed>,
+    /// Its shadow, and where that was looked at from.
+    shadow: Option<(doll::Pose, Shadow)>,
+    /// When it was last painted, while it moves by itself.
+    last: Option<Instant>,
+}
+
+impl Stand {
+    fn paint(&mut self, bounds: Bounds<Pixels>, animate: bool, shapes: &mut Shapes) {
+        let now = Instant::now();
+        let time = self
+            .last
+            .map_or(1. / 60., |last| (now - last).as_secs_f32());
+        let moves = self.turning.step(time, animate);
+        self.last = moves.then_some(now);
+        if moves {
+            shapes.go_on();
+        }
+        let (wide, tall) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let pose = self.turning.pose();
+        // Only looking from elsewhere changes its shadow.
+        let same = |was: &doll::Pose| (was.yaw, was.pitch) == (pose.yaw, pose.pitch);
+        if self.shadow.as_ref().is_none_or(|(was, _)| !same(was)) {
+            let shadow = doll::shadow(pose, wide, tall);
+            let shadow = shadow.map(|(picture, over)| (pose, (shown(picture), over)));
+            if let Some((_, (old, _))) = std::mem::replace(&mut self.shadow, shadow) {
+                shapes.drop_image(&old);
+            }
+        }
+        if let Some((_, (picture, [across, down]))) = &self.shadow {
+            let ends = |x, y| bounds.origin + point(px(x), px(y));
+            let over =
+                Bounds::from_corners(ends(across.start, down.start), ends(across.end, down.end));
+            shapes.paint_image(over, picture);
+        }
+        if let Some(dressed) = &self.dressed {
+            paint_figure(dressed, pose, bounds, shapes);
+        }
+    }
 }
 
 impl Figure {
     pub(super) fn new(cx: &mut Context<Self>) -> Figure {
         Figure {
-            turning: Turning::new(false),
+            stand: Rc::new(RefCell::new(Stand {
+                turning: Turning::new(false),
+                dressed: None,
+                shadow: None,
+                last: None,
+            })),
             worn: None,
-            dressed: None,
-            shadow: None,
-            size: (0., 0.),
-            last: None,
             held: None,
             focus: cx.focus_handle(),
         }
@@ -171,20 +212,20 @@ impl Figure {
 
     /// It turns to the front as its page opens.
     pub(super) fn open(&mut self, cx: &mut Context<Self>) {
-        self.turning = Turning::new(motion::animate(cx));
-        self.last = None;
+        self.stand.borrow_mut().turning = Turning::new(motion::animate(cx));
         cx.notify();
     }
 
     fn wear(&mut self, store: &Store, who: &Account, cx: &mut Context<Self>) {
-        if self.worn.as_ref() == Some(who) && self.dressed.is_some() {
+        if self.worn.as_ref() == Some(who) && self.stand.borrow().dressed.is_some() {
             return;
         }
         let skin = skins::skin(store, &who.skin, who.slim);
         let skin = skin.and_then(|path| doll::open_skin(&path));
         let cape = who.cape.as_deref().and_then(|id| skins::cape(store, id));
         let cape = cape.and_then(|path| doll::open_cape(&path));
-        self.dressed = skin.map(|skin| Rc::new(Dressed::new(&skin, who.slim, cape.as_ref())));
+        let dressed = skin.map(|skin| Dressed::new(&skin, who.slim, cape.as_ref()));
+        self.stand.borrow_mut().dressed = dressed;
         self.worn = Some(who.clone());
         cx.notify();
     }
@@ -196,7 +237,7 @@ impl Figure {
     }
 
     fn face(&mut self, back: bool, cx: &mut Context<Self>) {
-        self.turning.face(back);
+        self.stand.borrow_mut().turning.face(back);
         cx.notify();
     }
 
@@ -204,12 +245,13 @@ impl Figure {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        let turning = &mut self.stand.borrow_mut().turning;
         match event.keystroke.key.as_str() {
-            "left" => self.turning.turn(-1., 0.),
-            "right" => self.turning.turn(1., 0.),
-            "up" => self.turning.turn(0., 1.),
-            "down" => self.turning.turn(0., -1.),
-            "home" => self.turning.face(false),
+            "left" => turning.turn(-1., 0.),
+            "right" => turning.turn(1., 0.),
+            "up" => turning.turn(0., 1.),
+            "down" => turning.turn(0., -1.),
+            "home" => turning.face(false),
             _ => return,
         }
         cx.stop_propagation();
@@ -218,11 +260,11 @@ impl Figure {
 
     #[cfg(test)]
     pub(super) fn yaw(&self) -> f32 {
-        self.turning.pose().yaw
+        self.stand.borrow().turning.pose().yaw
     }
 
     /// The pointer went somewhere, while it's held or not.
-    fn moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some((at, then)) = self.held else {
             return;
         };
@@ -233,46 +275,24 @@ impl Figure {
         }
         let by = event.position - at;
         let time = then.elapsed().as_secs_f32();
-        self.turning.drag(f32::from(by.x), f32::from(by.y), time);
+        let turning = &mut self.stand.borrow_mut().turning;
+        turning.drag(f32::from(by.x), f32::from(by.y), time);
         self.held = Some((event.position, Instant::now()));
-        cx.notify();
+        window.live_on();
     }
 
     fn let_go(&mut self, cx: &mut Context<Self>) {
         if let Some((_, then)) = self.held.take() {
-            self.turning.let_go(then.elapsed().as_secs_f32());
+            let turning = &mut self.stand.borrow_mut().turning;
+            turning.let_go(then.elapsed().as_secs_f32());
             cx.notify();
         }
     }
 }
 
 impl Render for Figure {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
-        let time = self
-            .last
-            .map_or(1. / 60., |last| (now - last).as_secs_f32());
-        let moves = self.turning.step(time, motion::animate(cx));
-        match moves {
-            true => {
-                self.last = Some(now);
-                window.request_moving_frame();
-            }
-            false => self.last = None,
-        }
-        let (wide, tall) = self.size;
-        let pose = self.turning.pose();
-        // Only looking from elsewhere changes it.
-        let same = |was: &doll::Pose| (was.yaw, was.pitch) == (pose.yaw, pose.pitch);
-        if self.shadow.as_ref().is_none_or(|(was, _)| !same(was)) {
-            let shadow = doll::shadow(pose, wide, tall);
-            let shadow = shadow.map(|(picture, over)| (pose, (shown(picture), over)));
-            if let Some((_, (old, _))) = std::mem::replace(&mut self.shadow, shadow) {
-                let _ = window.drop_image(old);
-            }
-        }
-        let shadow = self.shadow.as_ref().map(|(_, shadow)| shadow.clone());
-        let dressed = self.dressed.clone();
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stand = self.stand.clone();
         let held = self.held.is_some();
         let figure = cx.entity().downgrade();
         // nothing-custom: game, the player, who can be turned.
@@ -289,87 +309,72 @@ impl Render for Figure {
                         figure.face(false, cx);
                         return;
                     }
-                    figure.turning.hold();
+                    figure.stand.borrow_mut().turning.hold();
                     figure.held = Some((event.position, Instant::now()));
                     cx.notify();
                 }),
             )
             // nothing-custom: game, the player, in the skin they wear.
-            .children(dressed.map(|dressed| {
+            .child(
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        if let Some((picture, over)) = shadow {
-                            paint_shadow(picture, over, bounds, window);
-                        }
-                        paint_figure(&dressed, pose, bounds, window);
+                    move |bounds, _, window, cx| {
+                        let animate = motion::animate(cx);
+                        window.paint_live(move |shapes| {
+                            stand.borrow_mut().paint(bounds, animate, shapes);
+                        });
                     },
                 )
                 .absolute()
-                .size_full()
-            }))
-            // It's turned wherever the pointer goes, in the window or out of
-            // it, till it's let go. Nothing else hears of the pointer till
-            // then: over the whole window, it's the hand that holds this.
+                .size_full(),
+            )
+            // Held, it's turned wherever the pointer goes, in the window or
+            // out of it. Nothing else hears of the pointer till it's let go:
+            // over the whole window, it's the hand that holds this.
             // nothing-custom: game, only listens: it draws nothing.
-            .child(deferred(
-                canvas(
-                    move |_, window, _| {
-                        let all = Bounds::new(Point::default(), window.viewport_size());
-                        held.then(|| window.insert_hitbox(all, HitboxBehavior::BlockMouse));
-                    },
-                    move |_, _, window, _| {
-                        if held {
+            .children(held.then(|| {
+                deferred(
+                    canvas(
+                        |_, window, _| {
+                            let all = Bounds::new(Point::default(), window.viewport_size());
+                            window.insert_hitbox(all, HitboxBehavior::BlockMouse);
+                        },
+                        move |_, _, window, _| {
                             window.set_window_cursor_style(CursorStyle::ClosedHand);
-                        }
-                        let moved = figure.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                            if phase.capture() {
-                                // The rest of the page is as it was.
-                                if held {
-                                    window.set_moving();
+                            let moved = figure.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    if phase.capture() {
+                                        let _ = moved.update(cx, |figure, cx| {
+                                            figure.moved(event, window, cx)
+                                        });
+                                    }
+                                },
+                            );
+                            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                                if phase.capture() && event.button == MouseButton::Left {
+                                    let _ = figure.update(cx, |figure, cx| figure.let_go(cx));
                                 }
-                                let _ = moved.update(cx, |figure, cx| figure.moved(event, cx));
-                            }
-                        });
-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                            if phase.capture() && event.button == MouseButton::Left {
-                                let _ = figure.update(cx, |figure, cx| figure.let_go(cx));
-                            }
-                        });
-                    },
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
                 )
-                .absolute()
-                .size_0(),
-            ))
+            }))
     }
 }
 
-fn paint_shadow(
-    picture: Arc<RenderImage>,
-    [across, down]: [Range<f32>; 2],
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-) {
-    let ends = |x, y| bounds.origin + point(px(x), px(y));
-    let over = Bounds::from_corners(ends(across.start, down.start), ends(across.end, down.end));
-    let _ = window.paint_image(over, Default::default(), picture, 0, false);
-}
-
-fn paint_figure(dressed: &Dressed, pose: doll::Pose, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint_figure(dressed: &Dressed, pose: doll::Pose, bounds: Bounds<Pixels>, shapes: &mut Shapes) {
     let (wide, tall) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let mut figure = Path::new(bounds.center());
     dressed.show(pose, wide, tall, |[red, green, blue, clear], pieces| {
-        let place = |[x, y]: [f32; 2]| bounds.origin + point(px(x), px(y));
-        let mut path = Path::new(place(pieces[0][0]));
         for piece in pieces {
-            let [a, b, c, d] = piece.map(place);
-            // All of each is inside.
-            let inside = (point(0., 1.), point(0., 1.), point(0., 1.));
-            path.push_triangle((a, b, c), inside);
-            path.push_triangle((a, c, d), inside);
+            figure.push_quad(piece.map(|[x, y]| bounds.origin + point(px(x), px(y))));
         }
-        window.paint_path(path, rgba(u32::from_be_bytes([red, green, blue, clear])));
+        figure.fill(rgba(u32::from_be_bytes([red, green, blue, clear])));
     });
+    shapes.paint_filled_path(figure);
 }
 
 /// Whether a cape is one Mojang says they have.
@@ -670,7 +675,6 @@ impl Launcher {
         let (wide, tall) = if phone { (width, 270.) } else { (250., 400.) };
         let store = self.store.clone();
         self.figure.update(cx, |figure, cx| {
-            figure.size = (wide, tall);
             figure.wear(&store, &me, cx);
         });
         let label = format!("{} in 3D. The arrow keys turn it", me.name);
@@ -697,7 +701,7 @@ impl Launcher {
 
         let beside = if phone { width } else { width - wide - BESIDE };
         // Each by itself: one the keyboard is in is always drawn.
-        let same = self.same(&self.skins_scroll, style);
+        let same = self.same_near(&self.skins_scroll, style);
         type Build = fn(&Launcher, f32, &Style, &mut Window, &mut Context<Launcher>) -> AnyElement;
         let part = |id: &'static str, build: Build| {
             Self::still(cx, id, same.clone(), move |launcher, style, window, cx| {
