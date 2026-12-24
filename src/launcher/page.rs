@@ -2,6 +2,8 @@
 
 use super::{Launcher, Open, Pane, column, page_room};
 use frogspawn_core::installation::{Installation, MEMORY};
+use frogspawn_core::modrinth::Sort;
+use frogspawn_core::mods::Added;
 use frogspawn_sound::Sense;
 use skaera::widgets::navigation::back_button;
 use skaera::widgets::style::{radius, space, text};
@@ -130,8 +132,10 @@ impl Launcher {
             )
         });
         let panes = [Pane::Mods, Pane::Holds, Pane::Settings];
-        let mods = self.holds.get(&one.id).map_or(0, |held| held.mods.len());
         let held = self.holds.get(&one.id);
+        // As it says under the name.
+        let on = |added: &&Added| added.on && added.sort == Sort::Mod;
+        let mods = held.map_or(0, |held| held.mods.iter().filter(on).count());
         let count = held.map_or(0, |held| held.worlds.len() + held.servers.len());
         let tabs = InlineViewSwitcher::new("panes")
             .item(

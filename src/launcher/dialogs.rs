@@ -12,7 +12,7 @@ use frogspawn_core::mods::Added;
 use frogspawn_core::version::is_snapshot;
 use frogspawn_sound::Sense;
 use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_details};
-use skaera::widgets::dialog::is_sheet;
+use skaera::widgets::dialog::{self, is_sheet};
 use skaera::widgets::icons::icon;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::style::{radius, space, text};
@@ -31,6 +31,7 @@ use std::rc::Rc;
 /// A block to choose, and the room between them.
 const CHOICE: f32 = 72.;
 const GAP: f32 = 8.;
+const BETWEEN: f32 = 6.;
 
 impl Launcher {
     pub(super) fn dialog(
@@ -524,8 +525,17 @@ impl Launcher {
         if mods.is_empty() {
             return String::new();
         }
+        // What's certain of the one that's chosen.
+        let sure = self.left_out.as_ref().filter(|out| {
+            out.version == version && out.loader.as_ref().map(|loader| loader.kind) == kind
+        });
         let ready = kind.is_none_or(|kind| offered.has(kind, version));
         let works = |added: &&&Added| {
+            if let Some(sure) = sure {
+                return ![&sure.files, &sure.unsure]
+                    .iter()
+                    .any(|out| out.contains(&added.file));
+            }
             let Some((games, loaders)) = added.project().and_then(|project| reach.get(project))
             else {
                 return false;
@@ -831,6 +841,13 @@ impl Launcher {
                 .child("Nothing found")
         });
         let grid = (!found.is_empty()).then(|| {
+            // As many as fit, as wide as fills the dialog.
+            let wide = f32::from(window.viewport_size().width).min(dialog::WIDTH);
+            let room = wide - 2. * dialog::PADDING;
+            let columns = ((room + BETWEEN) / (CHOICE + GAP + BETWEEN))
+                .floor()
+                .max(1.);
+            let each = (room + BETWEEN) / columns - BETWEEN;
             let (chosen, shown) = (self.block, found.clone());
             let launcher = cx.entity().downgrade();
             let picked = found.clone();
@@ -838,7 +855,7 @@ impl Launcher {
                 "blocks",
                 &self.blocks_scroll,
                 found.len(),
-                GridLayout::fixed(4, CHOICE + GAP, CHOICE + GAP, 6.),
+                GridLayout::fixed(columns as usize, each, each, BETWEEN),
                 move |at, _, _| {
                     let block = shown[at];
                     let content = div()
