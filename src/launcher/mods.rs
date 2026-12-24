@@ -977,18 +977,16 @@ impl Launcher {
             if let Some(clash) = clash {
                 return (Some(format!("Clashes with {}", clash.name)), true);
             }
-            let runs = one.loader.as_ref().map(|loader| loader.kind.runs());
-            let loads = from
-                .loaders
-                .iter()
-                .any(|name| runs.is_some_and(|runs| runs.contains(&name.as_str())));
-            let fits = from.games.contains(&one.version);
-            if !fits || (added.sort == Sort::Mod && !loads) {
+            if !added.fits(one) {
                 return (Some(self.why_not(one, &from.games, &from.loaders)), true);
             }
             let lacks = frogspawn_core::mods::lacking(all);
-            if let Some((_, project)) = lacks.iter().find(|(needing, _)| *needing == added) {
+            let lacks = lacks.iter().find(|(needing, _)| *needing == added);
+            let lacks = lacks.map(|(_, project)| {
                 let named = all.iter().find(|one| one.project() == Some(*project));
+                (named, named.is_none() && added.packed)
+            });
+            if let Some((named, false)) = lacks {
                 let words = named.map_or("Needs a mod that isn’t here".to_owned(), |one| {
                     format!("Needs {}, which is off", one.name)
                 });

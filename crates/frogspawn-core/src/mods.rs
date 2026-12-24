@@ -66,8 +66,23 @@ impl Added {
         from.needs.iter().any(|(needed, _)| needed == project)
     }
 
+    /// Whether it's for the version and loader `one` has. What came with a pack
+    /// is: who made that chose it, whatever its own page says.
+    pub fn fits(&self, one: &Installation) -> bool {
+        let Some(from) = self.from.as_ref().filter(|_| !self.packed) else {
+            return true;
+        };
+        let runs = one.loader.as_ref().map(|loader| loader.kind.runs());
+        let ours = |loader: &String| runs.is_some_and(|runs| runs.contains(&loader.as_str()));
+        from.games.contains(&one.version)
+            && (self.sort != Sort::Mod || from.loaders.iter().any(ours))
+    }
+
     /// Whether either says it can't be used with the other.
     pub fn clashes(&self, other: &Added) -> bool {
+        if self.packed && other.packed {
+            return false;
+        }
         let says = |one: &Added, other: &Added| {
             let project = other.project();
             one.from
@@ -577,25 +592,17 @@ pub enum Trouble<'a> {
 /// The mods of `all` that won't work in `one`, as far as Modrinth says.
 /// Files it doesn't know aren't judged.
 pub fn troubles<'a>(one: &Installation, all: &'a [Added]) -> Vec<(&'a Added, Trouble<'a>)> {
-    let runs = one.loader.as_ref().map(|loader| loader.kind.runs());
     let on = all
         .iter()
         .filter(|added| added.on && added.sort == Sort::Mod);
     let on: Vec<&Added> = on.collect();
-    let fits = |added: &Added| {
-        let Some(from) = &added.from else {
-            return true;
-        };
-        let ours = |loader: &String| runs.is_some_and(|runs| runs.contains(&loader.as_str()));
-        from.games.contains(&one.version) && from.loaders.iter().any(ours)
-    };
     let mut found: Vec<(&Added, Trouble)> = Vec::new();
     for (at, added) in on.iter().enumerate() {
-        if !fits(added) {
+        if !added.fits(one) {
             found.push((added, Trouble::Unfit));
         } else if let Some(other) = on[..at]
             .iter()
-            .find(|other| fits(other) && added.clashes(other))
+            .find(|other| other.fits(one) && added.clashes(other))
         {
             found.push((added, Trouble::Clash(other)));
         }
@@ -1097,6 +1104,11 @@ mod tests {
         );
         for one in &mut all {
             one.on = false;
+        }
+        assert!(troubles(&one, &all).is_empty());
+        // Whoever made a pack chose what's in it.
+        for added in &mut all {
+            (added.on, added.packed) = (true, true);
         }
         assert!(troubles(&one, &all).is_empty());
     }

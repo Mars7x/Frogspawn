@@ -52,10 +52,6 @@ impl Launcher {
                     .extra_child(div().pt(px(space::S)).child(rows))
             }
         };
-        let off = match troubles.len() {
-            1 => "Turn it off and play",
-            _ => "Turn them off and play",
-        };
         let files: Vec<String> = troubles.into_iter().map(|(file, ..)| file).collect();
         let (id, place) = (id.to_owned(), place.clone());
         let anyway = Self::act(cx, {
@@ -77,7 +73,7 @@ impl Launcher {
         dialog
             .response("cancel", "Cancel", ResponseAppearance::Default)
             .response("anyway", "Play anyway", ResponseAppearance::Default)
-            .response("off", off, ResponseAppearance::Suggested)
+            .response("off", "Turn off", ResponseAppearance::Suggested)
             .default_response("off")
             .close_response("cancel")
             .focus_ring(&self.ring)

@@ -82,7 +82,7 @@ impl Launcher {
             Some(Cause::Mod(file, name)) => {
                 let mend = Mend::TurnOff(file.clone());
                 let words = format!("{name} most likely caused it.");
-                (words, Some((mend, "Turn it off and play".to_owned())))
+                (words, Some((mend, "Turn off".to_owned())))
             }
             Some(Cause::Memory) => {
                 let now = self.one(&crashed.id).map_or(0, |one| one.memory);
