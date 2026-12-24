@@ -1,6 +1,6 @@
 //! An installation's own page: play it, and change what it's made of.
 
-use super::{Launcher, Open, Pane, column, page_room, still};
+use super::{Launcher, Open, Pane, column, page_room};
 use frogspawn_core::installation::{Installation, MEMORY};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
@@ -11,7 +11,7 @@ use skaera::widgets::{
     ActionRow, Adjustment, HeaderBar, InlineViewSwitcher, NavigationPage, PreferencesGroup, Scale,
     Style, SwitchRow, ViewSwitcherItem,
 };
-use skaera::{Context, FontWeight, Window, div, prelude::*, px};
+use skaera::{AnyElement, Context, FontWeight, Window, div, prelude::*, px};
 
 impl Launcher {
     pub(super) fn installation_page(
@@ -19,11 +19,41 @@ impl Launcher {
         one: &Installation,
         room: f32,
         style: &Style,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> NavigationPage {
         let (side, width) = page_room(room, 760.);
         let phone = room < 550.;
+        let (same, of) = (self.same(&self.page_scroll, style), one.clone());
+        let inside = Self::still(
+            cx,
+            "installation-still",
+            same,
+            move |launcher, style, window, cx| {
+                launcher.installation_inside(&of, phone, style, window, cx)
+            },
+        );
+        NavigationPage::new(format!("installation-{}", one.id), one.name.clone())
+            .header(self.back_header("installation-header", style, cx))
+            .background(style.main)
+            .scroll(&self.page_scroll.0)
+            .content(column(
+                "installation",
+                &self.page_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
+    }
+
+    fn installation_inside(
+        &self,
+        one: &Installation,
+        phone: bool,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = one.id.clone();
         let edit = Self::act(cx, {
             let id = id.clone();
@@ -177,29 +207,14 @@ impl Launcher {
                 .child(self.whole(one, free, style, cx).build(style))
                 .children(delete),
         };
-        let inside = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(space::XL))
             .child(self.hero(one, false, phone, style, window, cx))
             .child(tabs)
-            .child(pane);
-        NavigationPage::new(format!("installation-{}", one.id), one.name.clone())
-            .header(self.back_header("installation-header", style, cx))
-            .background(style.main)
-            .scroll(&self.page_scroll.0)
-            .content(column(
-                "installation",
-                &self.page_scroll,
-                side,
-                width,
-                still(
-                    "installation-still",
-                    self.same(&self.page_scroll, style),
-                    inside,
-                ),
-                style,
-            ))
+            .child(pane)
+            .into_any_element()
     }
 
     /// A header with the way back to the page before.

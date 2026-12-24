@@ -2,7 +2,7 @@
 //! each on a page of its own.
 
 use super::home::{bold_title, clock, day_of};
-use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room, still};
+use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
 use crate::blocks::block;
 use crate::holds::{Change, HeldServer, HeldWorld, View};
 use crate::work::Ask;
@@ -337,6 +337,36 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> NavigationPage {
         let (side, width) = page_room(room, 640.);
+        let same = self.same(&self.spot_scroll, style);
+        let (of, shown) = (one.clone(), spot.clone());
+        let inside = Self::still(cx, "spot-still", same, move |launcher, style, _, cx| {
+            launcher.spot_inside(&of, &shown, width, style, cx)
+        });
+        let name = spot.name().to_owned();
+        NavigationPage::new(format!("spot-{}-{}", one.id, spot.key()), name.clone())
+            .header(self.back_header("spot-header", style, cx).title(
+                skaera::widgets::navigation::page_title("spot-title", name, style),
+            ))
+            .background(style.main)
+            .scroll(&self.spot_scroll.0)
+            .content(column(
+                "spot",
+                &self.spot_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
+    }
+
+    fn spot_inside(
+        &self,
+        one: &Installation,
+        spot: &Spot,
+        width: f32,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // nothing-custom: block, its picture at the top of its page.
         let shown = div()
             .relative()
@@ -362,28 +392,14 @@ impl Launcher {
             Spot::World(held) => self.world_parts(one, held, style, cx),
             Spot::Server(held) => self.server_parts(one, held, style, cx),
         };
-        let inside = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(space::XL))
             .child(shown)
             .children(of)
-            .children(parts);
-        let name = spot.name().to_owned();
-        NavigationPage::new(format!("spot-{}-{}", one.id, spot.key()), name.clone())
-            .header(self.back_header("spot-header", style, cx).title(
-                skaera::widgets::navigation::page_title("spot-title", name, style),
-            ))
-            .background(style.main)
-            .scroll(&self.spot_scroll.0)
-            .content(column(
-                "spot",
-                &self.spot_scroll,
-                side,
-                width,
-                still("spot-still", self.same(&self.spot_scroll, style), inside),
-                style,
-            ))
+            .children(parts)
+            .into_any_element()
     }
 
     fn world_parts(
