@@ -141,10 +141,10 @@ pub fn add(store: &Store, kind: Kind, bytes: &[u8]) -> Result<String> {
             (Kind::Skin, Some((64, 64 | 32))) | (Kind::Cape, Some((64, 32)))
         );
     if !fits {
-        return Err(Error::Damaged(match kind {
-            Kind::Skin => "A skin is a PNG picture, 64 by 64 or 64 by 32.".to_owned(),
-            Kind::Cape => "A cape is a PNG picture, 64 by 32.".to_owned(),
-        }));
+        return Err(match kind {
+            Kind::Skin => Error::NotASkin,
+            Kind::Cape => Error::NotACape,
+        });
     }
     let id = hex(&Sha256::digest(bytes));
     write(&kind.folder(store).join(format!("{id}.png")), bytes)?;
