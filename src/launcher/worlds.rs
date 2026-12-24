@@ -75,8 +75,21 @@ impl Spot {
         }
     }
 
-    /// Its picture, filling what it's in.
-    pub fn picture(&self, size: f32, corners: f32) -> Div {
+    /// Its picture, filling what it's in: a world as it's drawn, large or as
+    /// on a card, and a server's own, `size` across.
+    pub fn picture(&self, large: bool, size: f32, corners: f32) -> Div {
+        if let Spot::World(HeldWorld {
+            drawn: Some(drawn), ..
+        }) = self
+        {
+            let picture = if large { &drawn.wide } else { &drawn.card };
+            return div().absolute().inset_0().child(
+                img(picture.clone())
+                    .size_full()
+                    .rounded(px(corners))
+                    .object_fit(ObjectFit::Cover),
+            );
+        }
         let (view, symbol, tint) = match self {
             Spot::World(held) => (&held.view, "globe", 0x3f6f4f),
             Spot::Server(held) => (&held.view, "server", 0x4a5f86),
@@ -87,13 +100,7 @@ impl Spot {
 
 /// A small picture, `size` across, on itself spread out soft. Without one, a
 /// symbol on a plain colour.
-pub(super) fn scene(
-    view: Option<&View>,
-    symbol: &'static str,
-    tint: u32,
-    size: f32,
-    corners: f32,
-) -> Div {
+fn scene(view: Option<&View>, symbol: &'static str, tint: u32, size: f32, corners: f32) -> Div {
     // nothing-custom: block, a world's or server's picture on its colours.
     let scene = div()
         .absolute()
@@ -248,7 +255,7 @@ impl Launcher {
                 .w(px(64.))
                 .h(px(40.))
                 .flex_none()
-                .child(spot.picture(28., space::S));
+                .child(spot.picture(false, 28., space::S));
             ActionRow::new(spot.name().to_owned())
                 .id(format!("row-{key}"))
                 .subtitle(words)
@@ -340,7 +347,7 @@ impl Launcher {
             .h(px((width * 0.36).clamp(120., 220.)))
             .rounded(px(HERO_RADIUS))
             .overflow_hidden()
-            .child(spot.picture(96., HERO_RADIUS));
+            .child(spot.picture(true, 96., HERO_RADIUS));
         // Which installation, where that isn't the page before.
         let of = (self.pages.len() < 2).then(|| {
             let page = Page::Installation(one.id.clone());

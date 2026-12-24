@@ -22,6 +22,8 @@ use skaera::{
 pub(super) const WIDEST: f32 = 1040.;
 const CARD: f32 = 230.;
 const GAP: f32 = 16.;
+/// A card's picture on a phone.
+const SMALL: (f32, f32) = (104., 65.);
 
 /// In the order they're shown.
 const TABS: [Tab; 3] = [Tab::Play, Tab::Screenshots, Tab::Skins];
@@ -54,7 +56,11 @@ impl Launcher {
                 Some((one, spot)) => self.spot_page(&one, &spot, room, style, cx),
                 None => self.gone_page(style, cx),
             },
-            None if self.settings.accounts.is_empty() => self.welcome_page(room, style, cx),
+            None if self.is_first()
+                && (self.tab == Tab::Play || self.settings.accounts.is_empty()) =>
+            {
+                self.welcome_page(room, style, window, cx)
+            }
             None if self.tab == Tab::Skins => self.skins_page(room, style, window, cx),
             None if self.tab == Tab::Screenshots => self.screenshots_page(room, style, window, cx),
             None => self.home_page(room, style, window, cx),
@@ -221,7 +227,7 @@ impl Launcher {
         self.hero_frame(
             "hero-spot",
             spot.name().to_owned(),
-            spot.picture(112., HERO_RADIUS),
+            spot.picture(!phone, 112., HERO_RADIUS),
             self.spot_line(one, words),
             action,
             Some(spot.page(one)),
@@ -248,12 +254,12 @@ impl Launcher {
         self.card_frame(
             &key,
             spot.name().to_owned(),
-            spot.picture(if phone { 40. } else { 72. }, radius::ROW),
+            spot.picture(false, if phone { 40. } else { 72. }, radius::ROW),
             line,
             Some(play),
             spot.page(one),
             width,
-            phone,
+            phone.then_some(SMALL),
             style,
             cx,
         )
@@ -600,13 +606,14 @@ impl Launcher {
             retry,
             Page::Installation(id.clone()),
             width,
-            phone,
+            phone.then_some(SMALL),
             style,
             cx,
         )
     }
 
-    /// A picture, a name and a line under it, and a button, opening `page`.
+    /// A picture, a name and a line under it, and a button, opening `page`. The
+    /// picture's above the rest, or `beside` it, this large.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn card_frame(
         &self,
@@ -617,7 +624,7 @@ impl Launcher {
         end: Option<AnyElement>,
         page: Page,
         width: f32,
-        phone: bool,
+        beside: Option<(f32, f32)>,
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -628,9 +635,9 @@ impl Launcher {
             .overflow_hidden()
             .rounded(px(inner))
             .child(picture);
-        let shown = match phone {
-            true => shown.w(px(104.)).h(px(65.)),
-            false => shown.w_full().h(px((width - 12.) * 9. / 16.)),
+        let shown = match beside {
+            Some((wide, tall)) => shown.w(px(wide)).h(px(tall)),
+            None => shown.w_full().h(px((width - 12.) * 9. / 16.)),
         };
         // nothing-custom: block, a picture on its card.
         div()
@@ -650,8 +657,8 @@ impl Launcher {
                 div()
                     .p(px(6.))
                     .flex()
-                    .when(phone, |card| card.items_center())
-                    .when(!phone, |card| card.flex_col())
+                    .when(beside.is_some(), |card| card.items_center())
+                    .when(beside.is_none(), |card| card.flex_col())
                     .child(shown)
                     .child(
                         div()
@@ -659,7 +666,7 @@ impl Launcher {
                             .items_center()
                             .gap(px(space::S))
                             .min_w_0()
-                            .when(phone, |foot| foot.flex_1())
+                            .when(beside.is_some(), |foot| foot.flex_1())
                             .px(px(10.))
                             .py(px(space::S))
                             .child(

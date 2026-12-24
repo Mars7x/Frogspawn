@@ -259,11 +259,38 @@ fn someone_signs_in(cx: &mut TestAppContext) {
     let kept = Settings::read(&tried.store);
     assert_eq!((kept.accounts, kept.me), (vec![account], 0));
     // Closing the dialog gives up on the next.
+    tried.make();
     tried.choose("Fern");
     tried.press("end up enter");
     let third = start(&mut tried, "Sign in with Microsoft");
     tried.press("escape");
     assert!(third.stop.load(Ordering::Relaxed));
+}
+
+#[skaera::test]
+fn the_first_page_leads_into_the_game(cx: &mut TestAppContext) {
+    let mut tried = open_in(tempfile::tempdir().unwrap(), cx);
+    tried.hear(News::Versions(Ok(vec!["26w51a".into(), "26.4.1".into()])));
+    tried.choose("Sign in with Microsoft");
+    assert!(tried.has(|launcher| launcher.signs.is_some()));
+    // Escape and Back go back to where it starts.
+    tried.press("escape");
+    assert!(tried.has(|launcher| launcher.signs.is_none()));
+    tried.choose("Sign in with Microsoft");
+    tried.choose("Back");
+    assert!(tried.has(|launcher| launcher.signs.is_none()));
+    tried.choose("Sign in with Microsoft");
+    let progress = tried.launcher.clone();
+    let progress = tried
+        .window
+        .update(|_, cx| progress.read(cx).signs.clone().unwrap());
+    let done = Step::Done(Ok(player()));
+    tried.hear(News::SignIn(progress, done));
+    assert!(tried.has(|launcher| launcher.is_first() && launcher.all.is_empty()));
+    tried.choose("Play");
+    let made = tried.has(|launcher| launcher.all[0].clone());
+    assert_eq!(made.version, "26.4.1");
+    assert!(tried.has(|launcher| launcher.plays(&made.id) && !launcher.is_first()));
 }
 
 #[skaera::test]
