@@ -12,7 +12,9 @@ use frogspawn_core::signin::Refused;
 use frogspawn_core::skins::{self, Kind};
 use frogspawn_sound::Sense;
 use frogspawn_stage::{Buffer, Event, Picture};
-use skaera::{Entity, Role, TestAppContext, VisualTestContext, size};
+use skaera::{
+    Entity, Modifiers, MouseButton, Role, TestAppContext, VisualTestContext, point, size,
+};
 
 struct Tried<'a> {
     launcher: Entity<Launcher>,
@@ -135,6 +137,30 @@ fn one_is_made_and_gets_ready(cx: &mut TestAppContext) {
     assert!(tried.has(|launcher| launcher.getting.contains_key(&id)));
     tried.hear(News::Ready(id.clone(), Ok(())));
     assert!(tried.has(|launcher| launcher.getting.is_empty() && launcher.stopped.is_empty()));
+}
+
+/// With the snapshots there are hundreds of versions: only those near what's
+/// seen are drawn, and the rest as they come.
+#[skaera::test]
+fn a_long_list_of_versions_is_drawn_in_part(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let all = (0..900).map(|at| format!("1.{at}"));
+    tried.hear(News::Versions(Ok(all.collect())));
+    tried.press("ctrl-n");
+    tried.choose("Minecraft");
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("version-1.0").is_some());
+    assert!(tried.window.debug_bounds("version-1.899").is_none());
+    let scroll = tried.has(|launcher| launcher.versions_scroll.0.clone());
+    let most = scroll.max_offset().height;
+    assert!(most > px(900. * 50.), "{most:?}");
+    scroll.set_offset(point(px(0.), -most));
+    for _ in 0..3 {
+        tried.window.update(|window, _| window.refresh());
+        tried.window.run_until_parked();
+    }
+    assert!(tried.window.debug_bounds("version-1.899").is_some());
+    assert!(tried.window.debug_bounds("version-1.0").is_none());
 }
 
 #[skaera::test]
@@ -347,6 +373,54 @@ fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     tried.choose("Undo");
     assert_eq!(tried.has(|launcher| launcher.me().skin), id);
     assert_eq!(skins::own(&tried.store, Kind::Skin), [id]);
+}
+
+/// The pointer goes over the skins to choose, out of the window and back: it
+/// turns the figure all along, lights nothing, and lets go once.
+#[skaera::test]
+fn the_figure_turns_wherever_the_pointer_goes(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.press("ctrl-3");
+    let figure = tried.has(|launcher| launcher.figure.clone());
+    let stage = tried.window.debug_bounds("figure").unwrap();
+    let left = Some(MouseButton::Left);
+    let yaw = {
+        let figure = figure.clone();
+        move |tried: &mut Tried| {
+            tried.window.run_until_parked();
+            tried.window.update(|_, cx| figure.read(cx).yaw())
+        }
+    };
+    let still = yaw(&mut tried);
+    let at = stage.center();
+    let window = &mut tried.window;
+    window.simulate_mouse_move(at, None, Modifiers::default());
+    window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    let mut last = still;
+    for x in [stage.right() + px(60.), px(1090.), px(1400.)] {
+        let to = point(x, at.y);
+        tried
+            .window
+            .simulate_mouse_move(to, left, Modifiers::default());
+        let now = yaw(&mut tried);
+        assert!(now > last, "{x:?}: {now} after {last}");
+        last = now;
+    }
+    let out = point(px(1400.), at.y);
+    let window = &mut tried.window;
+    window.simulate_mouse_up(out, MouseButton::Left, Modifiers::default());
+    let last = yaw(&mut tried);
+    tried
+        .window
+        .simulate_mouse_move(at, None, Modifiers::default());
+    assert_eq!(yaw(&mut tried), last);
+
+    // Let go of where the window didn't hear it.
+    let window = &mut tried.window;
+    window.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_move(stage.origin, None, Modifiers::default());
+    window.simulate_mouse_move(at, left, Modifiers::default());
+    assert_eq!(yaw(&mut tried), last);
 }
 
 #[skaera::test]

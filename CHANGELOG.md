@@ -18,6 +18,7 @@ What changed in Frogspawn, newest first.
 - Libraries with a known hole that could let someone take over the game are replaced as a
   version is downloaded.
 - Screenshots from every installation, on a page of their own.
+- Every cape Minecraft has had, to wear where only you see it. New ones come by themselves.
 - Sign in with Microsoft, in your browser. Only an account that owns Minecraft: Java
   Edition can play.
 - Mods, modpacks, shaders and texture packs from Modrinth, with Fabric, Quilt and

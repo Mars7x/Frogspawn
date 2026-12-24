@@ -57,8 +57,9 @@ use skaera::widgets::{
     Toast, ToastOverlay, Toasts, window,
 };
 use skaera::{
-    App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, ScrollHandle,
-    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, div, kept,
+    prelude::*, px,
 };
 use skins::{Drawn, Figure};
 use std::collections::HashMap;
@@ -178,6 +179,8 @@ struct LeftOut {
 }
 
 pub struct Launcher {
+    /// How much news there has been.
+    heard: u64,
     store: Store,
     settings: Settings,
     asks: Sender<Ask>,
@@ -224,6 +227,8 @@ pub struct Launcher {
     drawn: Drawn,
     own_skins: Vec<String>,
     own_capes: Vec<String>,
+    /// The game's, by name, each with its picture's name.
+    capes: Vec<(String, String)>,
     signing: Signing,
     first: First,
     /// Stops the signing in that's under way.
@@ -276,6 +281,7 @@ pub struct Launcher {
     skins_scroll: Scroller,
     settings_scroll: Scroller,
     versions_scroll: Scroller,
+    versions_rows: LazyRows,
     report_scroll: Scroller,
     downloads_scroll: Scroller,
     blocks_scroll: UniformListScrollHandle,
@@ -391,6 +397,7 @@ impl Launcher {
             pages: Vec::new(),
             pane: Pane::Holds,
             left: None,
+            heard: 0,
             holds: AllHolds::new(),
             jobs: Vec::new(),
             last_job: 0,
@@ -407,6 +414,7 @@ impl Launcher {
             drawn: Drawn::default(),
             own_skins: Vec::new(),
             own_capes: Vec::new(),
+            capes: Vec::new(),
             signing: Signing::Not,
             first: First::default(),
             signs: None,
@@ -445,6 +453,7 @@ impl Launcher {
             skins_scroll: Scroller::default(),
             settings_scroll: Scroller::default(),
             versions_scroll: Scroller::default(),
+            versions_rows: LazyRows::default(),
             report_scroll: Scroller::default(),
             downloads_scroll: Scroller::default(),
             blocks_scroll: UniformListScrollHandle::new(),
@@ -530,7 +539,13 @@ impl Launcher {
         }
     }
 
+    /// For [`still`], in what `scroll` scrolls.
+    fn same(&self, scroll: &Scroller, style: &Style) -> Still {
+        (self.heard, style.clone(), scroll.about())
+    }
+
     fn hear(&mut self, news: News, window: &mut Window, cx: &mut Context<Self>) {
+        self.heard += 1;
         match news {
             News::Versions(Ok(versions)) => {
                 if self.version.is_none() {
@@ -600,6 +615,7 @@ impl Launcher {
             News::SignedOut => self.signed_out(),
             News::Looks(skins, capes) => {
                 (self.own_skins, self.own_capes) = (skins, capes);
+                self.capes = frogspawn_core::skins::known_capes(&self.store);
                 self.drawn.try_again();
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
             }
@@ -1252,6 +1268,12 @@ impl Render for Launcher {
 struct Scroller(ScrollHandle, ScrollBar);
 
 impl Scroller {
+    /// Which third of what's shown it has scrolled by.
+    fn about(&self) -> i32 {
+        let tall = f32::from(self.0.bounds().size.height).max(1.);
+        (f32::from(self.0.offset().y) * 3. / tall).round() as i32
+    }
+
     fn to_top(&self) {
         self.0.set_offset(Default::default());
     }
@@ -1291,6 +1313,21 @@ fn page_room(room: f32, most: f32) -> (f32, f32) {
     (side, (room - 2. * side).min(most))
 }
 
+/// What a page showed when it was recorded: how much had been heard by then,
+/// its colours, and about where it had scrolled to, for lists that draw only
+/// what's near.
+type Still = (u64, Style, i32);
+
+/// `part` of a page: drawn from a recording while the page scrolls, for as
+/// long as it's the same.
+fn still(id: impl Into<ElementId>, same: Still, part: impl IntoElement + 'static) -> AnyElement {
+    kept(id, same, |_, _| part.into_any_element())
+        .fits()
+        .w_full()
+        .flex_none()
+        .into_any_element()
+}
+
 /// A page's content, scrolling as a whole, in a centred column. The page has
 /// the shadow under its header.
 fn column(
@@ -1298,7 +1335,7 @@ fn column(
     scroll: &Scroller,
     side: f32,
     width: f32,
-    inside: Div,
+    inside: impl IntoElement,
     style: &Style,
 ) -> Stateful<Div> {
     scroll
@@ -1312,7 +1349,7 @@ fn column(
                 .px(px(side))
                 .pt(px(4.))
                 .pb(px(28.))
-                .child(inside.w(px(width))),
+                .child(div().w(px(width)).child(inside)),
         )
         .build(style)
 }

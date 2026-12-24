@@ -1,7 +1,7 @@
 //! The screenshots taken in every installation, and one of them large.
 
 use super::home::{WIDEST, day};
-use super::{Launcher, Open, column, page_room};
+use super::{Launcher, Open, column, page_room, still};
 use crate::screenshots::Screenshot;
 use jiff::Timestamp;
 use skaera::widgets::motion::Phase;
@@ -128,7 +128,11 @@ impl Launcher {
             &self.shots_scroll,
             side,
             width,
-            inside,
+            still(
+                "screenshots-page-still",
+                self.same(&self.shots_scroll, style),
+                inside,
+            ),
             style,
         ))
     }

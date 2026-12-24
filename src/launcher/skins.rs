@@ -1,13 +1,13 @@
 //! Who plays, and what they wear.
 
 use super::home::{WIDEST, bold_title, small};
-use super::{Launcher, Open, column, page_room};
+use super::{Launcher, Open, column, page_room, still};
 use crate::doll::{self, Dressed, Turning};
 use crate::holds::Undo;
 use crate::settings::Account;
 use crate::work::Ask;
 use frogspawn_core::signin::Member;
-use frogspawn_core::skins::{self, BUILT_IN, CAPES, Kind};
+use frogspawn_core::skins::{self, BUILT_IN, Kind};
 use frogspawn_core::store::Store;
 use image::{Frame, RgbaImage};
 use skaera::widgets::style::{radius, space, text};
@@ -17,10 +17,10 @@ use skaera::widgets::{
     Windowing, motion,
 };
 use skaera::{
-    AnyElement, App, Context, CursorStyle, Div, ElementId, FileType, FocusHandle, FontWeight, Hsla,
-    ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathPromptOptions, Pixels, Point, RenderImage, Role, SharedString, Window, canvas, div, img,
-    prelude::*, px,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, ElementId, FileType, FocusHandle,
+    FontWeight, HitboxBehavior, Hsla, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, RenderImage, Role,
+    SharedString, Window, canvas, deferred, div, img, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -172,6 +172,35 @@ impl Figure {
         cx.stop_propagation();
         cx.notify();
     }
+
+    #[cfg(test)]
+    pub(super) fn yaw(&self) -> f32 {
+        self.turning.pose().yaw
+    }
+
+    /// The pointer went somewhere, while it's held or not.
+    fn moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((at, then)) = self.held else {
+            return;
+        };
+        // Let go of where the window didn't hear it.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.let_go(cx);
+            return;
+        }
+        let by = event.position - at;
+        let time = then.elapsed().as_secs_f32();
+        self.turning.drag(f32::from(by.x), f32::from(by.y), time);
+        self.held = Some((event.position, Instant::now()));
+        cx.notify();
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, then)) = self.held.take() {
+            self.turning.let_go(then.elapsed().as_secs_f32());
+            cx.notify();
+        }
+    }
 }
 
 impl Render for Figure {
@@ -180,17 +209,22 @@ impl Render for Figure {
         let time = self
             .last
             .map_or(1. / 60., |last| (now - last).as_secs_f32());
-        match self.turning.step(time, motion::animate(cx)) {
+        let moves = self.turning.step(time, motion::animate(cx));
+        match moves {
             true => {
                 self.last = Some(now);
-                window.request_animation_frame();
+                window.request_moving_frame();
             }
             false => self.last = None,
         }
         let (wide, tall) = self.size;
         let scale = window.scale_factor();
         let pixels = |length: f32| (length * scale).round().clamp(1., 2048.) as u32;
-        let as_now = (self.turning.pose(), pixels(wide), pixels(tall));
+        let pose = doll::Pose {
+            quick: moves && scale >= 1.5,
+            ..self.turning.pose()
+        };
+        let as_now = (pose, pixels(wide), pixels(tall));
         if let Some((dressed, cape)) = &self.dressed
             && self.drawn != Some(as_now)
         {
@@ -206,12 +240,10 @@ impl Render for Figure {
         // nothing-custom: game, the player, who can be turned.
         div()
             .id("figure")
+            .debug_selector(|| "figure".into())
             .size_full()
             .relative()
-            .cursor(match held {
-                true => CursorStyle::ClosedHand,
-                false => CursorStyle::OpenHand,
-            })
+            .cursor(CursorStyle::OpenHand)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|figure, event: &MouseDownEvent, _, cx| {
@@ -229,45 +261,40 @@ impl Render for Figure {
                     .clone()
                     .map(|picture| img(picture).absolute().inset_0().size_full()),
             )
-            // It's turned wherever the pointer goes, till it's let go.
-            .children(held.then(|| {
-                // nothing-custom: game, only listens: it draws nothing.
+            // It's turned wherever the pointer goes, in the window or out of
+            // it, till it's let go. Nothing else hears of the pointer till
+            // then: over the whole window, it's the hand that holds this.
+            // nothing-custom: game, only listens: it draws nothing.
+            .child(deferred(
                 canvas(
-                    |_, _, _| {},
+                    move |_, window, _| {
+                        let all = Bounds::new(Point::default(), window.viewport_size());
+                        held.then(|| window.insert_hitbox(all, HitboxBehavior::BlockMouse));
+                    },
                     move |_, _, window, _| {
+                        if held {
+                            window.set_window_cursor_style(CursorStyle::ClosedHand);
+                        }
                         let moved = figure.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                            if !phase.bubble() {
-                                return;
-                            }
-                            let _ = moved.update(cx, |figure, cx| {
-                                let Some((at, then)) = figure.held else {
-                                    return;
-                                };
-                                let by = event.position - at;
-                                let time = then.elapsed().as_secs_f32();
-                                figure.turning.drag(f32::from(by.x), f32::from(by.y), time);
-                                figure.held = Some((event.position, Instant::now()));
-                                cx.notify();
-                            });
-                        });
-                        let let_go = figure.clone();
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                            if !phase.bubble() {
-                                return;
-                            }
-                            let _ = let_go.update(cx, |figure, cx| {
-                                if let Some((_, then)) = figure.held.take() {
-                                    figure.turning.let_go(then.elapsed().as_secs_f32());
-                                    cx.notify();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase.capture() {
+                                // The rest of the page is as it was.
+                                if held {
+                                    window.set_moving();
                                 }
-                            });
+                                let _ = moved.update(cx, |figure, cx| figure.moved(event, cx));
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() && event.button == MouseButton::Left {
+                                let _ = figure.update(cx, |figure, cx| figure.let_go(cx));
+                            }
                         });
                     },
                 )
                 .absolute()
-                .size_0()
-            }))
+                .size_0(),
+            ))
     }
 }
 
@@ -589,9 +616,9 @@ impl Launcher {
             .control(stage, ElementId::Name("stage".into()), radius::SURFACE, cx);
 
         let own = self.own_skins.iter().map(String::as_str);
-        let built_in = BUILT_IN.iter().copied();
-        let built_in = built_in.filter(|id| skins::skin(&self.store, id, me.slim).is_some());
-        let all = own.chain(built_in).map(|id| self.skin_choice(id, &me));
+        let all = own.chain(BUILT_IN).map(|id| self.skin_choice(id, &me));
+        // The game's own come with it.
+        let all = all.filter(|one| one.picture.is_some());
         let all: Vec<Choice> = all.collect();
         let mut capes = vec![self.cape_choice(None, "No cape")];
         let owns = |id: &str| me.capes.iter().any(|cape| cape.picture == id);
@@ -599,8 +626,8 @@ impl Launcher {
         for cape in &me.capes {
             capes.push(self.cape_choice(Some(&cape.picture), &cape.name));
         }
-        for (name, id) in CAPES {
-            if !owns(id) && skins::cape(&self.store, id).is_some() {
+        for (name, id) in &self.capes {
+            if !owns(id) {
                 capes.push(self.cape_choice(Some(id), name));
             }
         }
@@ -703,6 +730,32 @@ impl Launcher {
         let arms = ActionRow::new("Arms")
             .suffix(div().w(px(170.)).child(arms))
             .build(style);
+        // Each by itself: one the keyboard is in is always drawn.
+        let same = self.same(&self.skins_scroll, style);
+        let part = |id: &'static str, part: AnyElement| still(id, same.clone(), part);
+        let removes =
+            (!removes.is_empty()).then(|| div().flex().gap(px(space::S)).children(removes));
+        let parts = [
+            Some(part("skin-part", skin_heading.into_any_element())),
+            Some(part("skins-part", skins)),
+            Some(part("cape-part", cape_heading.into_any_element())),
+            Some(part("capes-part", capes)),
+            alone.then(|| {
+                small(style)
+                    .child("Only you can see this cape")
+                    .into_any_element()
+            }),
+            others.map(|others| part("others-part", others.into_any_element())),
+            removes.map(|removes| part("removes-part", removes.into_any_element())),
+            Some(part(
+                "arms-part",
+                PreferencesGroup::new()
+                    .row(arms)
+                    .build(style)
+                    .into_any_element(),
+            )),
+        ];
+        let parts = parts.into_iter().flatten();
         let rest = div()
             .flex_1()
             .min_w_0()
@@ -716,16 +769,7 @@ impl Launcher {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(me.name.clone()),
             )
-            .child(skin_heading)
-            .child(skins)
-            .child(cape_heading)
-            .child(capes)
-            .children(alone.then(|| small(style).child("Only you can see this cape")))
-            .children(others)
-            .children(
-                (!removes.is_empty()).then(|| div().flex().gap(px(space::S)).children(removes)),
-            )
-            .child(PreferencesGroup::new().row(arms).build(style));
+            .children(parts);
         let inside = div()
             .flex()
             .when(phone, |all| all.flex_col())
