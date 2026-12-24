@@ -1,0 +1,748 @@
+//! Who plays, and what they wear.
+
+use super::home::{WIDEST, small};
+use super::{Launcher, Open, column, page_room};
+use crate::doll::{self, Dressed, Turning};
+use crate::holds::Undo;
+use crate::settings::Account;
+use crate::work::Ask;
+use frogspawn_core::skins::{self, BUILT_IN, CAPES, Kind};
+use frogspawn_core::store::Store;
+use image::{Frame, RgbaImage};
+use skaera::widgets::icons::icon;
+use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::{
+    ActionRow, Button, ButtonSize, Menu, MenuButton, MenuItem, NavigationPage, PreferencesGroup,
+    Style, Toggle, ToggleGroup, motion,
+};
+use skaera::{
+    AnyElement, App, Context, CursorStyle, ElementId, FocusHandle, FontWeight, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
+    RenderImage, Role, SharedString, Window, canvas, div, img, prelude::*, px,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The head in the header.
+const HEAD: f32 = 28.;
+/// A skin or a cape to choose.
+const CHOICE: (f32, f32) = (72., 112.);
+
+/// Pictures of heads, skins and capes, each worked out once.
+#[derive(Default)]
+pub(super) struct Drawn(RefCell<HashMap<String, Option<Arc<RenderImage>>>>);
+
+impl Drawn {
+    fn get(
+        &self,
+        name: String,
+        draw: impl FnOnce() -> Option<RgbaImage>,
+    ) -> Option<Arc<RenderImage>> {
+        let mut kept = self.0.borrow_mut();
+        kept.entry(name)
+            .or_insert_with(|| draw().map(shown))
+            .clone()
+    }
+
+    /// Those that weren't there to be drawn may be now.
+    pub(super) fn try_again(&self) {
+        self.0.borrow_mut().retain(|_, drawn| drawn.is_some());
+    }
+}
+
+fn shown(picture: RgbaImage) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new(vec![Frame::new(picture)]))
+}
+
+/// Skaera takes blue first.
+fn swapped(mut picture: RgbaImage) -> RgbaImage {
+    for pixel in picture.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    picture
+}
+
+/// The figure that can be turned.
+pub(super) struct Figure {
+    turning: Turning,
+    worn: Option<Account>,
+    dressed: Option<(Dressed, Option<RgbaImage>)>,
+    /// What it was last drawn as.
+    drawn: Option<(doll::Pose, u32, u32)>,
+    picture: Option<Arc<RenderImage>>,
+    size: (f32, f32),
+    last: Option<Instant>,
+    held: Option<(Point<Pixels>, Instant)>,
+    focus: FocusHandle,
+}
+
+impl Figure {
+    pub(super) fn new(cx: &mut Context<Self>) -> Figure {
+        Figure {
+            turning: Turning::new(false),
+            worn: None,
+            dressed: None,
+            drawn: None,
+            picture: None,
+            size: (0., 0.),
+            last: None,
+            held: None,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// It turns to the front as its page opens.
+    pub(super) fn open(&mut self, cx: &mut Context<Self>) {
+        self.turning = Turning::new(motion::animate(cx));
+        self.last = None;
+        cx.notify();
+    }
+
+    fn wear(&mut self, store: &Store, who: &Account, cx: &mut Context<Self>) {
+        if self.worn.as_ref() == Some(who) && self.dressed.is_some() {
+            return;
+        }
+        let skin = skins::skin(store, &who.skin, who.slim);
+        let skin = skin.and_then(|path| doll::open_skin(&path));
+        let cape = who.cape.as_deref().and_then(|id| skins::cape(store, id));
+        let cape = cape.and_then(|path| doll::open_cape(&path));
+        self.dressed = skin.map(|skin| (Dressed::new(skin, who.slim), cape));
+        self.worn = Some(who.clone());
+        self.drawn = None;
+        cx.notify();
+    }
+
+    /// Its skin or its cape may be here now, or gone.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.worn = None;
+        cx.notify();
+    }
+
+    fn face(&mut self, back: bool, cx: &mut Context<Self>) {
+        self.turning.face(back);
+        cx.notify();
+    }
+
+    fn keys(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "left" => self.turning.turn(-1., 0.),
+            "right" => self.turning.turn(1., 0.),
+            "up" => self.turning.turn(0., 1.),
+            "down" => self.turning.turn(0., -1.),
+            "home" => self.turning.face(false),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl Render for Figure {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        let time = self
+            .last
+            .map_or(1. / 60., |last| (now - last).as_secs_f32());
+        match self.turning.step(time, motion::animate(cx)) {
+            true => {
+                self.last = Some(now);
+                window.request_animation_frame();
+            }
+            false => self.last = None,
+        }
+        let (wide, tall) = self.size;
+        let scale = window.scale_factor();
+        let pixels = |length: f32| (length * scale).round().clamp(1., 2048.) as u32;
+        let as_now = (self.turning.pose(), pixels(wide), pixels(tall));
+        if let Some((dressed, cape)) = &self.dressed
+            && self.drawn != Some(as_now)
+        {
+            let (pose, across, down) = as_now;
+            let picture = shown(dressed.draw(cape.as_ref(), pose, across, down));
+            if let Some(old) = self.picture.replace(picture) {
+                let _ = window.drop_image(old);
+            }
+            self.drawn = Some(as_now);
+        }
+        let held = self.held.is_some();
+        let figure = cx.entity().downgrade();
+        // nothing-custom: game, the player, who can be turned.
+        div()
+            .id("figure")
+            .size_full()
+            .relative()
+            .cursor(match held {
+                true => CursorStyle::ClosedHand,
+                false => CursorStyle::OpenHand,
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|figure, event: &MouseDownEvent, _, cx| {
+                    if event.click_count == 2 {
+                        figure.face(false, cx);
+                        return;
+                    }
+                    figure.turning.hold();
+                    figure.held = Some((event.position, Instant::now()));
+                    cx.notify();
+                }),
+            )
+            .children(
+                self.picture
+                    .clone()
+                    .map(|picture| img(picture).absolute().inset_0().size_full()),
+            )
+            // It's turned wherever the pointer goes, till it's let go.
+            .children(held.then(|| {
+                // nothing-custom: game, only listens: it draws nothing.
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let moved = figure.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if !phase.bubble() {
+                                return;
+                            }
+                            let _ = moved.update(cx, |figure, cx| {
+                                let Some((at, then)) = figure.held else {
+                                    return;
+                                };
+                                let by = event.position - at;
+                                let time = then.elapsed().as_secs_f32();
+                                figure.turning.drag(f32::from(by.x), f32::from(by.y), time);
+                                figure.held = Some((event.position, Instant::now()));
+                                cx.notify();
+                            });
+                        });
+                        let let_go = figure.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if !phase.bubble() {
+                                return;
+                            }
+                            let _ = let_go.update(cx, |figure, cx| {
+                                if let Some((_, then)) = figure.held.take() {
+                                    figure.turning.let_go(then.elapsed().as_secs_f32());
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    },
+                )
+                .absolute()
+                .size_0()
+            }))
+    }
+}
+
+impl Launcher {
+    /// Who plays now. There's always one once the first page is past.
+    pub(super) fn me(&self) -> Account {
+        self.settings.account().cloned().unwrap_or_default()
+    }
+
+    pub(super) fn head(&self, who: &Account, size: f32) -> Option<AnyElement> {
+        let name = format!("head-{}-{}", who.skin, who.slim);
+        let head = self.drawn.get(name, || {
+            let path = skins::skin(&self.store, &who.skin, who.slim)?;
+            Some(swapped(doll::head(&doll::open_skin(&path)?, 64)))
+        })?;
+        // nothing-custom: game, a player's own face.
+        Some(
+            img(head)
+                .size(px(size))
+                .flex_none()
+                .rounded(px(space::S))
+                .into_any_element(),
+        )
+    }
+
+    /// Who plays, and the others who can.
+    pub(super) fn accounts(
+        &self,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let me = self.me();
+        let each = self.settings.accounts.iter().enumerate().map(|(at, who)| {
+            MenuItem::radio(
+                format!("account-{at}"),
+                who.name.clone(),
+                at == self.settings.me,
+            )
+            .on_activate(Self::act(cx, move |launcher, _, cx| {
+                launcher.settings.me = at;
+                launcher.dressed_anew(None, cx);
+            }))
+        });
+        let each: Vec<_> = each.collect();
+        let add = MenuItem::new("add-account", "Add an account")
+            .icon("list-add")
+            .on_activate(Self::act(cx, |launcher, window, cx| {
+                launcher.show_dialog(Open::Microsoft, window, cx);
+            }));
+        let name = me.name.clone();
+        let remove = MenuItem::new("remove-account", "Sign out")
+            .icon("eject")
+            .on_activate(Self::act(cx, |launcher, _, cx| launcher.remove_account(cx)));
+        let menu = Menu::new()
+            .items(each)
+            .section(None::<SharedString>, Menu::new().item(add).item(remove));
+        let face = self.head(&me, HEAD).unwrap_or_else(|| {
+            img(crate::HEAD)
+                .size(px(HEAD))
+                .rounded(px(space::S))
+                .into_any_element()
+        });
+        div()
+            .flex()
+            .items_center()
+            .child(div().pl(px(6.)).child(face))
+            .child(
+                MenuButton::new("player")
+                    .label(name)
+                    .menu(menu)
+                    .menu_label("Accounts")
+                    .role(skaera::widgets::ButtonRole::Flat)
+                    .align(skaera::widgets::menu::Align::Start)
+                    .focus_ring(&self.ring)
+                    .build(style, window, cx),
+            )
+    }
+
+    /// Keeps what's changed about who plays, and shows it.
+    pub(super) fn dressed_anew(&mut self, back: Option<bool>, cx: &mut Context<Self>) {
+        if let Err(error) = self.settings.save(&self.store) {
+            self.fail("That couldn’t be saved", error, cx);
+        }
+        if let Some(back) = back {
+            self.figure.update(cx, |figure, cx| figure.face(back, cx));
+        }
+    }
+
+    fn remove_account(&mut self, cx: &mut Context<Self>) {
+        let was = self.settings.clone();
+        let at = self.settings.me.min(was.accounts.len().saturating_sub(1));
+        if self.settings.accounts.is_empty() {
+            return;
+        }
+        let gone = self.settings.accounts.remove(at);
+        self.settings.me = 0;
+        self.dressed_anew(None, cx);
+        self.name.update(cx, |name, cx| name.clear(cx));
+        let undo = Undo::Accounts(was.accounts, was.me);
+        self.deleted(format!("{} signed out", gone.name), undo, cx);
+    }
+
+    pub(super) fn accounts_back(&mut self, all: Vec<Account>, me: usize, cx: &mut Context<Self>) {
+        (self.settings.accounts, self.settings.me) = (all, me);
+        self.dressed_anew(None, cx);
+    }
+
+    pub(super) fn look_back(&mut self, kind: Kind, bytes: &[u8], cx: &mut Context<Self>) {
+        if let Err(error) = skins::add(&self.store, kind, bytes) {
+            self.fail("That couldn’t be put back", error, cx);
+        }
+        self.ask(Ask::Looks);
+    }
+
+    /// One added from a file is worn at once.
+    pub(super) fn look_added(
+        &mut self,
+        kind: Kind,
+        added: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        match added {
+            Ok(id) => self.put_on(kind, Some(id), cx),
+            Err(why) => {
+                let what = match kind {
+                    Kind::Skin => "That skin couldn’t be added",
+                    Kind::Cape => "That cape couldn’t be added",
+                };
+                self.fail(what, why, cx);
+            }
+        }
+    }
+
+    fn put_on(&mut self, kind: Kind, id: Option<String>, cx: &mut Context<Self>) {
+        let Some(me) = self.settings.account_mut() else {
+            return;
+        };
+        let back = match kind {
+            Kind::Skin => {
+                me.skin = id.unwrap_or_else(|| Account::default().skin);
+                false
+            }
+            Kind::Cape => {
+                me.cape = id;
+                me.cape.is_some()
+            }
+        };
+        self.dressed_anew(Some(back), cx);
+    }
+
+    fn take_off(&mut self, kind: Kind, id: &str, cx: &mut Context<Self>) {
+        let bytes = match skins::remove(&self.store, kind, id) {
+            Ok(bytes) => bytes,
+            Err(error) => return self.fail("That couldn’t be removed", error, cx),
+        };
+        let was = self.settings.clone();
+        for one in &mut self.settings.accounts {
+            match kind {
+                Kind::Skin if one.skin == id => one.skin = Account::default().skin,
+                Kind::Cape if one.cape.as_deref() == Some(id) => one.cape = None,
+                _ => {}
+            }
+        }
+        let own = match kind {
+            Kind::Skin => &mut self.own_skins,
+            Kind::Cape => &mut self.own_capes,
+        };
+        own.retain(|one| one != id);
+        self.dressed_anew(Some(false), cx);
+        let words = match kind {
+            Kind::Skin => "Skin removed",
+            Kind::Cape => "Cape removed",
+        };
+        self.deleted(words, Undo::Look(kind, bytes, was.accounts, was.me), cx);
+    }
+
+    fn pick_look(&self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn_in(window, async move |launcher, cx| {
+            let chosen = chosen.await;
+            let _ = launcher.update(cx, |launcher, cx| match chosen {
+                Ok(Ok(Some(files))) => {
+                    if let Some(file) = files.into_iter().next() {
+                        launcher.ask(Ask::AddLook(kind, file));
+                    }
+                }
+                Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    // ---- the page
+
+    pub(super) fn skins_page(
+        &mut self,
+        room: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let page = self.tab_page("skins", room, style, window, cx);
+        let me = self.me();
+        let (side, width) = page_room(room, WIDEST.min(860.));
+        let phone = room < 600.;
+        let (wide, tall) = if phone { (width, 270.) } else { (250., 400.) };
+        let store = self.store.clone();
+        self.figure.update(cx, |figure, cx| {
+            figure.size = (wide, tall);
+            figure.wear(&store, &me, cx);
+        });
+        let label = format!("{} in 3D. The arrow keys turn it", me.name);
+        let focus = self.figure.read(cx).focus.clone();
+        let figure = self.figure.clone();
+        // nothing-custom: game, what the figure stands on.
+        let stage = div()
+            .id("stage")
+            .role(Role::Image)
+            .aria_label(label)
+            .track_focus(&focus)
+            .on_key_down(move |event, window, cx: &mut App| {
+                figure.update(cx, |figure, cx| figure.keys(event, window, cx));
+            })
+            .w(px(wide))
+            .h(px(tall))
+            .flex_none()
+            .rounded(px(radius::SURFACE))
+            .bg(style.inset)
+            .child(self.figure.clone());
+        let stage = self
+            .ring
+            .control(stage, ElementId::Name("stage".into()), radius::SURFACE, cx);
+
+        let own = self.own_skins.iter().map(String::as_str);
+        let own: Vec<_> = own.map(|id| self.skin_choice(id, &me, style, cx)).collect();
+        let built_in: Vec<_> = BUILT_IN
+            .iter()
+            .filter(|id| skins::skin(&self.store, id, me.slim).is_some())
+            .map(|id| self.skin_choice(id, &me, style, cx))
+            .collect();
+        let mut capes = vec![self.cape_choice(None, "None", &me, style, cx)];
+        for (name, id) in CAPES {
+            if skins::cape(&self.store, id).is_some() {
+                capes.push(self.cape_choice(Some(id), name, &me, style, cx));
+            }
+        }
+        for id in &self.own_capes {
+            capes.push(self.cape_choice(Some(id), "Yours", &me, style, cx));
+        }
+        let choices =
+            |these: Vec<AnyElement>| div().flex().flex_wrap().gap(px(space::S)).children(these);
+        let heading = |id: &'static str, words: &'static str| {
+            div()
+                .id(id)
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(words)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(words)
+        };
+        let mine = self
+            .own_skins
+            .contains(&me.skin)
+            .then(|| (Kind::Skin, me.skin.clone()));
+        let cape = me.cape.clone().filter(|id| self.own_capes.contains(id));
+        let cape = cape.map(|id| (Kind::Cape, id));
+        let removes = mine.into_iter().chain(cape).map(|(kind, id)| {
+            let (name, words) = match kind {
+                Kind::Skin => ("remove-skin", "Remove this skin"),
+                Kind::Cape => ("remove-cape", "Remove this cape"),
+            };
+            self.button(
+                name,
+                Button::new(name).size(ButtonSize::Medium).label(words),
+                style,
+                cx,
+                move |launcher, _, cx| launcher.take_off(kind, &id, cx),
+            )
+        });
+        let removes: Vec<_> = removes.collect();
+        let mut own = own;
+        own.push(self.add_choice(Kind::Skin, style, cx));
+        capes.push(self.add_choice(Kind::Cape, style, cx));
+        let arms = ToggleGroup::new("arms")
+            .label("Arms")
+            .toggle(Toggle::new("Wide", "Wide"))
+            .toggle(Toggle::new("Slim", "Slim"))
+            .active(usize::from(me.slim))
+            .on_activate(cx.listener(|launcher, at: &usize, _, cx| {
+                if let Some(me) = launcher.settings.account_mut() {
+                    me.slim = *at == 1;
+                }
+                launcher.dressed_anew(None, cx);
+                cx.notify();
+            }))
+            .build_with(style, |at, toggle| {
+                self.ring
+                    .control(toggle, ("arm", at).into(), radius::BUTTON, cx)
+            });
+        let arms = ActionRow::new("Arms")
+            .suffix(div().w(px(170.)).child(arms))
+            .build(style);
+        let rest = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .child(
+                div()
+                    .child(
+                        div()
+                            .text_size(text::LARGE_TITLE.px())
+                            .line_height(text::LARGE_TITLE.line_px())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(me.name.clone()),
+                    )
+                    .child(small(style).child("Only you can see your skin and cape")),
+            )
+            .child(heading("skin", "Skin"))
+            .child(choices(own))
+            .children((!built_in.is_empty()).then(|| small(style).child("From the game")))
+            .children((!built_in.is_empty()).then(|| choices(built_in)))
+            .child(heading("cape", "Cape"))
+            .child(choices(capes))
+            .children(
+                (!removes.is_empty()).then(|| div().flex().gap(px(space::S)).children(removes)),
+            )
+            .child(PreferencesGroup::new().row(arms).build(style));
+        let inside = div()
+            .flex()
+            .when(phone, |all| all.flex_col())
+            .items_start()
+            .gap(px(28.))
+            .child(stage)
+            .child(rest.when(phone, |rest| rest.w_full()));
+        page.scroll(&self.skins_scroll).content(column(
+            "skins",
+            &self.skins_scroll,
+            side,
+            width,
+            inside,
+        ))
+    }
+
+    fn choice(
+        &self,
+        id: String,
+        name: String,
+        on: bool,
+        inside: impl IntoElement,
+        style: &Style,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
+    ) -> AnyElement {
+        let act = Self::act(cx, act);
+        // nothing-custom: game, a skin or a cape to choose.
+        let choice = div()
+            .id(ElementId::Name(id.clone().into()))
+            .role(Role::RadioButton)
+            .aria_label(name)
+            .aria_toggled(on.into())
+            .w(px(CHOICE.0))
+            .h(px(CHOICE.1))
+            .flex_none()
+            .rounded(px(radius::ROW))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(space::XS))
+            .bg(if on { style.selected } else { style.inset })
+            .border_2()
+            .border_color(if on {
+                style.accent
+            } else {
+                skaera::transparent_black()
+            })
+            .when(!on, |choice| choice.hover(|choice| choice.bg(style.hover)))
+            .on_click(move |_, window, cx| act(window, cx))
+            .child(inside);
+        self.ring
+            .control(choice, ElementId::Name(id.into()), radius::ROW, cx)
+            .into_any_element()
+    }
+
+    fn skin_choice(&self, id: &str, me: &Account, style: &Style, cx: &Context<Self>) -> AnyElement {
+        let slim = me.slim;
+        let picture = self.drawn.get(format!("skin-{id}-{slim}"), || {
+            let path = skins::skin(&self.store, id, slim)?;
+            let dressed = Dressed::new(doll::open_skin(&path)?, slim);
+            Some(dressed.draw(None, doll::Pose::small(), 116, 184))
+        });
+        let name = match BUILT_IN.contains(&id) {
+            true => {
+                let mut name = id.to_owned();
+                name[..1].make_ascii_uppercase();
+                name
+            }
+            false => "Your skin".to_owned(),
+        };
+        let inside = div().children(picture.map(|picture| img(picture).w(px(58.)).h(px(92.))));
+        let wear = id.to_owned();
+        let on = me.skin == id;
+        self.choice(
+            format!("skin-{id}"),
+            name,
+            on,
+            inside,
+            style,
+            cx,
+            move |launcher, _, cx| launcher.put_on(Kind::Skin, Some(wear.clone()), cx),
+        )
+    }
+
+    fn cape_choice(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        me: &Account,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let picture = id.and_then(|id| {
+            self.drawn.get(format!("cape-{id}"), || {
+                let cape = doll::open_cape(&skins::cape(&self.store, id)?)?;
+                Some(swapped(doll::cloth(&cape, 70, 112)))
+            })
+        });
+        // nothing-custom: game, a cape as it hangs.
+        let cloth = div()
+            .w(px(35.))
+            .h(px(56.))
+            .rounded(px(3.))
+            .overflow_hidden();
+        let cloth = match picture {
+            Some(picture) => cloth.child(img(picture).size_full()),
+            None => cloth.border_2().border_color(style.divider),
+        };
+        let inside = div()
+            .h_full()
+            .pt(px(space::S))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(space::XS))
+            .child(cloth)
+            .child(
+                div()
+                    .w(px(CHOICE.0 - 6.))
+                    .text_center()
+                    .text_size(px(11.))
+                    .line_height(px(14.))
+                    .line_clamp(2)
+                    .child(name.to_owned()),
+            );
+        let wear = id.map(str::to_owned);
+        self.choice(
+            format!("cape-{}", id.unwrap_or("none")),
+            match id {
+                Some(_) => format!("{name} cape"),
+                None => "No cape".to_owned(),
+            },
+            me.cape.as_deref() == id,
+            inside,
+            style,
+            cx,
+            move |launcher, _, cx| launcher.put_on(Kind::Cape, wear.clone(), cx),
+        )
+    }
+
+    fn add_choice(&self, kind: Kind, style: &Style, cx: &Context<Self>) -> AnyElement {
+        let (id, name) = match kind {
+            Kind::Skin => ("add-skin", "Add a skin from a file"),
+            Kind::Cape => ("add-cape", "Add a cape from a file"),
+        };
+        let act = Self::act(cx, move |launcher, window, cx| {
+            launcher.pick_look(kind, window, cx);
+        });
+        // nothing-custom: game, beside the skins it adds to.
+        let add = div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name)
+            .w(px(CHOICE.0))
+            .h(px(CHOICE.1))
+            .flex_none()
+            .rounded(px(radius::ROW))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(space::XS))
+            .bg(style.inset)
+            .hover(|add| add.bg(style.hover))
+            .on_click(move |_, window, cx| act(window, cx))
+            .child(icon("list-add", 20.))
+            .child(div().text_size(px(11.)).child("Add yours"));
+        self.ring
+            .control(add, ElementId::Name(id.into()), radius::ROW, cx)
+            .into_any_element()
+    }
+}

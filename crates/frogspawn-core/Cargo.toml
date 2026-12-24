@@ -1,0 +1,28 @@
+[package]
+name = "frogspawn-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+# Downloads, encrypted by rustls.
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+# Checking what was downloaded.
+sha1 = "0.10"
+sha2 = "0.10"
+# Unpacking Java, and one library out of its jar.
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+# A server's picture, in the game's list of them.
+base64 = "0.22"
+zip = { version = "6", default-features = false, features = ["deflate"] }

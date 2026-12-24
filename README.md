@@ -10,18 +10,63 @@ The game plays inside Frogspawn's window, and each one runs in a sandbox of its
 own.
 
 Frogspawn is written in Rust with the [Skaera](https://github.com/Mars7x/Skaera)
-toolkit, and runs on Linux with Wayland. It isn't finished
-or released yet, and the code will be added here soon.
+toolkit, and runs on Linux with Wayland. It's still being made, and isn't
+released yet.
 
-You'll need to sign in with a Microsoft account that owns Minecraft: Java Edition
-to play.
+You need to sign in with a Microsoft account that owns Minecraft: Java Edition to
+play. Mojang hasn't approved Frogspawn for signing in yet, so until then no game
+opens.
 
 ## Features
 
 - Several versions side by side, each with its own worlds and settings
 - Games that see only their own files, never your other files or your account
 - Known security holes in the game's libraries closed
+- Mods, modpacks, shaders and texture packs from Modrinth
 - Wayland all the way, without X11
+
+## Install
+
+You need:
+
+- a Wayland desktop
+- a graphics card with a Vulkan driver
+- `git` and `flatpak`
+
+Then run:
+
+```sh
+git clone https://github.com/Mars7x/Frogspawn
+cd Frogspawn
+scripts/install-flatpak.sh
+```
+
+This builds Frogspawn and adds it to your app grid, for your user only. The first
+time, it also downloads the build tools, and Skaera into a folder beside
+Frogspawn, so it takes a while.
+
+To update, get the new code and install again. Do the same in the `skaera`
+folder beside it:
+
+```sh
+git -C ../skaera pull
+git pull
+scripts/install-flatpak.sh
+```
+
+To uninstall:
+
+```sh
+flatpak uninstall io.github.Mars7x.Frogspawn
+```
+
+## Developing
+
+[docs/design.md](docs/design.md) says how it's put together and why.
+
+```sh
+cargo test
+```
 
 ## Licence
 

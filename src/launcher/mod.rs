@@ -1,0 +1,1128 @@
+//! The window: a page to play from, each installation's own page, and the
+//! game itself, which fills the window when it's played.
+//!
+//! This part is what the window knows and what changes it. What it looks
+//! like is in `home`, `page` (an installation's), `dialogs` and `game`.
+
+mod dialogs;
+mod game;
+mod home;
+mod mods;
+mod page;
+mod pictures;
+mod signin;
+mod skins;
+#[cfg(test)]
+mod tests;
+mod worlds;
+
+use crate::blocks::free;
+use crate::finds::{About, Newer, Reach, Task};
+use crate::holds::{AllHolds, Change, Done, Undo, View, new_for};
+use crate::screenshots::Screenshot;
+use crate::settings::Settings;
+use crate::work::{Ask, News};
+use async_channel::{Receiver, Sender};
+use frogspawn_core::fetch::Progress;
+use frogspawn_core::installation::{self, Installation, free_name};
+use frogspawn_core::launch::Place;
+use frogspawn_core::loader::{Kind, Loader, Offered};
+use frogspawn_core::modrinth::Sort;
+use frogspawn_core::mods::Added;
+use frogspawn_core::store::Store;
+use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
+use game::Game;
+use mods::{Finds, Job};
+use signin::Signing;
+pub use signin::Step;
+use skaera::widgets::focus::Ring;
+use skaera::widgets::motion::{self, Presence};
+use skaera::widgets::navigation::SwipeState;
+use skaera::widgets::navigation::breakpoints;
+use skaera::widgets::style::{radius, text};
+use skaera::widgets::toast::{ToastAction, ToastId};
+use skaera::widgets::{
+    Button, LazyRows, NavigationView, Style, TextInput, TextInputEvent, Toast, ToastOverlay,
+    Toasts, window,
+};
+use skaera::{
+    App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, ScrollHandle,
+    SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px,
+};
+use skins::{Drawn, Figure};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+/// The pages the header's tabs show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Play,
+    Screenshots,
+    Skins,
+}
+
+/// A page over the one to play from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Page {
+    /// By its id.
+    Installation(String),
+    /// Its installation's id and its folder.
+    World(String, String),
+    /// Its installation's id and its address.
+    Server(String, String),
+    /// Where mods for the installation are found.
+    Browse(String),
+    /// Where mod packs are.
+    Packs,
+    /// One mod or pack, for an installation: its project on Modrinth, or its
+    /// file.
+    Project(Option<String>, String),
+}
+
+/// What an installation's page shows under its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane {
+    Mods,
+    Holds,
+    Settings,
+}
+
+/// What a world can be when it's made.
+const MODES: [Mode; 3] = [Mode::Survival, Mode::Creative, Mode::Hardcore];
+
+/// The dialog that's open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Open {
+    /// The kinds of new installation there are.
+    Add,
+    NewInstallation,
+    /// Another version, or another mod loader, for an installation.
+    Version(String),
+    Loader(String),
+    /// Something new can't be used with something that's there.
+    Clash {
+        of: String,
+        project: String,
+        sort: Sort,
+        name: String,
+        with: Box<Added>,
+    },
+    /// An installation's name and block, by its id.
+    Edit(String),
+    NewWorld,
+    AddServer,
+    /// A world, by its installation and folder, back to one of its backups.
+    GoBack(String, String, Backup),
+    MoveWorld(String, String),
+    Microsoft,
+    /// Microsoft signed them out: this is played once they're back.
+    Again(String, Place),
+    /// The window was closed with a game open.
+    Leave,
+    /// Another game is open: this one's to be played instead.
+    Instead(String, Place),
+    /// A screenshot, large.
+    Screenshot(PathBuf),
+    Shortcuts,
+    About,
+}
+
+/// The versions there are to choose from.
+enum Versions {
+    Asked,
+    Known(Vec<String>),
+    Unknown(String),
+}
+
+/// A version and a loader, the files of the mods that won't work with them,
+/// and those nobody can tell of.
+struct LeftOut {
+    version: String,
+    loader: Option<Loader>,
+    files: Vec<String>,
+    unsure: Vec<String>,
+}
+
+pub struct Launcher {
+    store: Store,
+    settings: Settings,
+    asks: Sender<Ask>,
+    /// The installations, the last played first.
+    all: Vec<Installation>,
+    versions: Versions,
+    /// How far those being downloaded have got, by id, and why others stopped.
+    getting: HashMap<String, Arc<Progress>>,
+    stopped: HashMap<String, String>,
+    tab: Tab,
+    /// The screenshots, the newest first, once they're known, and the
+    /// installation whose alone are shown.
+    shots: Option<Vec<Screenshot>>,
+    shots_of: Option<String>,
+    shots_rows: LazyRows,
+    shots_scroll: ScrollHandle,
+    shots_focus: FocusHandle,
+    /// The one the keyboard is on.
+    shots_at: usize,
+    /// The pages open over the one to play from, the one shown last.
+    pages: Vec<Page>,
+    pane: Pane,
+    /// The page left, while they move, and whether it was under the new one.
+    left: Option<(Option<Page>, Instant)>,
+    holds: AllHolds,
+    /// What's downloading, and what couldn't be.
+    jobs: Vec<Job>,
+    last_job: u64,
+    finds: Finds,
+    words: Entity<TextInput>,
+    /// Pictures from Modrinth, by address: nothing till they're here.
+    pictures: HashMap<String, Option<View>>,
+    shots_of_projects: HashMap<String, Option<PathBuf>>,
+    abouts: HashMap<String, Option<Result<About, String>>>,
+    /// What's newer for each installation, once it's known.
+    newer: HashMap<String, Option<Newer>>,
+    /// What the mods of the installation in a dialog go with, and the
+    /// loaders there are.
+    reach: Option<Result<(Reach, Offered), String>>,
+    /// What a version and a loader would leave out.
+    left_out: Option<LeftOut>,
+    kind: Kind,
+    figure: Entity<Figure>,
+    drawn: Drawn,
+    own_skins: Vec<String>,
+    own_capes: Vec<String>,
+    signing: Signing,
+    /// Stops the signing in that's under way.
+    signs: Option<Arc<Progress>>,
+    /// What takes back the last thing deleted, while its message shows.
+    undo: Option<(ToastId, Undo)>,
+    /// Closing as soon as what was played is backed up.
+    quitting: bool,
+    swipe: SwipeState,
+    game: Option<Game>,
+    open: Option<Open>,
+    dialog: Presence<Open>,
+    /// What's typed and chosen in a dialog.
+    name: Entity<TextInput>,
+    search: Entity<TextInput>,
+    address: Entity<TextInput>,
+    address_refused: Option<&'static str>,
+    mode: Mode,
+    /// The installation chosen in a dialog, or a new one.
+    with: Option<String>,
+    version: Option<String>,
+    block: &'static str,
+    refused: Option<&'static str>,
+    toasts: Entity<Toasts>,
+    ring: Ring,
+    surface: FocusHandle,
+    home_scroll: ScrollHandle,
+    page_scroll: ScrollHandle,
+    spot_scroll: ScrollHandle,
+    browse_scroll: ScrollHandle,
+    skins_scroll: ScrollHandle,
+    versions_scroll: ScrollHandle,
+    blocks_scroll: UniformListScrollHandle,
+    blocks_focus: FocusHandle,
+}
+
+impl Launcher {
+    pub fn new(
+        store: Store,
+        asks: Sender<Ask>,
+        news: Receiver<News>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = |hint: &'static str, cx: &mut Context<Self>| {
+            let field = cx.new(|cx| TextInput::new("", hint, cx).label(hint));
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            field
+        };
+        let name = field("Name", cx);
+        cx.subscribe_in(&name, window, |launcher, _, event, window, cx| {
+            match event {
+                TextInputEvent::Submitted => launcher.agree(window, cx),
+                TextInputEvent::Cancelled => launcher.close_dialog(),
+                _ => launcher.refused = None,
+            }
+            cx.notify();
+        })
+        .detach();
+        let search = field("Search blocks", cx);
+        cx.subscribe(&search, |launcher, field, event, cx| {
+            if matches!(event, TextInputEvent::Cancelled) {
+                match field.read(cx).text().is_empty() {
+                    true => launcher.close_dialog(),
+                    false => field.update(cx, |field, cx| field.clear(cx)),
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        let words = field("Search Modrinth", cx);
+        cx.subscribe_in(&words, window, |launcher, _, event, window, cx| {
+            match event {
+                TextInputEvent::Submitted => launcher.seek(false, cx),
+                TextInputEvent::Cancelled => {
+                    match launcher.words.read(cx).text().is_empty() {
+                        true => launcher.back(window),
+                        false => launcher.words.update(cx, |words, cx| words.clear(cx)),
+                    }
+                    launcher.seek(false, cx);
+                }
+                _ => launcher.seek(true, cx),
+            }
+            cx.notify();
+        })
+        .detach();
+        let address = field("Address", cx);
+        cx.subscribe_in(&address, window, |launcher, _, event, window, cx| {
+            match event {
+                TextInputEvent::Submitted => launcher.agree(window, cx),
+                TextInputEvent::Cancelled => launcher.close_dialog(),
+                _ => launcher.address_refused = None,
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.spawn_in(window, async move |launcher, cx| {
+            while let Ok(news) = news.recv().await {
+                let heard = launcher.update_in(cx, |launcher, window, cx| {
+                    launcher.hear(news, window, cx);
+                    cx.notify();
+                });
+                if heard.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let launcher = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            launcher
+                .update(cx, |launcher, cx| {
+                    cx.notify();
+                    launcher.may_close()
+                })
+                .unwrap_or(true)
+        });
+        cx.observe_window_activation(window, |launcher, window, _| launcher.tell_focus(window))
+            .detach();
+        let ring = Ring::default();
+        ring.follow_focus(true);
+        let surface = cx.focus_handle();
+        window.focus(&surface);
+        let mut launcher = Launcher {
+            settings: Settings::read(&store),
+            all: Vec::new(),
+            versions: Versions::Asked,
+            asks,
+            getting: HashMap::new(),
+            stopped: HashMap::new(),
+            tab: Tab::Play,
+            shots: None,
+            shots_of: None,
+            shots_rows: LazyRows::default(),
+            shots_scroll: ScrollHandle::new(),
+            shots_focus: cx.focus_handle().tab_stop(true),
+            shots_at: 0,
+            pages: Vec::new(),
+            pane: Pane::Holds,
+            left: None,
+            holds: AllHolds::new(),
+            jobs: Vec::new(),
+            last_job: 0,
+            finds: Finds::default(),
+            words,
+            pictures: HashMap::new(),
+            shots_of_projects: HashMap::new(),
+            abouts: HashMap::new(),
+            newer: HashMap::new(),
+            reach: None,
+            left_out: None,
+            kind: Kind::Fabric,
+            figure: cx.new(Figure::new),
+            drawn: Drawn::default(),
+            own_skins: Vec::new(),
+            own_capes: Vec::new(),
+            signing: Signing::Not,
+            signs: None,
+            undo: None,
+            quitting: false,
+            swipe: SwipeState::default(),
+            game: None,
+            open: None,
+            dialog: Presence::default(),
+            name,
+            search,
+            address,
+            address_refused: None,
+            mode: Mode::Survival,
+            with: None,
+            version: None,
+            block: "",
+            refused: None,
+            toasts: cx.new(|_| Toasts::new(Duration::from_secs(6))),
+            ring,
+            surface,
+            home_scroll: ScrollHandle::new(),
+            page_scroll: ScrollHandle::new(),
+            spot_scroll: ScrollHandle::new(),
+            browse_scroll: ScrollHandle::new(),
+            skins_scroll: ScrollHandle::new(),
+            versions_scroll: ScrollHandle::new(),
+            blocks_scroll: UniformListScrollHandle::new(),
+            blocks_focus: cx.focus_handle().tab_stop(true),
+            store,
+        };
+        match installation::list(&launcher.store) {
+            Ok(all) => launcher.all = all,
+            Err(error) => launcher.fail("Your installations can’t be read", error, cx),
+        }
+        launcher.ask(Ask::Versions);
+        launcher.ask(Ask::Look(launcher.all.clone()));
+        launcher.ask(Ask::Looks);
+        let ids = launcher.settings.accounts.iter();
+        launcher.ask(Ask::Tidy(
+            ids.filter_map(|one| one.member.clone()).collect(),
+        ));
+        launcher
+    }
+
+    fn ask(&self, ask: Ask) {
+        let _ = self.asks.try_send(ask);
+    }
+
+    fn fail(&self, what: impl Into<SharedString>, why: impl ToString, cx: &mut Context<Self>) {
+        let toast = Toast::new(what).detail(why.to_string()).failed().stays();
+        self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
+    }
+
+    fn one(&self, id: &str) -> Option<&Installation> {
+        self.all.iter().find(|one| one.id == id)
+    }
+
+    /// Whether the game that's open went to `place` in `id`.
+    fn plays_at(&self, id: &str, place: &Place) -> bool {
+        let game = self.game.as_ref();
+        game.is_some_and(|game| game.id == id && game.place == *place)
+    }
+
+    /// Whether `id` is the game that's open.
+    fn plays(&self, id: &str) -> bool {
+        self.game.as_ref().is_some_and(|game| game.id == id)
+    }
+
+    /// A change to the installation `id`, kept.
+    fn change(&mut self, id: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Installation)) {
+        let Some(one) = self.all.iter_mut().find(|one| one.id == id) else {
+            return;
+        };
+        change(one);
+        let one = one.clone();
+        if let Err(error) = installation::save(&self.store, &one) {
+            self.fail("That couldn’t be saved", error, cx);
+        }
+    }
+
+    fn hear(&mut self, news: News, window: &mut Window, cx: &mut Context<Self>) {
+        match news {
+            News::Versions(Ok(versions)) => {
+                if self.version.is_none() {
+                    self.version = versions.first().cloned();
+                }
+                self.versions = Versions::Known(versions);
+            }
+            News::Versions(Err(why)) => self.versions = Versions::Unknown(why),
+            News::Ready(id, done) => {
+                let stopped = self.getting.remove(&id);
+                let asked = stopped.is_none_or(|progress| progress.stop.load(Ordering::Relaxed));
+                if let (Err(why), false) = (done, asked) {
+                    self.stopped.insert(id, why);
+                } else {
+                    self.look_at(&id);
+                }
+            }
+            News::Opened(stage) => self.opened(stage, window),
+            News::Game(event) => self.game_says(event, window, cx),
+            News::Ended(ended) => self.ended(ended, window, cx),
+            News::Screenshots(shots) => {
+                let of = self.shots_of.as_ref();
+                if !shots.iter().any(|shot| Some(&shot.of) == of) {
+                    self.shots_of = None;
+                }
+                self.shots = Some(shots);
+            }
+            News::Holds(holds) => {
+                let icons = holds.values().flat_map(|holds| &holds.mods);
+                let icons = icons.filter_map(|added| added.from.as_ref()?.icon.clone());
+                let icons: Vec<String> = icons.collect();
+                self.want_pictures(icons);
+                self.holds.extend(holds);
+            }
+            News::Found(search, results) => self.found(&search, results),
+            News::About(key, about) => self.heard_about(key, about),
+            News::Picture(url, view) => {
+                self.pictures.insert(url, view);
+            }
+            News::Shot(url, shot) => {
+                self.shots_of_projects.insert(url, shot);
+            }
+            News::Tasked(number, outcome) => self.tasked(number, outcome, window, cx),
+            News::Made(number, one) => self.made(number, one, window),
+            News::Newer(id, Ok(newer)) => {
+                self.newer.insert(id, Some(newer));
+            }
+            // Asked again the next time its page is opened.
+            News::Newer(id, Err(_)) => {
+                self.newer.remove(&id);
+            }
+            News::Reach(id, reach) => {
+                if matches!(&self.open, Some(Open::Version(of) | Open::Loader(of)) if *of == id) {
+                    self.reach = Some(reach);
+                    self.weigh();
+                }
+            }
+            News::LeftOut(version, loader, out) => {
+                if let Ok((files, unsure)) = out {
+                    self.left_out = Some(LeftOut {
+                        version,
+                        loader,
+                        files,
+                        unsure,
+                    });
+                }
+            }
+            News::SignIn(of, step) => self.signing_says(&of, step, window, cx),
+            News::SignedOut => self.signed_out(),
+            News::Looks(skins, capes) => {
+                (self.own_skins, self.own_capes) = (skins, capes);
+                self.drawn.try_again();
+                self.figure.update(cx, |figure, cx| figure.look_again(cx));
+            }
+            News::LookAdded(kind, added) => self.look_added(kind, added, cx),
+            News::Changed(_) if self.quitting => cx.quit(),
+            News::Changed(Ok(done)) => match done {
+                Done::Quietly => {}
+                Done::Say(words) => self.say(words, cx),
+                Done::Deleted(words, undo) => self.deleted(words, undo, cx),
+            },
+            News::Changed(Err(why)) => self.fail("That didn’t work", why, cx),
+            News::NotDeleted(one, why) => {
+                self.all.push(one);
+                installation::sort(&mut self.all);
+                self.fail("It couldn’t be deleted", why, cx);
+            }
+        }
+    }
+
+    /// Downloads all `id` needs, telling how far it's got as it goes.
+    fn get_ready(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(one) = self.one(id).cloned() else {
+            return;
+        };
+        self.stopped.remove(id);
+        let progress = Arc::new(Progress::default());
+        self.getting.insert(one.id.clone(), progress.clone());
+        self.ask(Ask::GetReady(one, progress));
+        self.watch(cx);
+    }
+
+    /// Draws what's under way a few times a second, till it's done.
+    fn watch(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |launcher, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let going = launcher.update(cx, |launcher, cx| {
+                    cx.notify();
+                    !launcher.getting.is_empty()
+                        || launcher.jobs.iter().any(|job| job.failed.is_none())
+                        || launcher.game.as_ref().is_some_and(Game::is_starting)
+                });
+                if !matches!(going, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// What `id` holds, looked at again.
+    fn look_at(&self, id: &str) {
+        if let Some(one) = self.one(id) {
+            self.ask(Ask::Look(vec![one.clone()]));
+        }
+    }
+
+    /// Opens `page` over the one shown.
+    fn go(&mut self, page: Page, window: &mut Window) {
+        if self.pages.last() == Some(&page) {
+            return;
+        }
+        self.left = Some((self.pages.last().cloned(), motion::now()));
+        match &page {
+            Page::Installation(id) => {
+                self.pane = Pane::Mods;
+                if !self.newer.contains_key(id) {
+                    self.look_for_newer(&id.clone());
+                }
+                self.page_scroll.set_offset(Default::default());
+                // From one of its own worlds it's the page before, not after.
+                self.pages.clear();
+            }
+            Page::Browse(_) | Page::Packs => {}
+            _ => self.spot_scroll.set_offset(Default::default()),
+        }
+        self.pages.push(page);
+        window.focus(&self.surface);
+    }
+
+    /// Back to the page under the one shown.
+    fn back(&mut self, window: &mut Window) {
+        if let Some(was) = self.pages.pop() {
+            self.left = Some((Some(was), motion::now()));
+            window.focus(&self.surface);
+        }
+    }
+
+    /// Back to the page to play from.
+    fn go_home(&mut self, window: &mut Window) {
+        self.pages.truncate(1);
+        self.back(window);
+    }
+
+    /// Says something was deleted, and how to take that back.
+    fn deleted(&mut self, words: impl Into<SharedString>, undo: Undo, cx: &mut Context<Self>) {
+        let toast = Toast::new(words).action("undo", "Undo");
+        let id = self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
+        self.undo = Some((id, undo));
+    }
+
+    /// Takes back the deletion the message `toast` tells of.
+    fn take_back(&mut self, toast: ToastId, cx: &mut Context<Self>) {
+        let Some((_, undo)) = self.undo.take_if(|(of, _)| *of == toast) else {
+            return;
+        };
+        let one = match &undo {
+            Undo::Accounts(all, me) => return self.accounts_back(all.clone(), *me, cx),
+            Undo::Look(kind, bytes, all, me) => {
+                self.look_back(*kind, bytes, cx);
+                return self.accounts_back(all.clone(), *me, cx);
+            }
+            Undo::Installation(one, _) => {
+                self.all.push(one.clone());
+                installation::sort(&mut self.all);
+                one.clone()
+            }
+            Undo::World(one, ..) | Undo::Servers(one, _) | Undo::Mods(one, _) => one.clone(),
+        };
+        self.alter(&one, Change::Undo(undo));
+    }
+
+    fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab == Tab::Skins && self.tab != tab {
+            self.figure.update(cx, |figure, cx| figure.open(cx));
+        }
+        if tab == Tab::Screenshots {
+            // Those taken since, too.
+            self.ask(Ask::Screenshots);
+        }
+        self.tab = tab;
+    }
+
+    fn show_dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = match &open {
+            Open::NewInstallation => {
+                if matches!(self.versions, Versions::Unknown(_)) {
+                    self.versions = Versions::Asked;
+                    self.ask(Ask::Versions);
+                }
+                if let Versions::Known(versions) = &self.versions {
+                    self.version = versions.first().cloned();
+                }
+                self.versions_scroll.set_offset(Default::default());
+                Some(free_name("My Minecraft", &self.all))
+            }
+            Open::Edit(id) => {
+                let one = self.one(id).cloned();
+                self.block = one
+                    .as_ref()
+                    .map_or("", |one| crate::blocks::block(&one.block).id);
+                self.search.update(cx, |search, cx| search.clear(cx));
+                one.map(|one| one.name)
+            }
+            Open::NewWorld => {
+                self.mode = Mode::Survival;
+                let first = self.can_hold_worlds().next().map(|one| one.id.clone());
+                self.with = first;
+                Some("New world".to_owned())
+            }
+            Open::AddServer => {
+                self.address.update(cx, |field, cx| field.clear(cx));
+                self.address_refused = None;
+                let first = self.ready().next().map(|one| one.id.clone());
+                self.with = first;
+                Some(String::new())
+            }
+            Open::MoveWorld(from, _) => {
+                let other = self
+                    .ready()
+                    .find(|one| one.id != *from)
+                    .map(|one| one.id.clone());
+                self.with = other;
+                None
+            }
+            Open::Version(id) | Open::Loader(id) => {
+                let one = self.one(id).cloned();
+                (self.reach, self.left_out) = (None, None);
+                if let Some(one) = one {
+                    self.version = Some(one.version.clone());
+                    self.kind = one.loader.map_or(Kind::Fabric, |loader| loader.kind);
+                    let mods = self.holds.get(id).map(|holds| holds.mods.clone());
+                    self.ask(Ask::Reach(one.id, mods.unwrap_or_default()));
+                }
+                self.versions_scroll.set_offset(Default::default());
+                None
+            }
+            _ => None,
+        };
+        if let Some(typed) = typed {
+            self.name.update(cx, |field, cx| {
+                field.set_text(typed, cx);
+                field.select_all(cx);
+            });
+            let first = match open {
+                Open::AddServer => &self.address,
+                _ => &self.name,
+            };
+            window.focus(&first.focus_handle(cx));
+        }
+        self.refused = None;
+        self.open = Some(open);
+    }
+
+    /// The keyboard goes back to what opened it.
+    fn close_dialog(&mut self) {
+        if matches!(self.open, Some(Open::Microsoft | Open::Again(..))) {
+            self.stop_signing();
+        }
+        self.open = None;
+    }
+
+    /// The open form's main button, or Enter in its field.
+    fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.name.read(cx).text().trim().to_owned();
+        match self.open.clone() {
+            Some(Open::NewInstallation) => {
+                if typed.is_empty() {
+                    self.refused = Some("Give it a name");
+                    return;
+                }
+                let Some(version) = self.version.clone() else {
+                    return;
+                };
+                let block = free(&self.all);
+                match installation::create(&self.store, &typed, block, &version) {
+                    Ok(one) => {
+                        let id = one.id.clone();
+                        self.all.insert(0, one);
+                        self.get_ready(&id, cx);
+                        self.home_scroll.set_offset(Default::default());
+                        self.go_home(window);
+                    }
+                    Err(error) => self.fail("It couldn’t be made", error, cx),
+                }
+            }
+            Some(Open::Version(id) | Open::Loader(id)) => {
+                let (Some(one), Some((version, loader))) =
+                    (self.one(&id).cloned(), self.moves_to())
+                else {
+                    return;
+                };
+                if (&version, &loader) != (&one.version, &one.loader) {
+                    let name = match version == one.version {
+                        true => "Changing mod loader",
+                        false => "Changing version",
+                    };
+                    let task = Task::Move { version, loader };
+                    self.pane = Pane::Mods;
+                    self.begin(&one, name.to_owned(), task, cx);
+                }
+            }
+            Some(Open::Edit(id)) => {
+                if typed.is_empty() {
+                    self.refused = Some("Give it a name");
+                    return;
+                }
+                let block = self.block.to_owned();
+                self.change(&id, cx, |one| {
+                    one.name = typed;
+                    one.block = block;
+                });
+            }
+            Some(Open::NewWorld) => {
+                if typed.is_empty() {
+                    self.refused = Some("Give it a name");
+                    return;
+                }
+                let Some(one) = self.chosen_or_new(cx) else {
+                    return;
+                };
+                self.alter(&one, Change::NewWorld(typed, self.mode));
+                self.show_top(window);
+            }
+            Some(Open::AddServer) => {
+                let address = self.address.read(cx).text().trim().to_lowercase();
+                let has = |one: &str| {
+                    let holds = self.holds.get(one);
+                    let servers = holds.map(|holds| &holds.servers[..]).unwrap_or_default();
+                    servers.iter().any(|held| held.server.address == address)
+                };
+                self.address_refused = match address.is_empty() {
+                    true => Some("Enter an address"),
+                    _ if !is_address(&address) => Some("That isn’t a server address"),
+                    _ if self.with.as_deref().is_some_and(has) => {
+                        Some("You already have this server")
+                    }
+                    _ => None,
+                };
+                if self.address_refused.is_some() {
+                    return;
+                }
+                let Some(one) = self.chosen_or_new(cx) else {
+                    return;
+                };
+                let name = match typed.is_empty() {
+                    true => address.clone(),
+                    false => typed,
+                };
+                self.alter(
+                    &one,
+                    Change::AddServer(Server {
+                        name,
+                        address,
+                        picture: None,
+                    }),
+                );
+                self.show_top(window);
+            }
+            Some(Open::MoveWorld(from, world)) => {
+                let to = self.with.as_deref().and_then(|id| self.one(id)).cloned();
+                if let (Some(from), Some(to)) = (self.one(&from).cloned(), to) {
+                    self.alter(&from, Change::Move(world, to.clone()));
+                    self.go(Page::Installation(to.id), window);
+                }
+            }
+            _ => return,
+        }
+        self.close_dialog();
+    }
+
+    /// The version and the loader chosen in the dialog, once the loaders
+    /// there are are known.
+    fn moves_to(&self) -> Option<(String, Option<Loader>)> {
+        let (Open::Version(id) | Open::Loader(id)) = self.open.as_ref()? else {
+            return None;
+        };
+        let one = self.one(id)?;
+        let version = self.version.clone()?;
+        let kind = one.loader.as_ref().map(|_| self.kind);
+        let loader = match (kind, &self.reach) {
+            (None, _) => None,
+            // As it is, whatever's newer: only what was chosen changes.
+            (Some(kind), _)
+                if version == one.version
+                    && one.loader.as_ref().is_some_and(|one| one.kind == kind) =>
+            {
+                one.loader.clone()
+            }
+            (Some(kind), Some(Ok((_, offered)))) => offered.of(kind, &version),
+            _ => return None,
+        };
+        Some((version, loader))
+    }
+
+    /// Asks what the version and the loader chosen would leave out.
+    fn weigh(&mut self) {
+        let Some((version, loader)) = self.moves_to() else {
+            return;
+        };
+        let (Some(Open::Version(id) | Open::Loader(id)), known) = (&self.open, &self.left_out)
+        else {
+            return;
+        };
+        let same = |out: &LeftOut| out.version == version && out.loader == loader;
+        let mods = self.holds.get(id).map(|holds| holds.mods.clone());
+        if let Some(mods) = mods.filter(|mods| !mods.is_empty())
+            && !known.as_ref().is_some_and(same)
+        {
+            self.ask(Ask::LeftOut(mods, version, loader));
+        }
+    }
+
+    /// The installations that are here to play.
+    fn ready(&self) -> impl Iterator<Item = &Installation> {
+        let ready = |id: &str| !self.getting.contains_key(id) && !self.stopped.contains_key(id);
+        self.all.iter().filter(move |one| ready(&one.id))
+    }
+
+    /// Those that can open a world as they start.
+    fn can_hold_worlds(&self) -> impl Iterator<Item = &Installation> {
+        self.ready()
+            .filter(|one| self.holds.get(&one.id).is_some_and(|holds| holds.opens))
+    }
+
+    /// The installation chosen in a dialog, or the new one asked for.
+    fn chosen_or_new(&mut self, cx: &mut Context<Self>) -> Option<Installation> {
+        if let Some(one) = self.with.as_deref().and_then(|id| self.one(id)) {
+            return Some(one.clone());
+        }
+        let newest = match &self.versions {
+            Versions::Known(versions) => versions.first().cloned(),
+            _ => None,
+        };
+        let Some(newest) = newest else {
+            self.fail("It couldn’t be made", "The versions aren’t known yet.", cx);
+            return None;
+        };
+        match new_for(&self.store, &self.all, &newest) {
+            Ok(one) => {
+                self.all.insert(0, one.clone());
+                self.get_ready(&one.id, cx);
+                Some(one)
+            }
+            Err(error) => {
+                self.fail("It couldn’t be made", error, cx);
+                None
+            }
+        }
+    }
+
+    /// The page to play from, from its top.
+    fn show_top(&mut self, window: &mut Window) {
+        self.tab = Tab::Play;
+        self.home_scroll.set_offset(Default::default());
+        self.go_home(window);
+    }
+
+    fn delete(&mut self, id: &str, window: &mut Window) {
+        if self.plays(id) {
+            return;
+        }
+        if let Some(progress) = self.getting.remove(id) {
+            progress.stop.store(true, Ordering::Relaxed);
+        }
+        self.stopped.remove(id);
+        if let Some(at) = self.all.iter().position(|one| one.id == id) {
+            let one = self.all.remove(at);
+            self.ask(Ask::Delete(one));
+        }
+        self.go_home(window);
+    }
+
+    /// Whether the window may close now. With a game open it asks first.
+    fn may_close(&mut self) -> bool {
+        if self.game.is_none() {
+            return true;
+        }
+        self.open = Some(Open::Leave);
+        false
+    }
+
+    fn quit(&mut self, cx: &mut Context<Self>) {
+        if self.may_close() {
+            cx.quit();
+        }
+    }
+
+    /// A handler that changes the launcher.
+    fn act<F: Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static>(
+        cx: &Context<Self>,
+        act: F,
+    ) -> impl Fn(&mut Window, &mut App) + use<F> + 'static {
+        let launcher = cx.entity().downgrade();
+        move |window, cx| {
+            let _ = launcher.update(cx, |launcher, cx| {
+                act(launcher, window, cx);
+                cx.notify();
+            });
+        }
+    }
+
+    /// `button` with what it does and the focus ring round it.
+    fn button(
+        &self,
+        id: impl Into<SharedString>,
+        button: Button,
+        style: &Style,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
+    ) -> Stateful<Div> {
+        let act = Self::act(cx, act);
+        let corners = button.radius();
+        let button = button
+            .on_click(move |_, window, cx| act(window, cx))
+            .build(style);
+        self.ring
+            .control(button, skaera::ElementId::Name(id.into()), corners, cx)
+    }
+
+    fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        // The pages hear these only once the keyboard is on something in them.
+        let back = match event.keystroke.key.as_str() {
+            "escape" => !modifiers.modified(),
+            "left" => modifiers.alt && !modifiers.control && !modifiers.shift,
+            _ => false,
+        };
+        let covered = self.game.as_ref().is_some_and(Game::is_shown);
+        if back && self.open.is_none() && !covered && !self.pages.is_empty() {
+            self.back(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if !modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "w" | "q" if !modifiers.shift => self.quit(cx),
+            _ if self.open.is_some() => return,
+            "1" if self.pages.is_empty() => self.show_tab(Tab::Play, cx),
+            "2" if self.pages.is_empty() => self.show_tab(Tab::Screenshots, cx),
+            "3" if self.pages.is_empty() => self.show_tab(Tab::Skins, cx),
+            "n" if !modifiers.shift => self.show_dialog(Open::Add, window, cx),
+            "?" | "/" => self.show_dialog(Open::Shortcuts, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl Focusable for Launcher {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.surface.clone()
+    }
+}
+
+impl Render for Launcher {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ring.begin();
+        let style = cx.global::<Style>().clone();
+        let floating = window::floating(window);
+        window::set_inset(floating, window);
+        self.dialog.sync(self.open.as_ref(), motion::animate(cx));
+        let room = breakpoints::available_width(window);
+        // The page left is drawn as long as it's seen.
+        let left = self
+            .left
+            .take_if(|(_, since)| !motion::page_progress(*since).1);
+        drop(left);
+        let leaving = self.left.as_ref().map(|(page, _)| page.clone());
+        let leaving = leaving.filter(|_| motion::animate(cx)).map(|page| {
+            let page = self.page_of(page.as_ref(), room, &style, window, cx);
+            NavigationView::new("left").page(page).into_any_element()
+        });
+        let under = !self.pages.is_empty() && self.swipe.uncovered() > 0.;
+        let under = under.then(|| {
+            let below = self
+                .pages
+                .len()
+                .checked_sub(2)
+                .map(|at| self.pages[at].clone());
+            self.page_of(below.as_ref(), room, &style, window, cx)
+        });
+        let shown = self.pages.last().cloned();
+        let page = self.page_of(shown.as_ref(), room, &style, window, cx);
+        let pages = NavigationView::new("pages")
+            .page(page)
+            .depth(self.pages.len())
+            .when_some(leaving, NavigationView::leaving)
+            .when_some(under, NavigationView::under)
+            .swipe(&self.swipe)
+            .pop_on_escape(self.open.is_none())
+            .focus_ring(&self.ring)
+            .on_pop(Self::act(cx, |launcher, window, _| {
+                launcher.back(window);
+            }));
+        let raised = skaera::widgets::dialog::content_palette(&style);
+        // Heard again once a dialog over the game has closed.
+        self.tell_focus(window);
+        let game = self.game_view(floating, &style, window, cx);
+        let shown = self
+            .dialog
+            .shown()
+            .map(|(open, phase)| (open.clone(), phase));
+        let dialog = shown.map(|(open, phase)| self.dialog(open, phase, &raised, window, cx));
+        let surface: Stateful<Div> = div()
+            .id("surface")
+            .track_focus(&self.surface)
+            .relative()
+            .size_full()
+            .bg(style.main)
+            .text_color(style.text)
+            .font_family(style.font.clone())
+            .text_size(text::BODY.px())
+            .font_weight(FontWeight::MEDIUM)
+            .on_key_down(cx.listener(Self::keys))
+            .child(pages)
+            .children(game)
+            .children(dialog)
+            .child(
+                div().absolute().inset_0().child(
+                    ToastOverlay::new(&self.toasts)
+                        .palette(&raised)
+                        .focus_ring(&self.ring)
+                        .on_action(cx.listener(|launcher, press: &ToastAction, _, cx| {
+                            launcher.take_back(press.toast, cx);
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(
+                self.ring
+                    .overlay(window.focus_visible(), cx.animations_enabled()),
+            );
+        window::frame(window::surface(surface, floating, &style), floating, &style)
+    }
+}
+
+/// The room beside a page's edges, and how wide what's in it gets.
+fn page_room(room: f32, most: f32) -> (f32, f32) {
+    let side = if room < 550. { 16. } else { 28. };
+    (side, (room - 2. * side).min(most))
+}
+
+/// A page's content, scrolling as a whole, in a centred column.
+fn column(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    side: f32,
+    width: f32,
+    inside: Div,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(side))
+                .pt(px(4.))
+                .pb(px(28.))
+                .child(inside.w(px(width))),
+        )
+}
+
+/// A block's picture, corners and all, is content: `radius` round.
+const HERO_RADIUS: f32 = radius::SURFACE;

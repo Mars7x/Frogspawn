@@ -1,0 +1,86 @@
+//! What's chosen for the whole launcher.
+
+use frogspawn_core::launch::is_player_name;
+use frogspawn_core::skins::BUILT_IN;
+use frogspawn_core::store::{Store, write};
+use serde::{Deserialize, Serialize};
+
+/// Someone who plays, and what they wear.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    pub name: String,
+    pub skin: String,
+    pub slim: bool,
+    pub cape: Option<String>,
+    /// Their id, if they signed in with Microsoft.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+}
+
+impl Default for Account {
+    fn default() -> Self {
+        Account {
+            name: "Player".to_owned(),
+            skin: BUILT_IN[0].to_owned(),
+            slim: false,
+            cape: None,
+            member: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub accounts: Vec<Account>,
+    /// Which of them plays.
+    pub me: usize,
+    /// Whether a world is backed up once it's been played.
+    pub back_up: bool,
+    /// How many backups each world keeps.
+    pub keep: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            accounts: Vec::new(),
+            me: 0,
+            back_up: true,
+            keep: 10,
+        }
+    }
+}
+
+impl Settings {
+    pub fn account(&self) -> Option<&Account> {
+        self.accounts.get(self.me).or(self.accounts.first())
+    }
+
+    pub fn account_mut(&mut self) -> Option<&mut Account> {
+        let at = if self.me < self.accounts.len() {
+            self.me
+        } else {
+            0
+        };
+        self.accounts.get_mut(at)
+    }
+
+    /// Those kept in `store`, or the first ones where there are none.
+    pub fn read(store: &Store) -> Settings {
+        std::fs::read(store.settings())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .filter(|kept: &Settings| {
+                let mut names = kept.accounts.iter().map(|one| &one.name);
+                names.all(|name| is_player_name(name))
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, store: &Store) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        write(&store.settings(), &bytes).map_err(|error| error.to_string())
+    }
+}

@@ -1,0 +1,94 @@
+//! What an installation of Minecraft is and what it needs to run: no window
+//! here, and nothing that starts the game.
+//!
+//! - [`installation`]: the installations and where they're kept
+//! - [`worlds`]: their worlds, the backups of those, and their servers
+//! - [`land`]: a piece of a world, for its picture
+//! - [`nbt`]: the form the game describes those in
+//! - [`version`]: Mojang's description of each version
+//! - [`plan`]: the files a version needs on this computer, with the libraries
+//!   that have known holes swapped for fixed ones
+//! - [`loader`]: Fabric, Quilt and NeoForge, which run mods
+//! - [`modrinth`]: where mods are found
+//! - [`mods`]: those an installation has, their updates, and the way back
+//! - [`packs`]: a version, a loader and mods, all put together
+//! - [`fetch`]: downloading and checking them
+//! - [`java`]: the Java it runs on
+//! - [`signin`]: Microsoft accounts
+//! - [`prepare`]: all of that in order, with how far it has got
+//! - [`launch`]: the command that starts it
+
+pub mod fetch;
+pub mod installation;
+pub mod java;
+pub mod land;
+pub mod launch;
+pub mod loader;
+pub mod modrinth;
+pub mod mods;
+pub mod nbt;
+pub mod packs;
+pub mod plan;
+pub mod prepare;
+pub mod signin;
+pub mod skins;
+pub mod store;
+pub mod version;
+pub mod worlds;
+
+/// The kinds of computer Frogspawn runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arch {
+    X86_64,
+    Aarch64,
+}
+
+impl Arch {
+    /// This computer's.
+    pub fn here() -> Arch {
+        if cfg!(target_arch = "aarch64") {
+            Arch::Aarch64
+        } else {
+            Arch::X86_64
+        }
+    }
+}
+
+/// Why the game couldn't be made ready, in words to show.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("There’s no internet connection, or the download server isn’t answering")]
+    Offline,
+    #[error("The download server answered with error {0}")]
+    Server(u16),
+    #[error("A downloaded file was damaged")]
+    Damaged(String),
+    #[error("The disk is full")]
+    Full,
+    #[error("Files couldn’t be saved: {0}")]
+    Disk(std::io::Error),
+    #[error("Minecraft {0} isn’t available")]
+    NoVersion(String),
+    #[error("{0} can’t be put in by Frogspawn")]
+    NoLoader(&'static str),
+    #[error("It isn’t ready for {0} yet")]
+    NotFor(String),
+    #[error("It isn’t a mod, a texture pack or a shader")]
+    NotAMod,
+    #[error("This version’s files aren’t in a form Frogspawn knows")]
+    Unknown(String),
+    #[error("Stopped")]
+    Stopped,
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::StorageFull {
+            Error::Full
+        } else {
+            Error::Disk(error)
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

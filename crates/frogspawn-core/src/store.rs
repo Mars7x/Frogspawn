@@ -1,0 +1,137 @@
+//! Where everything is kept. Game files are shared by the installations and
+//! never written to by a game; each installation has a folder of its own.
+
+use crate::{Error, Result};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn new(root: impl Into<PathBuf>) -> Store {
+        Store { root: root.into() }
+    }
+
+    /// The game's files, shared and only read by a game.
+    pub fn shared(&self) -> PathBuf {
+        self.root.join("shared")
+    }
+
+    pub fn settings(&self) -> PathBuf {
+        self.root.join("settings.json")
+    }
+
+    /// Small copies of screenshots, by installation.
+    pub fn previews(&self) -> PathBuf {
+        self.root.join("previews")
+    }
+
+    /// Where what's still being made is, out of what a game or an installer
+    /// can only read.
+    pub fn making(&self) -> PathBuf {
+        self.root.join("making")
+    }
+
+    /// Skins and capes.
+    pub fn looks(&self) -> PathBuf {
+        self.root.join("looks")
+    }
+
+    /// Backups of worlds, by installation: out of the game's reach.
+    pub fn backups(&self) -> PathBuf {
+        self.root.join("backups")
+    }
+
+    /// What was deleted since Frogspawn was opened, for Undo.
+    pub fn trash(&self) -> PathBuf {
+        self.root.join("trash")
+    }
+
+    /// A new folder in the trash.
+    pub fn trash_place(&self) -> Result<PathBuf> {
+        std::fs::create_dir_all(self.trash())?;
+        let place = tempfile::Builder::new()
+            .prefix("deleted-")
+            .tempdir_in(self.trash())?;
+        Ok(place.keep())
+    }
+
+    /// Deletes what's in the trash for good.
+    pub fn empty_trash(&self) -> Result<()> {
+        match std::fs::remove_dir_all(self.trash()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn installations(&self) -> PathBuf {
+        self.root.join("installations")
+    }
+
+    pub fn libraries(&self) -> PathBuf {
+        self.shared().join("libraries")
+    }
+
+    pub fn assets(&self) -> PathBuf {
+        self.shared().join("assets")
+    }
+
+    pub fn version(&self, id: &str) -> PathBuf {
+        self.shared().join("versions").join(id)
+    }
+
+    pub fn java(&self, major: u32) -> PathBuf {
+        self.shared().join("java").join(major.to_string())
+    }
+}
+
+/// `path` as one that stays inside the folder it's joined to: names from a
+/// downloaded list are never trusted to.
+pub fn inside(path: &str) -> Result<&Path> {
+    let relative = Path::new(path);
+    let plain = relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    if path.is_empty() || !plain {
+        return Err(Error::Unknown(format!("the path “{path}”")));
+    }
+    Ok(relative)
+}
+
+/// Moves `from` to `to` if it's there, making the folder it goes in.
+pub fn move_if_there(from: &Path, to: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(from).is_err() {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    Ok(std::fs::rename(from, to)?)
+}
+
+/// Writes a file whole or not at all.
+pub fn write(path: &Path, contents: &[u8]) -> Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(contents)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_stay_inside() {
+        assert!(inside("com/mojang/a.jar").is_ok());
+        for bad in ["", "/etc/passwd", "../a", "a/../../b", "./a"] {
+            assert!(inside(bad).is_err(), "{bad}");
+        }
+    }
+}

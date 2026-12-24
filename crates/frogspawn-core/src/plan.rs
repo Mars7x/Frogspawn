@@ -1,0 +1,358 @@
+//! The files a version needs on this computer.
+//!
+//! Mojang's list is followed but for two things. Libraries with holes that
+//! let someone take over the game are swapped for fixed ones. And Mojang has
+//! nothing for Linux on ARM, so LWJGL's own files for it are used.
+
+use crate::fetch::{Check, File};
+use crate::loader::Profile;
+use crate::store::{Store, inside};
+use crate::version::{Download, Version, allowed};
+use crate::{Arch, Error, Result};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+const MAVEN: &str = "https://repo1.maven.org/maven2";
+const ASSETS: &str = "https://resources.download.minecraft.net";
+
+/// The first LWJGL 3.3 whose window library also does Wayland.
+const LWJGL: &str = "3.3.6";
+/// The Netty 4.1 with its known holes closed: one in 4.1.x before it let a
+/// server take over the game's connection.
+const NETTY: &str = "4.1.137.Final";
+
+/// What a version needs, ready to be downloaded and started.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub files: Vec<File>,
+    /// The jars, in the order Java looks through them.
+    pub classpath: Vec<PathBuf>,
+    /// The jar the game's window library is in, where it's GLFW.
+    pub glfw: Option<PathBuf>,
+}
+
+/// A library's name in Maven: `group:artifact:version[:classifier][@ends]`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Name {
+    group: String,
+    artifact: String,
+    version: String,
+    classifier: Option<String>,
+    /// What kind of file it is, where it isn't a jar.
+    ends: Option<String>,
+}
+
+impl Name {
+    pub(crate) fn parse(name: &str) -> Result<Name> {
+        let (name, ends) = match name.split_once('@') {
+            Some((name, ends)) => (name, Some(ends.to_owned())),
+            None => (name, None),
+        };
+        let parts: Vec<&str> = name.split(':').collect();
+        let (3 | 4) = parts.len() else {
+            return Err(Error::Unknown(format!("the library “{name}”")));
+        };
+        Ok(Name {
+            group: parts[0].to_owned(),
+            artifact: parts[1].to_owned(),
+            version: parts[2].to_owned(),
+            classifier: parts.get(3).map(|part| (*part).to_owned()),
+            ends,
+        })
+    }
+
+    pub(crate) fn path(&self) -> String {
+        let Name {
+            artifact, version, ..
+        } = self;
+        let group = self.group.replace('.', "/");
+        let end = self
+            .classifier
+            .as_ref()
+            .map_or(String::new(), |classifier| format!("-{classifier}"));
+        let ends = self.ends.as_deref().unwrap_or("jar");
+        format!("{group}/{artifact}/{version}/{artifact}-{version}{end}.{ends}")
+    }
+
+    /// Whether they're the same library, whatever its version.
+    fn same(&self, other: &Name) -> bool {
+        (&self.group, &self.artifact, &self.classifier)
+            == (&other.group, &other.artifact, &other.classifier)
+    }
+}
+
+/// Everything `version` needs but its assets and its Java, with a mod loader
+/// on top of it or not.
+pub fn plan(
+    version: &Version,
+    loader: Option<&Profile>,
+    store: &Store,
+    arch: Arch,
+) -> Result<Plan> {
+    let mut files = Vec::new();
+    let mut classpath = Vec::new();
+    // A loader's own libraries come first, and in place of the game's.
+    let mut on_top = Vec::new();
+    for (name, path, file) in loader.map_or(Ok(Vec::new()), |loader| loader.files(store))? {
+        classpath.push(path);
+        files.extend(file);
+        on_top.push(name);
+    }
+    let mut glfw = None;
+    let mut seen = HashSet::new();
+    let native = match arch {
+        Arch::X86_64 => "natives-linux",
+        Arch::Aarch64 => "natives-linux-arm64",
+    };
+    for library in &version.libraries {
+        if !allowed(&library.rules) {
+            continue;
+        }
+        let Some(artifact) = &library.downloads.artifact else {
+            continue;
+        };
+        let name = Name::parse(&library.name)?;
+        for wanted in wanted(&name, arch) {
+            if on_top.iter().any(|name| name.same(&wanted)) || !seen.insert(wanted.clone()) {
+                continue;
+            }
+            let file = if wanted == name {
+                from_mojang(artifact, store.libraries().join(inside(&artifact.path)?))
+            } else {
+                let path = wanted.path();
+                File {
+                    url: format!("{MAVEN}/{path}"),
+                    path: store.libraries().join(inside(&path)?),
+                    check: Check::Beside,
+                    size: None,
+                }
+            };
+            if wanted.artifact == "lwjgl-glfw" && wanted.classifier.as_deref() == Some(native) {
+                glfw = Some(file.path.clone());
+            }
+            classpath.push(file.path.clone());
+            files.push(file);
+        }
+    }
+    let client = version
+        .downloads
+        .get("client")
+        .ok_or_else(|| Error::Unknown("no client".to_owned()))?;
+    inside(&version.id)?;
+    let jar = store.version(&version.id).join("client.jar");
+    files.push(from_mojang(client, jar.clone()));
+    classpath.push(jar);
+    if let Some(logging) = version.logging.get("client") {
+        files.push(from_mojang(
+            &logging.file,
+            log_settings(&logging.file, store)?,
+        ));
+    }
+    Ok(Plan {
+        files,
+        classpath,
+        glfw,
+    })
+}
+
+/// Where a version's logging settings are kept.
+pub fn log_settings(file: &Download, store: &Store) -> Result<PathBuf> {
+    Ok(store.shared().join("logging").join(inside(&file.id)?))
+}
+
+fn from_mojang(download: &Download, path: PathBuf) -> File {
+    File {
+        url: download.url.clone(),
+        path,
+        check: Check::Sha1(download.sha1.clone()),
+        size: Some(download.size),
+    }
+}
+
+/// What to use for the library `name`: itself, others in its place, or
+/// nothing where it's for another kind of computer.
+fn wanted(name: &Name, arch: Arch) -> Vec<Name> {
+    let with = |version: &str, classifier: Option<&str>| Name {
+        version: version.to_owned(),
+        classifier: classifier.map(str::to_owned),
+        ..name.clone()
+    };
+    if name.group == "org.lwjgl" {
+        // Mojang's own builds say so after LWJGL's version; the ones for ARM
+        // only LWJGL has.
+        let plain = name.version.split("-mojang").next().unwrap_or_default();
+        let version = match number(plain) {
+            // World thumbnails use a function later ones of this one lack.
+            _ if name.artifact == "lwjgl-stb" => plain,
+            found if found < number(LWJGL) && found >= [3, 3, 0] => LWJGL,
+            _ => plain,
+        };
+        return match name.classifier.as_deref() {
+            None if version == plain => vec![name.clone()],
+            None => vec![with(version, None)],
+            Some("natives-linux") => match arch {
+                Arch::X86_64 if version == plain => vec![name.clone()],
+                Arch::X86_64 => vec![with(version, Some("natives-linux"))],
+                Arch::Aarch64 => vec![with(version, Some("natives-linux-arm64"))],
+            },
+            Some(_) => Vec::new(),
+        };
+    }
+    if let Some(classifier) = &name.classifier {
+        let other = match arch {
+            Arch::X86_64 => ["aarch_64", "arm64", "aarch64"].as_slice(),
+            Arch::Aarch64 => ["x86_64"].as_slice(),
+        };
+        if other.iter().any(|other| classifier.ends_with(other)) {
+            return Vec::new();
+        }
+    }
+    if name.group == "io.netty" && name.version.starts_with("4.1.") {
+        let fixed = number(NETTY);
+        if number(&name.version) < fixed {
+            return vec![with(NETTY, name.classifier.as_deref())];
+        }
+    }
+    vec![name.clone()]
+}
+
+/// The first three numbers of a version, to tell which is newer.
+fn number(version: &str) -> [u32; 3] {
+    let mut parts = version
+        .split(['.', '-'])
+        .map(|part| part.parse().unwrap_or(0));
+    [(); 3].map(|()| parts.next().unwrap_or(0))
+}
+
+#[derive(Deserialize)]
+struct AssetIndex {
+    objects: HashMap<String, Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    hash: String,
+    size: u64,
+}
+
+/// The sounds, languages and so on that an asset index lists.
+pub fn assets(index: &[u8], store: &Store) -> Result<Vec<File>> {
+    let index: AssetIndex =
+        serde_json::from_slice(index).map_err(|error| Error::Unknown(error.to_string()))?;
+    let folder = store.assets().join("objects");
+    let mut seen = HashSet::new();
+    let mut files = Vec::with_capacity(index.objects.len());
+    for asset in index.objects.into_values() {
+        let hash = asset.hash;
+        if hash.len() != 40 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(Error::Unknown(format!("the asset “{hash}”")));
+        }
+        if seen.insert(hash.clone()) {
+            let path = format!("{}/{hash}", &hash[..2]);
+            files.push(File {
+                url: format!("{ASSETS}/{path}"),
+                path: folder.join(path),
+                check: Check::Sha1(hash),
+                size: Some(asset.size),
+            });
+        }
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn swapped(name: &str, arch: Arch) -> Vec<String> {
+        wanted(&Name::parse(name).unwrap(), arch)
+            .iter()
+            .map(Name::path)
+            .collect()
+    }
+
+    #[test]
+    fn lwjgl_gets_wayland_and_arm() {
+        use Arch::*;
+        let glfw = "org/lwjgl/lwjgl-glfw/3.3.6/lwjgl-glfw-3.3.6";
+        assert_eq!(
+            swapped("org.lwjgl:lwjgl-glfw:3.3.1", X86_64),
+            [format!("{glfw}.jar")]
+        );
+        assert_eq!(
+            swapped("org.lwjgl:lwjgl-glfw:3.3.1:natives-linux", X86_64),
+            [format!("{glfw}-natives-linux.jar")]
+        );
+        assert_eq!(
+            swapped("org.lwjgl:lwjgl-glfw:3.3.1:natives-linux", Aarch64),
+            [format!("{glfw}-natives-linux-arm64.jar")]
+        );
+        // Its own, as later ones lack a function the game uses.
+        assert_eq!(
+            swapped("org.lwjgl:lwjgl-stb:3.3.1", X86_64),
+            ["org/lwjgl/lwjgl-stb/3.3.1/lwjgl-stb-3.3.1.jar"]
+        );
+    }
+
+    #[test]
+    fn mojangs_own_lwjgl_stays() {
+        let name = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0";
+        let natives = format!("{name}:natives-linux");
+        assert_eq!(
+            swapped(name, Arch::Aarch64),
+            [Name::parse(name).unwrap().path()]
+        );
+        assert_eq!(
+            swapped(&natives, Arch::X86_64),
+            [Name::parse(&natives).unwrap().path()]
+        );
+        assert_eq!(
+            swapped(&natives, Arch::Aarch64),
+            ["org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3-natives-linux-arm64.jar"]
+        );
+    }
+
+    #[test]
+    fn holes_are_closed() {
+        assert_eq!(
+            swapped("io.netty:netty-handler:4.1.82.Final", Arch::X86_64),
+            ["io/netty/netty-handler/4.1.137.Final/netty-handler-4.1.137.Final.jar"]
+        );
+        let epoll = "io.netty:netty-transport-native-epoll:4.1.82.Final";
+        assert_eq!(
+            swapped(&format!("{epoll}:linux-x86_64"), Arch::Aarch64).len(),
+            0
+        );
+        assert_eq!(
+            swapped(&format!("{epoll}:linux-aarch_64"), Arch::Aarch64).len(),
+            1
+        );
+        // Newer ones are left alone.
+        for newer in ["4.1.140.Final", "4.2.19.Final"] {
+            let name = format!("io.netty:netty-handler:{newer}");
+            assert_eq!(
+                swapped(&name, Arch::X86_64),
+                [Name::parse(&name).unwrap().path()]
+            );
+        }
+    }
+
+    #[test]
+    fn asset_names_are_checked() {
+        let store = Store::new("/s");
+        let good =
+            br#"{"objects":{"a":{"hash":"0123456789012345678901234567890123456789","size":3},
+            "same":{"hash":"0123456789012345678901234567890123456789","size":3}}}"#;
+        let files = assets(good, &store).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.starts_with("/s/shared/assets/objects/01"));
+        assert!(
+            assets(
+                br#"{"objects":{"a":{"hash":"../../../../etc/passwd","size":3}}}"#,
+                &store
+            )
+            .is_err()
+        );
+    }
+}

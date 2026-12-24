@@ -1,0 +1,160 @@
+//! Making a version ready to play: everything it needs, downloaded, checked
+//! and in its place.
+
+use crate::fetch::{Fetcher, File, Progress};
+use crate::loader::{self, Loader, Profile, Run};
+use crate::plan::{Plan, assets, plan};
+use crate::store::{Store, inside};
+use crate::version::{MANIFEST, Manifest, Version};
+use crate::{Arch, Error, Result, java};
+use std::path::{Path, PathBuf};
+
+/// A version that's ready.
+#[derive(Clone, Debug)]
+pub struct Ready {
+    pub version: Version,
+    pub plan: Plan,
+    /// What runs its mods.
+    pub loader: Option<Profile>,
+    /// The folder with the game's window library, where it's GLFW.
+    pub glfw: Option<PathBuf>,
+}
+
+/// Mojang's list of versions: the newest, or the last one seen when there's
+/// no internet.
+pub fn manifest(fetcher: &Fetcher, store: &Store) -> Result<Manifest> {
+    let path = store.shared().join("versions.json");
+    let bytes = match fetcher.text(MANIFEST) {
+        Ok(bytes) => {
+            crate::store::write(&path, &bytes)?;
+            bytes
+        }
+        Err(error) => std::fs::read(&path).map_err(|_| error)?,
+    };
+    read(&bytes)
+}
+
+/// Makes the version called `id` ready. Quick, and without the internet, when
+/// it's all here already.
+pub fn prepare(
+    fetcher: &Fetcher,
+    store: &Store,
+    id: &str,
+    loader: Option<&Loader>,
+    progress: &Progress,
+    run: Run,
+) -> Result<Ready> {
+    let arch = Arch::here();
+    let version = describe(fetcher, store, id)?;
+    let profile = loader
+        .map(|loader| loader::describe(fetcher, store, loader, id, progress))
+        .transpose()?;
+    let plan = plan(&version, profile.as_ref(), store, arch)?;
+    let index = &version.asset_index;
+    let list = store
+        .assets()
+        .join("indexes")
+        .join(inside(&format!("{}.json", index.id))?);
+    let mut files = assets(&fetcher.kept(&index.url, &index.sha1, &list)?, store)?;
+    files.extend(plan.files.iter().cloned());
+
+    let major = version.java_version.major_version;
+    let archive = java::wanted(fetcher, store, major, arch)?;
+    // Counted before it starts, so the bar doesn't go back.
+    std::thread::scope(|scope| {
+        let archive = archive.as_ref();
+        let java = archive.map(|archive| {
+            scope.spawn(move || java::install(fetcher, store, major, archive, progress))
+        });
+        let files = fetcher.all(&files, progress);
+        if files.is_err() {
+            progress
+                .stop
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let java = java.map_or(Ok(()), |java| java.join().unwrap_or(Err(Error::Stopped)));
+        files.and(java)
+    })?;
+
+    if let Some(loader) = loader {
+        loader::install(fetcher, store, loader, &version, progress, run)?;
+    }
+    let glfw = plan
+        .glfw
+        .as_deref()
+        .map(|jar| window_library(jar, store))
+        .transpose()?;
+    Ok(Ready {
+        version,
+        plan,
+        loader: profile,
+        glfw,
+    })
+}
+
+/// Whether the version called `id` can open a world as it starts. Not known,
+/// so no, till it has been downloaded.
+pub fn opens_worlds(store: &Store, id: &str) -> bool {
+    let read = |path: PathBuf| read::<Version>(&std::fs::read(path)?);
+    inside(id).is_ok()
+        && read(store.version(id).join("version.json")).is_ok_and(|one| one.opens_worlds())
+}
+
+/// The files still to download for `id`, for tests and for "how much is it".
+pub fn missing(ready: &Ready) -> impl Iterator<Item = &File> {
+    ready.plan.files.iter().filter(|file| !file.is_here())
+}
+
+/// Mojang's description of a version, kept once it's here.
+fn describe(fetcher: &Fetcher, store: &Store, id: &str) -> Result<Version> {
+    let path = store.version(
+        inside(id)?
+            .to_str()
+            .ok_or_else(|| Error::NoVersion(id.to_owned()))?,
+    );
+    let path = path.join("version.json");
+    let here = std::fs::read(&path);
+    let list = || manifest(fetcher, store);
+    let bytes = match here {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let list = list()?;
+            let listed = list
+                .find(id)
+                .ok_or_else(|| Error::NoVersion(id.to_owned()))?;
+            fetcher.kept(&listed.url, &listed.sha1, &path)?
+        }
+    };
+    let version: Version = read(&bytes)?;
+    match version.id == id {
+        true => Ok(version),
+        false => Err(Error::Unknown(format!("{id} calls itself {}", version.id))),
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|error| Error::Unknown(error.to_string()))
+}
+
+/// Takes `libglfw.so` out of its jar, for Frogspawn's own library, which
+/// stands in front of it, to find. Returns the folder it's in.
+fn window_library(jar: &Path, store: &Store) -> Result<PathBuf> {
+    let name = jar
+        .file_stem()
+        .ok_or_else(|| Error::Unknown("the window library’s name".to_owned()))?;
+    let folder = store.shared().join("glfw").join(name);
+    let path = folder.join("libglfw.so");
+    if !path.exists() {
+        let bad = |error: zip::result::ZipError| Error::Damaged(error.to_string());
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(jar)?).map_err(bad)?;
+        let entry = zip
+            .file_names()
+            .find(|name| name.ends_with("/libglfw.so"))
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Unknown("no window library in its jar".to_owned()))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(&entry).map_err(bad)?, &mut bytes)?;
+        crate::store::write(&path, &bytes)?;
+    }
+    Ok(folder)
+}

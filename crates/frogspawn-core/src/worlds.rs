@@ -1,0 +1,917 @@
+//! The worlds in an installation, their backups, and its list of servers.
+//!
+//! The game can write anything in its own folder, links to elsewhere
+//! included, so nothing here follows one. Backups are kept outside that
+//! folder, where the game can't reach them.
+
+use crate::installation::{Installation, now};
+use crate::loader::{open, part};
+use crate::nbt::{self, Value};
+use crate::store::{Store, inside, move_if_there, write};
+use crate::{Error, Result};
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD as BASE64;
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+
+/// More than any world's description or list of servers takes.
+const DESCRIPTION: u64 = 64 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Survival,
+    Creative,
+    Adventure,
+    Spectator,
+    Hardcore,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct World {
+    /// Its folder's name, which the game knows it by.
+    pub folder: String,
+    pub name: String,
+    pub mode: Mode,
+    /// Seconds since 1970.
+    pub played: u64,
+    /// Made here, and not opened since.
+    pub fresh: bool,
+    /// The version it was last played in.
+    pub version: Option<String>,
+    /// The game's own picture of it.
+    pub picture: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backup {
+    pub path: PathBuf,
+    /// Seconds since 1970.
+    pub made: u64,
+    pub why: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    pub name: String,
+    pub address: String,
+    /// The picture it sent, as a PNG file.
+    pub picture: Option<Vec<u8>>,
+}
+
+/// A folder that's really there, and not a link to another.
+fn folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|about| about.is_dir())
+}
+
+/// A file's contents, unless it's a link or far too large.
+pub fn contents(path: &Path) -> Result<Vec<u8>> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(Error::Damaged(path.display().to_string()));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(DESCRIPTION)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn saves(store: &Store, one: &Installation) -> PathBuf {
+    one.game_folder(store).join("saves")
+}
+
+fn home(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
+    let saves = saves(store, one);
+    let home = saves.join(inside(world)?);
+    match folder(&saves) && folder(&home) {
+        true => Ok(home),
+        false => Err(Error::Damaged(world.to_owned())),
+    }
+}
+
+/// The worlds, the last played first.
+pub fn list(store: &Store, one: &Installation) -> Vec<World> {
+    let saves = saves(store, one);
+    let entries = folder(&saves).then(|| std::fs::read_dir(&saves).ok());
+    let mut all: Vec<World> = entries
+        .flatten()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| folder(&entry.path()))
+        .filter_map(|entry| describe(&entry.path(), entry.file_name().into_string().ok()?))
+        .collect();
+    all.sort_by(|a, b| {
+        b.played
+            .cmp(&a.played)
+            .then_with(|| a.folder.cmp(&b.folder))
+    });
+    all
+}
+
+fn describe(home: &Path, folder: String) -> Option<World> {
+    if folder.starts_with('.') {
+        return None;
+    }
+    let level = description(home).ok()?;
+    let data = level.get("Data")?;
+    let on = |value: Option<&Value>| value.and_then(Value::number) == Some(1);
+    let hard = on(data.get("hardcore"))
+        || on(data
+            .get("difficulty_settings")
+            .and_then(|all| all.get("hardcore")));
+    let mode = match data.get("GameType").and_then(Value::number) {
+        _ if hard => Mode::Hardcore,
+        Some(1) => Mode::Creative,
+        Some(2) => Mode::Adventure,
+        Some(3) => Mode::Spectator,
+        _ => Mode::Survival,
+    };
+    let name = data.get("LevelName").and_then(Value::text);
+    let played = data.get("LastPlayed").and_then(Value::number).unwrap_or(0);
+    let picture = home.join("icon.png");
+    let has = std::fs::symlink_metadata(&picture).is_ok_and(|about| about.is_file());
+    Some(World {
+        name: match name {
+            Some(name) if !name.trim().is_empty() => name.to_owned(),
+            _ => folder.clone(),
+        },
+        folder,
+        mode,
+        played: u64::try_from(played / 1000).unwrap_or(0),
+        fresh: data.get(FRESH).is_some(),
+        version: data
+            .get("Version")
+            .and_then(|version| version.get("Name")?.text())
+            .map(str::to_owned),
+        picture: has.then_some(picture),
+    })
+}
+
+fn description(home: &Path) -> Result<Value> {
+    let packed = contents(&home.join("level.dat"))?;
+    let mut bytes = Vec::new();
+    GzDecoder::new(&*packed)
+        .take(DESCRIPTION)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Damaged("level.dat".to_owned()))?;
+    nbt::read(&bytes)
+}
+
+/// Marks a world made here, till the game writes its description itself.
+const FRESH: &str = "FrogspawnNew";
+
+/// Makes a world for the game to fill when it's first opened. It's described
+/// as 1.20 would have: every version since brings that up to its own form.
+/// Its folder's name.
+pub fn create(
+    store: &Store,
+    one: &Installation,
+    name: &str,
+    mode: Mode,
+    seed: i64,
+) -> Result<String> {
+    let saves = saves(store, one);
+    std::fs::create_dir_all(&saves)?;
+    if !folder(&saves) {
+        return Err(Error::Damaged("saves".to_owned()));
+    }
+    let plain: String = name
+        .chars()
+        .map(|letter| match letter {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            letter if letter.is_control() => '_',
+            letter => letter,
+        })
+        .take(60)
+        .collect();
+    let base = match plain.trim_matches(['.', ' ']) {
+        "" => "World",
+        plain => plain,
+    };
+    let mut count = 1;
+    let folder = loop {
+        let folder = match count {
+            1 => base.to_owned(),
+            _ => format!("{base} ({count})"),
+        };
+        match std::fs::create_dir(saves.join(&folder)) {
+            Ok(()) => break folder,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => count += 1,
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let home = saves.join(&folder);
+    let put = |path: PathBuf, value: Value| -> Result<()> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        packed.write_all(&nbt::write(&value))?;
+        write(&path, &packed.finish()?)
+    };
+    let form = form(store, &one.version);
+    if let Some(number) = form {
+        let settings = map(vec![
+            ("data", lands("generate_structures", seed)),
+            ("DataVersion", Value::Int(number)),
+        ]);
+        put(home.join("data/minecraft/world_gen_settings.dat"), settings)?;
+    }
+    let named = one.version.as_str();
+    let level = map(vec![("Data", described(name, mode, seed, form, named))]);
+    put(home.join("level.dat"), level)?;
+    Ok(folder)
+}
+
+/// The last version of the game's data before 26.1 moved a world's files
+/// around.
+const MOVED_AFTER: i32 = 4671;
+
+/// The number of `version`'s own form of a world, from 26.1 on: it asks
+/// before it takes on one in the old form. Those before do so by themselves.
+fn form(store: &Store, version: &str) -> Option<i32> {
+    #[derive(serde::Deserialize)]
+    struct Says {
+        world_version: i32,
+    }
+    inside(version).ok()?;
+    let mut jar = open(&store.version(version).join("client.jar")).ok()?;
+    let says: Says = serde_json::from_slice(&part(&mut jar, "version.json").ok()?).ok()?;
+    (says.world_version > MOVED_AFTER).then_some(says.world_version)
+}
+
+fn map(all: Vec<(&str, Value)>) -> Value {
+    let all = all.into_iter();
+    Value::Map(all.map(|(name, it)| (name.to_owned(), it)).collect())
+}
+
+fn text(words: &str) -> Value {
+    Value::Text(words.to_owned())
+}
+
+/// What a world's land is made from. `structures` is what the game calls
+/// having villages and so on.
+fn lands(structures: &str, seed: i64) -> Value {
+    let generator = |settings: &str, source: Value| {
+        map(vec![
+            ("type", text("minecraft:noise")),
+            ("settings", text(settings)),
+            ("biome_source", source),
+        ])
+    };
+    let preset = |id: &str| {
+        map(vec![
+            ("type", text("minecraft:multi_noise")),
+            ("preset", text(id)),
+        ])
+    };
+    let (over, nether, end) = (
+        "minecraft:overworld",
+        "minecraft:the_nether",
+        "minecraft:the_end",
+    );
+    let all = [
+        (over, generator(over, preset(over))),
+        (
+            nether,
+            generator("minecraft:nether", preset("minecraft:nether")),
+        ),
+        (
+            end,
+            generator("minecraft:end", map(vec![("type", text(end))])),
+        ),
+    ];
+    let dimensions =
+        all.map(|(id, generator)| (id, map(vec![("type", text(id)), ("generator", generator)])));
+    map(vec![
+        ("seed", Value::Long(seed)),
+        (structures, Value::Byte(1)),
+        ("bonus_chest", Value::Byte(0)),
+        ("dimensions", map(dimensions.into())),
+    ])
+}
+
+/// What a new world says of itself: in the form with the number `form`, or in
+/// 1.20's.
+fn described(name: &str, mode: Mode, seed: i64, form: Option<i32>, version: &str) -> Value {
+    let hard = mode == Mode::Hardcore;
+    let difficulty = match form {
+        Some(_) => vec![(
+            "difficulty_settings",
+            map(vec![
+                ("difficulty", text(if hard { "hard" } else { "normal" })),
+                ("hardcore", Value::Byte(i8::from(hard))),
+                ("locked", Value::Byte(0)),
+            ]),
+        )],
+        None => vec![
+            ("hardcore", Value::Byte(i8::from(hard))),
+            ("Difficulty", Value::Byte(if hard { 3 } else { 2 })),
+            ("DifficultyLocked", Value::Byte(0)),
+            ("DayTime", Value::Long(0)),
+            ("WorldGenSettings", lands("generate_features", seed)),
+        ],
+    };
+    let (number, version) = match form {
+        Some(number) => (number, version),
+        None => (3463, "1.20"),
+    };
+    let game = match mode {
+        Mode::Survival | Mode::Hardcore => 0,
+        Mode::Creative => 1,
+        Mode::Adventure => 2,
+        Mode::Spectator => 3,
+    };
+    let played = i64::try_from(now()).unwrap_or(0) * 1000;
+    let mut all = vec![
+        (FRESH, Value::Byte(1)),
+        ("LevelName", text(name)),
+        ("version", Value::Int(19133)),
+        ("DataVersion", Value::Int(number)),
+        (
+            "Version",
+            map(vec![
+                ("Id", Value::Int(number)),
+                ("Name", text(version)),
+                ("Series", text("main")),
+                ("Snapshot", Value::Byte(0)),
+            ]),
+        ),
+        ("GameType", Value::Int(game)),
+        (
+            "allowCommands",
+            Value::Byte(i8::from(mode == Mode::Creative)),
+        ),
+        ("initialized", Value::Byte(0)),
+        ("LastPlayed", Value::Long(played)),
+        ("Time", Value::Long(0)),
+        (
+            "DataPacks",
+            map(vec![
+                ("Enabled", Value::List(vec![text("vanilla")])),
+                ("Disabled", Value::List(Vec::new())),
+            ]),
+        ),
+    ];
+    all.extend(difficulty);
+    map(all)
+}
+
+/// Puts a world and its backups in the trash. Where it's kept there.
+pub fn delete(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
+    let from = home(store, one, world)?;
+    let place = store.trash_place()?;
+    std::fs::rename(from, place.join("world"))?;
+    move_if_there(&kept(store, one, world)?, &place.join("backups"))?;
+    Ok(place)
+}
+
+/// Takes a world out of the trash again.
+pub fn undelete(store: &Store, one: &Installation, world: &str, place: &Path) -> Result<()> {
+    let saves = saves(store, one);
+    let to = saves.join(inside(world)?);
+    if !folder(&saves) || std::fs::symlink_metadata(&to).is_ok() {
+        return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
+    }
+    std::fs::rename(place.join("world"), to)?;
+    move_if_there(&place.join("backups"), &kept(store, one, world)?)
+}
+
+// ---- backups
+
+fn kept(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
+    Ok(store.backups().join(inside(&one.id)?).join(inside(world)?))
+}
+
+/// A world's backups, the newest first.
+pub fn backups(store: &Store, one: &Installation, world: &str) -> Vec<Backup> {
+    let files = kept(store, one, world).and_then(|folder| Ok(std::fs::read_dir(folder)?));
+    let mut all: Vec<Backup> = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| {
+            let path = file.path();
+            let name = path.file_name()?.to_str()?.strip_suffix(".zip")?;
+            let (made, why) = name.split_once(' ')?;
+            Some(Backup {
+                made: made.parse().ok()?,
+                why: why.to_owned(),
+                size: file.metadata().ok()?.len(),
+                path,
+            })
+        })
+        .collect();
+    all.sort_by_key(|backup| std::cmp::Reverse(backup.made));
+    all
+}
+
+/// Backs a world up, saying why, and keeps the newest `keep`.
+pub fn back_up(
+    store: &Store,
+    one: &Installation,
+    world: &str,
+    why: &str,
+    keep: usize,
+) -> Result<Backup> {
+    let from = home(store, one, world)?;
+    let to = kept(store, one, world)?;
+    std::fs::create_dir_all(&to)?;
+    let newest = backups(store, one, world).first().map_or(0, |one| one.made);
+    let made = now().max(newest + 1);
+    let mut file = tempfile::NamedTempFile::new_in(&to)?;
+    pack(&from, world, file.as_file_mut())?;
+    file.as_file().sync_all()?;
+    let path = to.join(format!("{made} {why}.zip"));
+    file.persist(&path).map_err(|error| error.error)?;
+    for old in backups(store, one, world).iter().skip(keep.max(1)) {
+        std::fs::remove_file(&old.path)?;
+    }
+    Ok(Backup {
+        size: std::fs::metadata(&path)?.len(),
+        path,
+        made,
+        why: why.to_owned(),
+    })
+}
+
+/// Puts a world back as a backup has it, backing it up first as it is.
+pub fn go_back(
+    store: &Store,
+    one: &Installation,
+    world: &str,
+    backup: &Backup,
+    keep: usize,
+) -> Result<()> {
+    let to = home(store, one, world)?;
+    // Unpacked first: the backup made next may push this one out.
+    let fresh = tempfile::Builder::new()
+        .prefix(".going-back-")
+        .tempdir_in(saves(store, one))?;
+    unpack(&backup.path, fresh.path())?;
+    back_up(store, one, world, "Before going back", keep)?;
+    let old = fresh.path().join(".old");
+    std::fs::rename(&to, &old)?;
+    if let Err(error) = std::fs::rename(fresh.path().join("world"), &to) {
+        std::fs::rename(&old, &to)?;
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// Saves a world as a file another launcher or player can use.
+pub fn save_as(store: &Store, one: &Installation, world: &str, to: &Path) -> Result<()> {
+    pack(&home(store, one, world)?, world, &mut File::create(to)?)
+}
+
+/// Adds the world in a file, which can come from anywhere. Its folder's name.
+pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String> {
+    let saves = saves(store, one);
+    std::fs::create_dir_all(&saves)?;
+    if !folder(&saves) {
+        return Err(Error::Damaged("saves".to_owned()));
+    }
+    let fresh = tempfile::Builder::new()
+        .prefix(".adding-")
+        .tempdir_in(&saves)?;
+    unpack(file, fresh.path())?;
+    let from = fresh.path().join("world");
+    description(&from)?;
+    let name = file.file_stem().and_then(|name| name.to_str());
+    let base = name
+        .map(|name| name.trim_matches(['.', ' ']))
+        .filter(|name| inside(name).is_ok())
+        .unwrap_or("World");
+    let free = (1..)
+        .map(|count| match count {
+            1 => base.to_owned(),
+            _ => format!("{base} ({count})"),
+        })
+        .find(|name| std::fs::symlink_metadata(saves.join(name)).is_err())
+        .unwrap_or_else(|| base.to_owned());
+    std::fs::rename(from, saves.join(&free))?;
+    Ok(free)
+}
+
+/// Moves a world and its backups to another installation, backing it up
+/// first. Its folder's name there.
+pub fn move_to(
+    store: &Store,
+    one: &Installation,
+    world: &str,
+    other: &Installation,
+    keep: usize,
+) -> Result<String> {
+    let from = home(store, one, world)?;
+    back_up(store, one, world, "Before moving", keep)?;
+    let to = saves(store, other);
+    std::fs::create_dir_all(&to)?;
+    if !folder(&to) {
+        return Err(Error::Damaged("saves".to_owned()));
+    }
+    let taken = |name: &str| {
+        std::fs::symlink_metadata(to.join(name)).is_ok()
+            || kept(store, other, name).is_ok_and(|kept| kept.exists())
+    };
+    let free = (1..)
+        .map(|count| match count {
+            1 => world.to_owned(),
+            _ => format!("{world} ({count})"),
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_else(|| world.to_owned());
+    std::fs::rename(from, to.join(&free))?;
+    let backups = kept(store, other, &free)?;
+    if let Some(parent) = backups.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(kept(store, one, world)?, backups)?;
+    Ok(free)
+}
+
+fn packing(error: zip::result::ZipError) -> Error {
+    match error {
+        zip::result::ZipError::Io(error) => error.into(),
+        other => Error::Damaged(other.to_string()),
+    }
+}
+
+/// Everything in `from`, under the name `top`. Links are left out, and the
+/// lock the game holds while it plays.
+fn pack(from: &Path, top: &str, to: &mut File) -> Result<()> {
+    let mut zip = zip::ZipWriter::new(to);
+    // Most of a world is packed already.
+    let options = SimpleFileOptions::default()
+        .compression_level(Some(1))
+        .large_file(true);
+    let mut left = vec![(from.to_owned(), top.to_owned())];
+    while let Some((folder, name)) = left.pop() {
+        zip.add_directory(format!("{name}/"), options)
+            .map_err(packing)?;
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            let Ok(own) = entry.file_name().into_string() else {
+                continue;
+            };
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            let name = format!("{name}/{own}");
+            if kind.is_dir() {
+                left.push((path, name));
+            } else if kind.is_file() && own != "session.lock" {
+                zip.start_file(name, options).map_err(packing)?;
+                std::io::copy(&mut File::open(path)?, &mut zip)?;
+            }
+        }
+    }
+    zip.finish().map_err(packing)?.flush()?;
+    Ok(())
+}
+
+/// Unpacks the world in `file` as `to/world`: the folder in it that holds a
+/// `level.dat`, wherever that is. Nothing lands outside, and links stay out.
+fn unpack(file: &Path, to: &Path) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(File::open(file)?).map_err(packing)?;
+    let top = zip
+        .file_names()
+        .filter_map(|name| name.strip_suffix("level.dat"))
+        .filter(|top| top.is_empty() || top.ends_with('/'))
+        .min_by_key(|top| top.len())
+        .ok_or_else(|| Error::Damaged("no world in it".to_owned()))?
+        .to_owned();
+    let world = to.join("world");
+    std::fs::create_dir(&world)?;
+    for at in 0..zip.len() {
+        let mut file = zip.by_index(at).map_err(packing)?;
+        let Some(name) = file.name().strip_prefix(&*top).map(str::to_owned) else {
+            continue;
+        };
+        if name.is_empty() || file.is_symlink() {
+            continue;
+        }
+        let path = world.join(inside(name.trim_end_matches('/'))?);
+        if file.is_dir() {
+            std::fs::create_dir_all(path)?;
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // One that says it's smaller than it is stops there.
+        let size = file.size();
+        let copied = std::io::copy(&mut (&mut file).take(size + 1), &mut File::create(path)?)?;
+        if copied != size {
+            return Err(Error::Damaged(name));
+        }
+    }
+    Ok(())
+}
+
+// ---- servers
+
+fn servers_file(store: &Store, one: &Installation) -> PathBuf {
+    one.game_folder(store).join("servers.dat")
+}
+
+fn server_list(store: &Store, one: &Installation) -> Result<Value> {
+    let path = servers_file(store, one);
+    if std::fs::symlink_metadata(&path).is_err() {
+        return Ok(Value::Map(Vec::new()));
+    }
+    nbt::read(&contents(&path)?)
+}
+
+/// The servers in the game's own list, in its order.
+pub fn servers(store: &Store, one: &Installation) -> Vec<Server> {
+    let list = server_list(store, one)
+        .inspect_err(|error| log::warn!("The servers of {} can’t be read: {error}", one.id));
+    let Ok(Some(Value::List(all))) = list.map(|list| list.get("servers").cloned()) else {
+        return Vec::new();
+    };
+    let shown = |one: &&Value| one.get("hidden").and_then(Value::number) != Some(1);
+    all.iter()
+        .filter(shown)
+        .filter_map(|one| {
+            Some(Server {
+                name: one.get("name")?.text()?.to_owned(),
+                address: one.get("ip")?.text()?.to_owned(),
+                picture: one
+                    .get("icon")
+                    .and_then(|icon| BASE64.decode(icon.text()?).ok()),
+            })
+        })
+        .collect()
+}
+
+/// Adds one to the end of the game's list, which keeps all else it says.
+pub fn add_server(store: &Store, one: &Installation, server: &Server) -> Result<()> {
+    change_servers(store, one, |all| {
+        all.push(Value::Map(vec![
+            ("name".to_owned(), Value::Text(server.name.clone())),
+            ("ip".to_owned(), Value::Text(server.address.clone())),
+        ]));
+    })
+}
+
+/// Takes one out of it. The list as it was, to put back.
+pub fn remove_server(store: &Store, one: &Installation, address: &str) -> Result<Value> {
+    let was = server_list(store, one)?;
+    change_servers(store, one, |all| {
+        all.retain(|one| one.get("ip").and_then(Value::text) != Some(address));
+    })?;
+    Ok(was)
+}
+
+/// Puts the list back as it was.
+pub fn put_servers(store: &Store, one: &Installation, was: &Value) -> Result<()> {
+    write(&servers_file(store, one), &nbt::write(was))
+}
+
+fn change_servers(
+    store: &Store,
+    one: &Installation,
+    change: impl FnOnce(&mut Vec<Value>),
+) -> Result<()> {
+    let mut list = server_list(store, one)?;
+    let mut all = match list.get("servers") {
+        Some(Value::List(all)) => all.clone(),
+        _ => Vec::new(),
+    };
+    change(&mut all);
+    list.set("servers", Value::List(all));
+    write(&servers_file(store, one), &nbt::write(&list))
+}
+
+/// Whether `address` could be a server's: a name or number, and a port.
+pub fn is_address(address: &str) -> bool {
+    let host = match address.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => match port.parse::<u16>() {
+            Ok(1..) => host,
+            _ => return false,
+        },
+        _ => address,
+    };
+    let numbers = host.strip_prefix('[').unwrap_or(host);
+    let numbers = numbers.split(']').next().unwrap_or(numbers);
+    if numbers.contains(':') {
+        return numbers.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && part
+                .chars()
+                .all(|letter| letter.is_alphanumeric() || "-_".contains(letter))
+    };
+    host.len() <= 253 && host.split('.').all(plain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::installation::create as install;
+    use std::os::unix::fs::symlink;
+
+    fn some() -> (tempfile::TempDir, Store, Installation) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = install(&store, "One", "hill", "26.4.1").unwrap();
+        (folder, store, one)
+    }
+
+    fn world(store: &Store, one: &Installation, folder: &str, played: i64) -> PathBuf {
+        let home = saves(store, one).join(folder);
+        std::fs::create_dir_all(home.join("region")).unwrap();
+        let data = Value::Map(vec![
+            ("LevelName".into(), Value::Text(format!("{folder}!"))),
+            ("LastPlayed".into(), Value::Long(played * 1000)),
+            ("GameType".into(), Value::Int(1)),
+            (
+                "Version".into(),
+                Value::Map(vec![("Name".into(), Value::Text("26.4.1".into()))]),
+            ),
+        ]);
+        let mut file = GzEncoder::new(
+            File::create(home.join("level.dat")).unwrap(),
+            Compression::fast(),
+        );
+        let level = Value::Map(vec![("Data".into(), data)]);
+        file.write_all(&nbt::write(&level)).unwrap();
+        file.finish().unwrap();
+        std::fs::write(home.join("region/r.0.0.mca"), "first").unwrap();
+        home
+    }
+
+    fn chunk(store: &Store, one: &Installation, folder: &str) -> String {
+        let path = saves(store, one).join(folder).join("region/r.0.0.mca");
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn listed_as_the_game_describes_them() {
+        let (_folder, store, one) = some();
+        assert_eq!(list(&store, &one), []);
+        world(&store, &one, "Old", 100);
+        let home = world(&store, &one, "New", 200);
+        symlink(&home, saves(&store, &one).join("Link")).unwrap();
+        std::fs::create_dir(saves(&store, &one).join("Not a world")).unwrap();
+        let all = list(&store, &one);
+        let folders: Vec<_> = all.iter().map(|world| world.folder.as_str()).collect();
+        assert_eq!(folders, ["New", "Old"]);
+        assert_eq!(
+            (all[0].name.as_str(), all[0].mode),
+            ("New!", Mode::Creative)
+        );
+        assert_eq!(all[0].played, 200);
+        assert_eq!(all[0].version.as_deref(), Some("26.4.1"));
+    }
+
+    #[test]
+    fn made_for_the_game_to_fill() {
+        let (_folder, store, one) = some();
+        let make = |name, mode| create(&store, &one, name, mode, 7).unwrap();
+        assert_eq!(
+            make("Lake: north/south?", Mode::Hardcore),
+            "Lake_ north_south_"
+        );
+        assert_eq!(make("..", Mode::Creative), "World");
+        assert_eq!(make("World", Mode::Survival), "World (2)");
+        let all = list(&store, &one);
+        let lake = all
+            .iter()
+            .find(|one| one.folder.starts_with("Lake"))
+            .unwrap();
+        assert_eq!(lake.name, "Lake: north/south?");
+        assert!(lake.fresh && lake.mode == Mode::Hardcore && lake.played > 0);
+    }
+
+    #[test]
+    fn goes_back_and_keeps_a_way_forward() {
+        let (folder, store, one) = some();
+        let home = world(&store, &one, "Lake", 100);
+        std::fs::write(folder.path().join("secret"), "secret").unwrap();
+        symlink(folder.path().join("secret"), home.join("region/link")).unwrap();
+        let first = back_up(&store, &one, "Lake", "Made by you", 5).unwrap();
+        std::fs::write(home.join("region/r.0.0.mca"), "second").unwrap();
+        std::fs::write(home.join("region/new"), "new").unwrap();
+
+        go_back(&store, &one, "Lake", &first, 5).unwrap();
+        assert_eq!(chunk(&store, &one, "Lake"), "first");
+        assert!(!home.join("region/new").exists());
+        assert!(!home.join("region/link").exists());
+        let all = backups(&store, &one, "Lake");
+        assert_eq!(all[0].why, "Before going back");
+        go_back(&store, &one, "Lake", &all[0], 5).unwrap();
+        assert_eq!(chunk(&store, &one, "Lake"), "second");
+        // Nothing is left lying about.
+        assert_eq!(std::fs::read_dir(saves(&store, &one)).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn keeps_so_many_even_going_back_to_the_oldest() {
+        let (_folder, store, one) = some();
+        world(&store, &one, "Lake", 100);
+        for _ in 0..4 {
+            back_up(&store, &one, "Lake", "After playing", 3).unwrap();
+        }
+        let all = backups(&store, &one, "Lake");
+        assert_eq!(all.len(), 3);
+        go_back(&store, &one, "Lake", &all[2], 3).unwrap();
+        assert_eq!(backups(&store, &one, "Lake").len(), 3);
+        assert_eq!(chunk(&store, &one, "Lake"), "first");
+    }
+
+    #[test]
+    fn moves_and_travels_as_a_file() {
+        let (folder, store, one) = some();
+        let two = install(&store, "Two", "lake", "26.4.1").unwrap();
+        world(&store, &one, "Lake", 100);
+        world(&store, &two, "Lake", 50);
+        assert_eq!(move_to(&store, &one, "Lake", &two, 5).unwrap(), "Lake (2)");
+        assert_eq!(list(&store, &one), []);
+        assert_eq!(backups(&store, &two, "Lake (2)").len(), 1);
+
+        let file = folder.path().join("My lake.zip");
+        save_as(&store, &two, "Lake (2)", &file).unwrap();
+        assert_eq!(add_file(&store, &one, &file).unwrap(), "My lake");
+        assert_eq!(add_file(&store, &one, &file).unwrap(), "My lake (2)");
+        assert_eq!(chunk(&store, &one, "My lake"), "first");
+        let place = delete(&store, &two, "Lake (2)").unwrap();
+        assert_eq!(list(&store, &two).len(), 1);
+        assert!(backups(&store, &two, "Lake (2)").is_empty());
+        undelete(&store, &two, "Lake (2)", &place).unwrap();
+        assert_eq!(list(&store, &two).len(), 2);
+        assert_eq!(backups(&store, &two, "Lake (2)").len(), 1);
+    }
+
+    #[test]
+    fn a_file_cant_reach_out() {
+        let (folder, store, one) = some();
+        let file = folder.path().join("bad.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&file).unwrap());
+        zip.start_file("w/level.dat", SimpleFileOptions::default())
+            .unwrap();
+        zip.start_file("w/../../../../out", SimpleFileOptions::default())
+            .unwrap();
+        zip.finish().unwrap();
+        assert!(add_file(&store, &one, &file).is_err());
+        assert_eq!(std::fs::read_dir(saves(&store, &one)).unwrap().count(), 0);
+        for bad in ["..", "../Two", "", "/etc"] {
+            assert!(back_up(&store, &one, bad, "x", 5).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn servers_keep_what_the_game_said_of_them() {
+        let (_folder, store, one) = some();
+        assert_eq!(servers(&store, &one), []);
+        let entry = |name: &str, hidden| {
+            Value::Map(vec![
+                ("name".into(), Value::Text(name.into())),
+                ("ip".into(), Value::Text(format!("{name}.example"))),
+                ("icon".into(), Value::Text("abc".into())),
+                ("hidden".into(), Value::Byte(hidden)),
+            ])
+        };
+        let list = Value::List(vec![entry("moss", 0), entry("typed", 1)]);
+        let list = Value::Map(vec![("servers".into(), list)]);
+        write(&servers_file(&store, &one), &nbt::write(&list)).unwrap();
+        let fern = Server {
+            name: "Fern".into(),
+            address: "fern.example:25566".into(),
+            picture: None,
+        };
+        add_server(&store, &one, &fern).unwrap();
+        let names = |all: Vec<Server>| all.into_iter().map(|one| one.name).collect::<Vec<_>>();
+        assert_eq!(names(servers(&store, &one)), ["moss", "Fern"]);
+        remove_server(&store, &one, &fern.address).unwrap();
+        assert_eq!(server_list(&store, &one).unwrap(), list);
+    }
+
+    #[test]
+    fn addresses() {
+        for good in [
+            "play.example.net",
+            "localhost:25565",
+            "10.0.0.2",
+            "[::1]:25565",
+            "::1",
+        ] {
+            assert!(is_address(good), "{good}");
+        }
+        for bad in [
+            "",
+            "a b",
+            "a..b",
+            "--help",
+            "a:0",
+            "a:99999",
+            "http://a.b/",
+            "a:b:c",
+        ] {
+            assert!(!is_address(bad), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,165 @@
+hill	Grass	#5a94c4	0
+lake	Ice	#3f8fb0	5
+snow	Snow	#5670b8	6
+cave	Crystal	#8a4fc0	2
+desert	Cactus	#c08a3e	7
+cherry	Blossom	#c4648c	1
+town	Lantern	#5d5796	3
+autumn	Pumpkin	#b8642c	4
+white-wool	White wool	#6d86ad	-1
+orange-wool	Orange wool	#e8791c	-1
+magenta-wool	Magenta wool	#bb48b2	-1
+light-blue-wool	Light blue wool	#45b1d8	-1
+yellow-wool	Yellow wool	#f3c32c	-1
+lime-wool	Lime wool	#75b91f	-1
+pink-wool	Pink wool	#e98fab	-1
+grey-wool	Grey wool	#7f8da3	-1
+light-grey-wool	Light grey wool	#8f8f87	-1
+cyan-wool	Cyan wool	#168a92	-1
+purple-wool	Purple wool	#7a2dab	-1
+blue-wool	Blue wool	#7f8da3	-1
+brown-wool	Brown wool	#71492c	-1
+green-wool	Green wool	#556e1e	-1
+red-wool	Red wool	#a02a26	-1
+black-wool	Black wool	#7f8da3	-1
+white-concrete	White concrete	#6d86ad	-1
+orange-concrete	Orange concrete	#e8791c	-1
+magenta-concrete	Magenta concrete	#bb48b2	-1
+light-blue-concrete	Light blue concrete	#45b1d8	-1
+yellow-concrete	Yellow concrete	#f3c32c	-1
+lime-concrete	Lime concrete	#75b91f	-1
+pink-concrete	Pink concrete	#e98fab	-1
+grey-concrete	Grey concrete	#7f8da3	-1
+light-grey-concrete	Light grey concrete	#8f8f87	-1
+cyan-concrete	Cyan concrete	#168a92	-1
+purple-concrete	Purple concrete	#7a2dab	-1
+blue-concrete	Blue concrete	#7f8da3	-1
+brown-concrete	Brown concrete	#71492c	-1
+green-concrete	Green concrete	#556e1e	-1
+red-concrete	Red concrete	#a02a26	-1
+black-concrete	Black concrete	#7f8da3	-1
+terracotta	Terracotta	#985e43	-1
+white-terracotta	White terracotta	#b89c90	-1
+orange-terracotta	Orange terracotta	#b76833	-1
+magenta-terracotta	Magenta terracotta	#a35276	-1
+light-blue-terracotta	Light blue terracotta	#6e8187	-1
+yellow-terracotta	Yellow terracotta	#bc893a	-1
+lime-terracotta	Lime terracotta	#838534	-1
+pink-terracotta	Pink terracotta	#b87273	-1
+grey-terracotta	Grey terracotta	#6e544a	-1
+light-grey-terracotta	Light grey terracotta	#8f7263	-1
+cyan-terracotta	Cyan terracotta	#597068	-1
+purple-terracotta	Purple terracotta	#864673	-1
+blue-terracotta	Blue terracotta	#674d6c	-1
+brown-terracotta	Brown terracotta	#82523a	-1
+green-terracotta	Green terracotta	#756333	-1
+red-terracotta	Red terracotta	#974437	-1
+black-terracotta	Black terracotta	#7f8da3	-1
+oak-planks	Oak planks	#b18f55	-1
+oak-log	Oak log	#6b5232	-1
+oak-leaves	Oak leaves	#4f8a2c	-1
+spruce-planks	Spruce planks	#73552f	-1
+spruce-log	Spruce log	#7f8da3	-1
+spruce-leaves	Spruce leaves	#3c6340	-1
+birch-planks	Birch planks	#c6b57a	-1
+birch-log	Birch log	#6d86ad	-1
+birch-leaves	Birch leaves	#7a9a4c	-1
+jungle-planks	Jungle planks	#a37450	-1
+jungle-log	Jungle log	#7f8da3	-1
+jungle-leaves	Jungle leaves	#3fa020	-1
+acacia-planks	Acacia planks	#ab5b33	-1
+acacia-log	Acacia log	#676157	-1
+acacia-leaves	Acacia leaves	#7a9a28	-1
+dark-oak-planks	Dark oak planks	#7f8da3	-1
+dark-oak-log	Dark oak log	#7f8da3	-1
+dark-oak-leaves	Dark oak leaves	#3c7a1e	-1
+mangrove-planks	Mangrove planks	#7f8da3	-1
+mangrove-log	Mangrove log	#7f8da3	-1
+mangrove-leaves	Mangrove leaves	#5f9a2a	-1
+pale-oak-planks	Pale oak planks	#6d86ad	-1
+pale-oak-log	Pale oak log	#57504d	-1
+pale-oak-leaves	Pale oak leaves	#7c8578	-1
+crimson-planks	Crimson planks	#7f8da3	-1
+warped-planks	Warped planks	#2e6d69	-1
+bamboo-planks	Bamboo planks	#c4ae52	-1
+stone	Stone	#7e7e7e	-1
+granite	Granite	#96684f	-1
+diorite	Diorite	#c0c0c1	-1
+andesite	Andesite	#888989	-1
+deepslate	Deepslate	#505053	-1
+tuff	Tuff	#6c6e67	-1
+calcite	Calcite	#6d86ad	-1
+basalt	Basalt	#7f8da3	-1
+blackstone	Blackstone	#7f8da3	-1
+netherrack	Netherrack	#7f8da3	-1
+end-stone	End stone	#6d86ad	-1
+obsidian	Obsidian	#7f8da3	-1
+dirt	Dirt	#87613f	-1
+clay	Clay	#a1a7b3	-1
+mud	Mud	#7f8da3	-1
+gravel	Gravel	#84807f	-1
+red-sand	Red sand	#bf6722	-1
+sand	Sand	#6d86ad	-1
+moss	Moss	#5a6f2d	-1
+soul-sand	Soul sand	#7f8da3	-1
+sponge	Sponge	#c4c04b	-1
+sculk	Sculk	#7f8da3	-1
+bedrock	Bedrock	#565656	-1
+sandstone	Sandstone	#d9cc9b	-1
+red-sandstone	Red sandstone	#b9621f	-1
+quartz	Quartz	#6d86ad	-1
+cobblestone	Cobblestone	#828282	-1
+mossy-cobblestone	Mossy cobblestone	#74805f	-1
+cobbled-deepslate	Cobbled deepslate	#4f4f52	-1
+bricks	Bricks	#985442	12
+stone-bricks	Stone bricks	#7c7b7c	-1
+nether-bricks	Nether bricks	#7f8da3	-1
+deepslate-bricks	Deepslate bricks	#7f8da3	-1
+mud-bricks	Mud bricks	#8a6a50	-1
+end-stone-bricks	End stone bricks	#6d86ad	-1
+prismarine-bricks	Prismarine bricks	#63ab9e	-1
+tuff-bricks	Tuff bricks	#646860	-1
+coal-ore	Coal ore	#7f8da3	-1
+deepslate-coal-ore	Deepslate coal ore	#505053	-1
+iron-ore	Iron ore	#d8af93	-1
+deepslate-iron-ore	Deepslate iron ore	#505053	-1
+copper-ore	Copper ore	#e0734d	-1
+deepslate-copper-ore	Deepslate copper ore	#505053	-1
+gold-ore	Gold ore	#6d86ad	-1
+deepslate-gold-ore	Deepslate gold ore	#505053	-1
+redstone-ore	Redstone ore	#e01010	-1
+deepslate-redstone-ore	Deepslate redstone ore	#505053	-1
+lapis-ore	Lapis ore	#1f56c4	-1
+deepslate-lapis-ore	Deepslate lapis ore	#505053	-1
+diamond-ore	Diamond ore	#4aedd9	-1
+deepslate-diamond-ore	Deepslate diamond ore	#505053	-1
+emerald-ore	Emerald ore	#17dd62	-1
+deepslate-emerald-ore	Deepslate emerald ore	#505053	-1
+block-of-coal	Block of coal	#7f8da3	-1
+block-of-iron	Block of iron	#6d86ad	-1
+block-of-copper	Block of copper	#c06b4f	-1
+oxidized-copper	Oxidized copper	#52a284	-1
+block-of-gold	Block of gold	#6d86ad	15
+block-of-redstone	Block of redstone	#7f8da3	-1
+block-of-lapis	Block of lapis	#7f8da3	-1
+block-of-diamond	Block of diamond	#62ede4	10
+block-of-emerald	Block of emerald	#2acb58	-1
+block-of-netherite	Block of netherite	#7f8da3	-1
+block-of-amethyst	Block of amethyst	#8662bf	-1
+slime	Slime	#70c05b	-1
+honey	Honey	#f0a92f	-1
+glowstone	Glowstone	#ab8354	9
+sea-lantern	Sea lantern	#acc8be	-1
+shroomlight	Shroomlight	#f19246	-1
+magma	Magma	#7f8da3	-1
+redstone-lamp	Redstone lamp	#7a4526	-1
+ochre-froglight	Ochre froglight	#6d86ad	-1
+melon	Melon	#6f9120	13
+hay	Hay bale	#c7a017	-1
+bookshelf	Bookshelf	#b18f55	8
+crafting-table	Crafting table	#a87545	-1
+furnace	Furnace	#7e7e7e	14
+jack-o-lantern	Jack o’lantern	#e08a34	-1
+tnt	TNT	#c8372a	11
+barrel	Barrel	#7d5d36	-1
+chest	Chest	#a5722b	-1

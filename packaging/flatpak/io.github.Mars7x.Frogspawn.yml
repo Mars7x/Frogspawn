@@ -1,0 +1,65 @@
+# Frogspawn as a Flatpak, the only way it's packaged: each game's own sandbox
+# comes from it. scripts/install-flatpak.sh builds and installs it.
+# cargo-sources.json comes from Cargo.lock: run scripts/sync-cargo-sources.py
+# whenever the lock changes.
+id: io.github.Mars7x.Frogspawn
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: frogspawn
+
+# No files, no X11, no other apps. A game gets less still: src/play.rs.
+finish-args:
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  # Downloads, and playing with others.
+  - --share=network
+
+modules:
+  - name: frogspawn
+    buildsystem: simple
+    # Skaera sits beside it, where Cargo.toml's path dependency
+    # (../skaera/crates/skaera) expects it.
+    subdir: frogspawn
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/frogspawn/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      # Two at a time, to be kind to a laptop's memory.
+      - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box
+      - install -Dm755 -t /app/bin target/release/frogspawn
+      - install -Dm755 -t /app/libexec target/release/frogspawn-box
+      # Linked to a stand-in with GLFW's name: the real one is the game's own.
+      - |
+        echo | cc -shared -x c -Wl,-soname,libglfw.so -o libglfw.so -
+        cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o libglfw-frogspawn.so native/glfw.c -L. -lglfw
+        install -Dm755 -t /app/lib/frogspawn libglfw-frogspawn.so
+        rm libglfw.so libglfw-frogspawn.so
+      - install -Dm644 -t /app/share/frogspawn/blocks data/blocks/*
+      - install -Dm644 -t /app/share/applications data/io.github.Mars7x.Frogspawn.desktop
+      - install -Dm644 -t /app/share/metainfo data/io.github.Mars7x.Frogspawn.metainfo.xml
+      - |
+        for size in scalable 16x16 24x24 32x32; do
+          install -Dm644 -t /app/share/icons/hicolor/$size/apps data/icons/hicolor/$size/apps/io.github.Mars7x.Frogspawn.svg
+        done
+    sources:
+      # The working trees: it isn't published on Flathub, so it's always
+      # built from them.
+      - type: dir
+        path: ../..
+        dest: frogspawn
+        skip:
+          - target
+          - .git
+      - type: dir
+        path: ../../../skaera
+        dest: skaera
+        skip:
+          - target
+          - .git
+      - cargo-sources.json

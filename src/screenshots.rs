@@ -1,0 +1,96 @@
+//! The pictures taken with F2 in each installation, and small copies of them.
+
+use frogspawn_core::installation;
+use frogspawn_core::store::Store;
+use image::codecs::jpeg::JpegEncoder;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// How wide a small copy is: twice the widest it's shown on the page.
+const SMALL: u32 = 720;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Screenshot {
+    pub path: PathBuf,
+    pub small: PathBuf,
+    /// The installation it was taken in, by its id.
+    pub of: String,
+    pub taken: SystemTime,
+}
+
+/// All of them, the newest first, each with its small copy made.
+pub fn list(store: &Store) -> Vec<Screenshot> {
+    let mut all: Vec<Screenshot> = installation::list(store)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|one| {
+            let small = store.previews().join(&one.id);
+            within(&one.game_folder(store).join("screenshots"), &small, &one.id)
+        })
+        .collect();
+    all.sort_by(|a, b| b.taken.cmp(&a.taken).then_with(|| b.path.cmp(&a.path)));
+    all.retain(|shot| match shot.small.exists() {
+        true => true,
+        false => shrink(&shot.path, &shot.small)
+            .inspect_err(|error| log::warn!("{} isn’t shown: {error}", shot.path.display()))
+            .is_ok(),
+    });
+    all
+}
+
+/// The pictures in `folder`. The game can put anything there, so links out of
+/// it are passed over.
+fn within(folder: &Path, small: &Path, of: &str) -> Vec<Screenshot> {
+    let real = std::fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir());
+    let files = real.then(|| std::fs::read_dir(folder).ok()).flatten();
+    let shots = files.into_iter().flatten().flatten().filter_map(|file| {
+        let path = file.path();
+        let about = file.metadata().ok()?;
+        let picture = about.is_file() && path.extension()? == "png";
+        picture.then(|| Screenshot {
+            small: small.join(path.with_extension("jpg").file_name().unwrap_or_default()),
+            path,
+            of: of.to_owned(),
+            taken: about.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        })
+    });
+    shots.collect()
+}
+
+fn shrink(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut picture = image::ImageReader::open(from)?;
+    picture.set_format(image::ImageFormat::Png);
+    let picture = picture.decode()?;
+    let small = picture.thumbnail(SMALL, u32::MAX).into_rgb8();
+    let mut bytes = Vec::new();
+    small.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, 88))?;
+    frogspawn_core::store::write(to, &bytes)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_pictures_and_no_links_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "One", "hill", "1.20.1").unwrap();
+        let shots = one.game_folder(&store).join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        let picture = image::RgbImage::from_pixel(1000, 500, image::Rgb([9, 90, 200]));
+        picture.save(shots.join("a.png")).unwrap();
+        std::fs::write(shots.join("broken.png"), "no").unwrap();
+        picture.save(folder.path().join("secret.png")).unwrap();
+        std::os::unix::fs::symlink(folder.path().join("secret.png"), shots.join("b.png")).unwrap();
+
+        let found = list(&store);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, shots.join("a.png"));
+        assert_eq!(
+            image::image_dimensions(&found[0].small).unwrap(),
+            (720, 360)
+        );
+    }
+}

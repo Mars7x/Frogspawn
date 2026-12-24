@@ -1,0 +1,1408 @@
+//! Mods, texture packs, shaders and mod packs: those an installation has,
+//! and the pages to find more on.
+
+use super::home::{WIDEST, bold_title, small};
+use super::worlds::scene;
+use super::{Launcher, Open, Page, column, page_room};
+use crate::finds::{About, LOADERS, Newer, Outcome, Results, Task};
+use crate::holds::{Change, Holds};
+use crate::work::Ask;
+use frogspawn_core::fetch::Progress;
+use frogspawn_core::installation::Installation;
+use frogspawn_core::loader::Kind;
+use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
+use frogspawn_core::mods::{Added, needed_by};
+use skaera::widgets::icons::icon;
+use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::{
+    ActionRow, Banner, BannerKind, Button, ButtonSize, NavigationPage, PreferencesGroup,
+    ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch, Toggle, ToggleGroup,
+};
+use skaera::{
+    AnyElement, Context, Div, ElementId, FontWeight, ObjectFit, PathPromptOptions, Window, div,
+    img, prelude::*, px,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How long after the last letter typed it's looked for.
+const TYPING: Duration = Duration::from_millis(250);
+const TILE: f32 = 230.;
+const GAP: f32 = 14.;
+
+/// What to look for, and what Modrinth calls it.
+const ABOUT: [(&str, Option<&str>); 9] = [
+    ("All", None),
+    ("Faster game", Some("optimization")),
+    ("Handy", Some("utility")),
+    ("Better looks", Some("decoration")),
+    ("New lands", Some("worldgen")),
+    ("Creatures", Some("mobs")),
+    ("Adventure", Some("adventure")),
+    ("Magic", Some("magic")),
+    ("Machines", Some("technology")),
+];
+const SORTS: [(&str, Sort); 3] = [
+    ("Mods", Sort::Mod),
+    ("Texture packs", Sort::Textures),
+    ("Shaders", Sort::Shaders),
+];
+
+/// Something being downloaded, or that couldn't be.
+pub(super) struct Job {
+    pub number: u64,
+    /// The installation it's for. A pack has none till it's known.
+    pub of: Option<String>,
+    /// The project it's putting in, if that's what it does.
+    pub project: Option<String>,
+    pub name: String,
+    pub progress: Arc<Progress>,
+    pub failed: Option<String>,
+    /// To try again with.
+    task: Option<Task>,
+}
+
+/// What's looked for, and what was found.
+#[derive(Default)]
+pub(super) struct Finds {
+    sort: Option<Sort>,
+    about: Option<&'static str>,
+    asked: Option<Search>,
+    results: Option<Result<Results, String>>,
+    more: bool,
+}
+
+/// How the keyless rows of an installation are known: by their file.
+fn key_of(added: &Added) -> String {
+    match added.project() {
+        Some(project) => project.to_owned(),
+        None => format!("file:{}", added.file),
+    }
+}
+
+impl Launcher {
+    pub(super) fn holds_of(&self, id: &str) -> &Holds {
+        static NONE: std::sync::LazyLock<Holds> = std::sync::LazyLock::new(Holds::default);
+        self.holds.get(id).unwrap_or(&NONE)
+    }
+
+    pub(super) fn has(&self, id: &str, project: &str) -> Option<&Added> {
+        let mods = &self.holds_of(id).mods;
+        mods.iter().find(|added| key_of(added) == project)
+    }
+
+    fn job(&self, of: Option<&str>, project: &str) -> Option<&Job> {
+        let mut jobs = self.jobs.iter();
+        jobs.find(|job| {
+            (of.is_none() || job.of.as_deref() == of) && job.project.as_deref() == Some(project)
+        })
+    }
+
+    /// Whether something about `id` is being changed.
+    pub(super) fn busy(&self, id: &str) -> bool {
+        let mut jobs = self.jobs.iter();
+        jobs.any(|job| job.of.as_deref() == Some(id) && job.failed.is_none())
+    }
+
+    /// Starts a change to the mods of `one`, called `name` in the downloads.
+    pub(super) fn begin(
+        &mut self,
+        one: &Installation,
+        name: String,
+        task: Task,
+        cx: &mut Context<Self>,
+    ) {
+        let project = match &task {
+            Task::Add { project, .. } => Some(project.clone()),
+            _ => None,
+        };
+        self.jobs.retain(|job| {
+            job.of.as_ref() != Some(&one.id) || job.project != project || job.failed.is_none()
+        });
+        self.last_job += 1;
+        let progress = Arc::new(Progress::default());
+        self.jobs.push(Job {
+            number: self.last_job,
+            of: Some(one.id.clone()),
+            project,
+            name,
+            progress: progress.clone(),
+            failed: None,
+            task: Some(task.clone()),
+        });
+        let keep = self.settings.keep;
+        self.ask(Ask::Task(self.last_job, one.clone(), task, keep, progress));
+        self.watch(cx);
+    }
+
+    fn begin_pack(&mut self, project: String, name: String, cx: &mut Context<Self>) {
+        self.jobs
+            .retain(|job| job.project.as_ref() != Some(&project) || job.failed.is_none());
+        self.last_job += 1;
+        let progress = Arc::new(Progress::default());
+        self.jobs.push(Job {
+            number: self.last_job,
+            of: None,
+            project: Some(project.clone()),
+            name,
+            progress: progress.clone(),
+            failed: None,
+            task: None,
+        });
+        self.ask(Ask::Pack(self.last_job, project, progress));
+        self.watch(cx);
+    }
+
+    /// Tries what failed again.
+    pub(super) fn again(&mut self, number: u64, cx: &mut Context<Self>) {
+        let Some(at) = self.jobs.iter().position(|job| job.number == number) else {
+            return;
+        };
+        let job = self.jobs.remove(at);
+        let one = job.of.as_deref().and_then(|id| self.one(id)).cloned();
+        match (one, job.task, job.project) {
+            (Some(one), Some(task), _) => self.begin(&one, job.name, task, cx),
+            (_, None, Some(project)) => self.begin_pack(project, job.name, cx),
+            _ => {}
+        }
+    }
+
+    /// A pack's installation is there: its files come next.
+    pub(super) fn made(&mut self, number: u64, one: Installation, window: &mut Window) {
+        if let Some(job) = self.jobs.iter_mut().find(|job| job.number == number) {
+            job.of = Some(one.id.clone());
+            self.getting.insert(one.id.clone(), job.progress.clone());
+            self.all.insert(0, one);
+            self.show_top(window);
+        }
+    }
+
+    pub(super) fn tasked(
+        &mut self,
+        number: u64,
+        outcome: Result<Outcome, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.jobs.iter().position(|job| job.number == number) else {
+            return;
+        };
+        let asked = self.jobs[at].progress.check().is_err();
+        let pack = self.jobs[at].task.is_none();
+        match outcome {
+            Ok(Outcome::Done(now)) => {
+                let job = self.jobs.remove(at);
+                let id = now.id.clone();
+                // Only what the change was of: its name may be another by now.
+                if let Some(one) = self.all.iter_mut().find(|one| one.id == id) {
+                    one.version = now.version;
+                    one.loader = now.loader;
+                    one.pack = now.pack;
+                }
+                if pack {
+                    self.getting.remove(&id);
+                    self.say(format!("{} is ready to play", job.name), cx);
+                }
+                self.newer.remove(&id);
+                self.look_at(&id);
+                if !matches!(job.task, Some(Task::Add { .. })) {
+                    self.look_for_newer(&id);
+                }
+            }
+            Ok(Outcome::Clash(with)) => {
+                let job = self.jobs.remove(at);
+                if let (Some(of), Some(Task::Add { project, sort, .. })) = (job.of, job.task) {
+                    let open = Open::Clash {
+                        of,
+                        project,
+                        sort,
+                        name: job.name,
+                        with: Box::new(with),
+                    };
+                    self.show_dialog(open, window, cx);
+                }
+            }
+            Err(_) if asked => {
+                self.jobs.remove(at);
+            }
+            Err(why) => {
+                let job = &mut self.jobs[at];
+                job.failed = Some(why.clone());
+                let name = job.name.clone();
+                let job = &self.jobs[at];
+                if let Some(id) = job.of.clone().filter(|_| pack) {
+                    self.getting.remove(&id);
+                    self.stopped.insert(id, why.clone());
+                }
+                let what = match job.project {
+                    Some(_) => format!("{name} couldn’t be downloaded"),
+                    None => "The mods couldn’t be changed".to_owned(),
+                };
+                self.fail(what, why, cx);
+            }
+        }
+    }
+
+    /// Whether anything in `id` has something newer, asked once till it
+    /// changes.
+    pub(super) fn look_for_newer(&mut self, id: &str) {
+        let Some(one) = self.one(id).cloned() else {
+            return;
+        };
+        if self.holds_of(id).mods.is_empty() && one.pack.is_none() {
+            return;
+        }
+        self.newer.entry(id.to_owned()).or_insert(None);
+        self.ask(Ask::Newer(one));
+    }
+
+    pub(super) fn want_pictures(&mut self, urls: impl IntoIterator<Item = String>) {
+        let mut new = Vec::new();
+        for url in urls {
+            // Not known yet, and asked for once.
+            if !self.pictures.contains_key(&url) {
+                self.pictures.insert(url.clone(), None);
+                new.push(url);
+            }
+        }
+        if !new.is_empty() {
+            self.ask(Ask::Pictures(new));
+        }
+    }
+
+    // ---- finding
+
+    /// Opens the page that finds things for `id`, or packs.
+    pub(super) fn browse(
+        &mut self,
+        id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finds = Finds {
+            sort: Some(if id.is_some() { Sort::Mod } else { Sort::Pack }),
+            ..Finds::default()
+        };
+        self.words.update(cx, |words, cx| words.clear(cx));
+        self.browse_scroll.set_offset(Default::default());
+        self.go(id.map_or(Page::Packs, Page::Browse), window);
+        window.focus(&skaera::Focusable::focus_handle(&self.words, cx));
+        self.seek(false, cx);
+    }
+
+    /// What's to be looked for now.
+    fn sought(&self, cx: &Context<Self>) -> Option<Search> {
+        let one = self.pages.iter().rev().find_map(|page| match page {
+            Page::Browse(id) => Some(self.one(id)),
+            Page::Packs => Some(None),
+            _ => None,
+        })?;
+        let sort = self.finds.sort?;
+        let any: Vec<&'static str> = LOADERS.iter().map(|kind| kind.id()).collect();
+        Some(Search {
+            sort,
+            words: self.words.read(cx).text().trim().to_owned(),
+            about: self.finds.about,
+            game: one.map(|one| one.version.clone()),
+            loaders: match (sort, one.and_then(|one| one.loader.as_ref())) {
+                (Sort::Mod, Some(loader)) => loader.kind.runs().to_vec(),
+                (Sort::Mod | Sort::Pack, _) => any,
+                _ => Vec::new(),
+            },
+            skip: 0,
+        })
+    }
+
+    /// Looks for what's typed and chosen, once `typing` stops.
+    pub(super) fn seek(&mut self, typing: bool, cx: &mut Context<Self>) {
+        let Some(search) = self.sought(cx) else {
+            return;
+        };
+        if self.finds.asked.as_ref() == Some(&search) {
+            return;
+        }
+        self.finds.asked = Some(search.clone());
+        self.finds.more = false;
+        if !typing {
+            self.ask(Ask::Search(search));
+            return;
+        }
+        cx.spawn(async move |launcher, cx| {
+            cx.background_executor().timer(TYPING).await;
+            let _ = launcher.update(cx, |launcher, _| {
+                if launcher.finds.asked.as_ref() == Some(&search) {
+                    launcher.ask(Ask::Search(search));
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn found(&mut self, search: &Search, mut results: Result<Results, String>) {
+        let Some(asked) = &self.finds.asked else {
+            return;
+        };
+        let first = Search {
+            skip: 0,
+            ..search.clone()
+        };
+        if *asked != first {
+            return;
+        }
+        self.finds.more = false;
+        if let Ok(results) = &results {
+            let icons = results.found.hits.iter().chain(&results.others);
+            let icons: Vec<String> = icons.filter_map(|hit| hit.icon_url.clone()).collect();
+            self.want_pictures(icons);
+        }
+        if search.skip > 0 {
+            if let (Some(Ok(before)), Ok(next)) = (&mut self.finds.results, &mut results) {
+                before.found.hits.append(&mut next.found.hits);
+            }
+            return;
+        }
+        self.browse_scroll.set_offset(Default::default());
+        self.finds.results = Some(results);
+    }
+
+    /// The page to find mods, or packs, on.
+    pub(super) fn browse_page(
+        &mut self,
+        of: Option<&Installation>,
+        room: f32,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let (side, width) = page_room(room, WIDEST);
+        let phone = room < 550.;
+        let title = of.map_or("Mod packs".to_owned(), |one| format!("Add to {}", one.name));
+        let search = SearchEntry::new("search-modrinth", self.words.clone()).build(style, cx);
+        let kinds = of.map(|one| {
+            let sort = self.finds.sort;
+            let at = SORTS.iter().position(|(_, one)| Some(*one) == sort);
+            let toggles = SORTS.iter().fold(
+                ToggleGroup::new("kinds").label("What to look for"),
+                |all, (name, _)| all.toggle(Toggle::new(*name, *name)),
+            );
+            let toggles = toggles
+                .active(at.unwrap_or(0))
+                .on_activate(cx.listener(|launcher, at: &usize, _, cx| {
+                    launcher.finds.sort = Some(SORTS[(*at).min(2)].1);
+                    launcher.finds.about = None;
+                    launcher.finds.results = None;
+                    launcher.seek(false, cx);
+                    cx.notify();
+                }))
+                .build_with(style, |at, toggle| {
+                    self.ring
+                        .control(toggle, ("kind", at).into(), radius::BUTTON, cx)
+                });
+            let id = one.id.clone();
+            let file = self.button(
+                "add-file",
+                Button::new("add-file")
+                    .size(ButtonSize::Medium)
+                    .icon("folder")
+                    .label("Add from a file"),
+                style,
+                cx,
+                move |launcher, window, cx| launcher.pick_mod(&id, window, cx),
+            );
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(space::M))
+                .child(div().w(px(width.min(380.))).child(toggles))
+                .child(file)
+        });
+        let abouts = (self.finds.sort == Some(Sort::Mod)).then(|| {
+            let each = ABOUT.iter().map(|(name, about)| {
+                let id = format!("about-{name}");
+                self.button(
+                    id.clone(),
+                    Button::new(id)
+                        .size(ButtonSize::Medium)
+                        .label(*name)
+                        .chosen(self.finds.about == *about),
+                    style,
+                    cx,
+                    move |launcher, _, cx| {
+                        launcher.finds.about = *about;
+                        launcher.seek(false, cx);
+                    },
+                )
+            });
+            div().flex().flex_wrap().gap(px(space::S)).children(each)
+        });
+        let results = self.results(of, width, phone, style, cx);
+        let inside = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::L))
+            .child(search)
+            .children(kinds)
+            .children(abouts)
+            .child(results);
+        NavigationPage::new("browse", title.clone())
+            .header(self.back_header("browse-header", style, cx).title(
+                skaera::widgets::navigation::page_title("browse-title", title, style),
+            ))
+            .background(style.main)
+            .scroll(&self.browse_scroll)
+            .content(column("browse", &self.browse_scroll, side, width, inside))
+    }
+
+    fn results(
+        &self,
+        of: Option<&Installation>,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let middle = |inside: AnyElement| {
+            div()
+                .py(px(60.))
+                .flex()
+                .justify_center()
+                .child(inside)
+                .into_any_element()
+        };
+        let results = match &self.finds.results {
+            None => {
+                let spinner = Spinner::new("seeking", 24., style.muted).label("Looking");
+                return middle(spinner.into_any_element());
+            }
+            Some(Err(why)) => {
+                let again = self.button(
+                    "seek-again",
+                    Button::new("seek-again").label("Try again"),
+                    style,
+                    cx,
+                    |launcher, _, cx| {
+                        (launcher.finds.asked, launcher.finds.results) = (None, None);
+                        launcher.seek(false, cx);
+                    },
+                );
+                return StatusPage::new("not-found", "Modrinth can’t be reached")
+                    .icon("cloud")
+                    .description(why.clone())
+                    .narrow(phone)
+                    .build(style)
+                    .child(again)
+                    .into_any_element();
+            }
+            Some(Ok(results)) => results,
+        };
+        let hits = &results.found.hits;
+        if hits.is_empty() && results.others.is_empty() {
+            return StatusPage::new("nothing-found", "Nothing found")
+                .icon("system-search")
+                .narrow(phone)
+                .build(style)
+                .into_any_element();
+        }
+        let across = match phone {
+            true => 1.,
+            false => ((width + GAP) / (TILE + GAP)).floor().max(1.),
+        };
+        let wide = ((width - GAP * (across - 1.)) / across).floor();
+        let tiles = hits
+            .iter()
+            .map(|hit| self.tile(of, hit, wide, phone, style, cx));
+        let more = (hits.len() < results.found.total && hits.len() >= PAGE).then(|| {
+            let button = Button::new("show-more")
+                .label("Show more")
+                .busy(self.finds.more);
+            let button = self.button("show-more", button, style, cx, |launcher, _, _| {
+                let Some(Ok(results)) = &launcher.finds.results else {
+                    return;
+                };
+                let skip = results.found.hits.len();
+                if let Some(asked) = launcher
+                    .finds
+                    .asked
+                    .clone()
+                    .filter(|_| !launcher.finds.more)
+                {
+                    launcher.finds.more = true;
+                    launcher.ask(Ask::Search(Search { skip, ..asked }));
+                }
+            });
+            div().flex().justify_center().pt(px(space::M)).child(button)
+        });
+        let others = of.filter(|_| !results.others.is_empty()).map(|one| {
+            let rows = results.others.iter().map(|hit| {
+                let page = Page::Project(Some(one.id.clone()), hit.id.clone());
+                let open = Self::act(cx, move |launcher, window, _| {
+                    launcher.go(page.clone(), window);
+                });
+                ActionRow::new(hit.title.clone())
+                    .id(format!("other-{}", hit.id))
+                    .subtitle(self.why_not(one, hit.versions.as_slice(), &hit.categories))
+                    .prefix(self.badge(hit.icon_url.as_deref(), "package", 32., style))
+                    .on_click(move |_, window, cx| open(window, cx))
+                    .build(style)
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::M))
+                .mt(px(space::L))
+                .child(bold_title("wont-work", "Won’t work here"))
+                .child(PreferencesGroup::new().rows(rows).build(style))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(div().flex().flex_wrap().gap(px(GAP)).children(tiles))
+            .children(more)
+            .children(others)
+            .into_any_element()
+    }
+
+    /// Why something for `versions` and `loaders` won't work in `one`.
+    fn why_not(&self, one: &Installation, versions: &[String], loaders: &[String]) -> String {
+        if !versions.contains(&one.version) {
+            let known: &[String] = match &self.versions {
+                super::Versions::Known(all) => all,
+                _ => &[],
+            };
+            // The newest is first.
+            let at = |version: &String| known.iter().position(|one| one == version);
+            let here = at(&one.version);
+            let newest = versions.iter().filter_map(at).min();
+            return match (here, newest) {
+                (Some(here), Some(newest)) if newest < here => {
+                    let oldest = versions.iter().filter_map(at).filter(|at| *at < here).max();
+                    let oldest = oldest.and_then(|at| known.get(at));
+                    match oldest {
+                        Some(oldest) => format!("Needs version {oldest} or newer"),
+                        None => "Needs another version".to_owned(),
+                    }
+                }
+                _ => format!("Not ready for {} yet", one.version),
+            };
+        }
+        let kinds = Kind::ALL
+            .into_iter()
+            .filter(|kind| loaders.iter().any(|loader| loader == kind.id()));
+        let kinds: Vec<&str> = kinds.map(Kind::name).collect();
+        match kinds.is_empty() {
+            true => "Needs another mod loader".to_owned(),
+            false => format!("Needs {}", kinds.join(" or ")),
+        }
+    }
+
+    /// Its picture, small, or a symbol.
+    fn badge(&self, url: Option<&str>, symbol: &'static str, size: f32, style: &Style) -> Div {
+        let view = url.and_then(|url| self.pictures.get(url)?.as_ref());
+        // nothing-custom: block, a mod's own picture.
+        let badge = div().size(px(size)).flex_none().rounded(px(size / 5.));
+        match view {
+            Some(view) => badge.child(
+                img(view.front.clone())
+                    .size_full()
+                    .rounded(px(size / 5.))
+                    .object_fit(ObjectFit::Cover),
+            ),
+            None => badge
+                .bg(style.hover)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(symbol, size / 2.).text_color(style.muted)),
+        }
+    }
+
+    fn tile(
+        &self,
+        of: Option<&Installation>,
+        hit: &Hit,
+        width: f32,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = of.map(|one| one.id.as_str());
+        let view = hit.icon_url.as_ref();
+        let view = view.and_then(|url| self.pictures.get(url)?.as_ref());
+        let sort = self.finds.sort.unwrap_or(Sort::Mod);
+        self.card_frame(
+            &hit.id,
+            hit.title.clone(),
+            scene(
+                view,
+                "package",
+                0x4a4f5e,
+                if phone { 40. } else { 72. },
+                radius::ROW,
+            ),
+            small(style)
+                .h(text::SECONDARY.line_px() * 2.)
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(hit.description.clone()),
+            Some(self.add_button(id, &hit.id, &hit.title, sort, style, cx)),
+            Page::Project(id.map(str::to_owned), hit.id.clone()),
+            width,
+            phone,
+            style,
+            cx,
+        )
+    }
+
+    /// What puts something in, or how that's going, or that it's there.
+    fn add_button(
+        &self,
+        of: Option<&str>,
+        project: &str,
+        name: &str,
+        sort: Sort,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = format!("add-{project}");
+        if let Some(job) = self.job(of, project) {
+            let number = job.number;
+            if job.failed.is_some() {
+                let button = Button::new(id.clone())
+                    .size(ButtonSize::Small)
+                    .label("Try again");
+                return self
+                    .button(id, button, style, cx, move |launcher, _, cx| {
+                        launcher.again(number, cx);
+                    })
+                    .into_any_element();
+            }
+            return div()
+                .w(px(56.))
+                .child(
+                    ProgressBar::new(job.progress.fraction())
+                        .id(ElementId::Name(id.into()))
+                        .label(format!("Adding {name}"))
+                        .glide(ElementId::Name(format!("adding-{project}").into()))
+                        .build(style),
+                )
+                .into_any_element();
+        }
+        if of.is_some_and(|of| self.has(of, project).is_some()) {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .text_size(text::SECONDARY.px())
+                .text_color(style.muted)
+                .child(icon("object-select", 14.))
+                .child("Added")
+                .into_any_element();
+        }
+        let button = Button::new(id.clone()).size(ButtonSize::Small).label("Add");
+        let spoken = format!("Add {name}");
+        let (of, project, name) = (of.map(str::to_owned), project.to_owned(), name.to_owned());
+        self.button(id, button, style, cx, move |launcher, _, cx| {
+            let Some(id) = &of else {
+                launcher.begin_pack(project.clone(), name.clone(), cx);
+                return;
+            };
+            let Some(one) = launcher.one(id).cloned() else {
+                return;
+            };
+            if launcher.plays(id) {
+                launcher.say(format!("Close {} first", one.name), cx);
+                return;
+            }
+            let task = Task::Add {
+                project: project.clone(),
+                sort,
+                anyway: false,
+            };
+            launcher.begin(&one, name.clone(), task, cx);
+        })
+        .aria_label(spoken)
+        .into_any_element()
+    }
+
+    fn pick_mod(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(one) = self.one(id).cloned() else {
+            return;
+        };
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn_in(window, async move |launcher, cx| {
+            let chosen = chosen.await;
+            let _ = launcher.update(cx, |launcher, cx| match chosen {
+                Ok(Ok(Some(files))) => {
+                    let files: Vec<PathBuf> = files;
+                    for file in files {
+                        launcher.alter(&one, Change::AddFile(file));
+                    }
+                    // Modrinth may know them.
+                    launcher.look_for_newer(&one.id);
+                }
+                Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    // ---- those there are
+
+    /// An installation's mods, texture packs and shaders, on its page.
+    pub(super) fn mods_pane(
+        &self,
+        one: &Installation,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> Div {
+        let holds = self.holds_of(&one.id);
+        let id = one.id.clone();
+        let add = self.button(
+            "add-mods",
+            Button::new("add-mods")
+                .size(ButtonSize::Small)
+                .icon("list-add")
+                .label("Add mods"),
+            style,
+            cx,
+            move |launcher, window, cx| launcher.browse(Some(id.clone()), window, cx),
+        );
+        let (mods, looks): (Vec<&Added>, Vec<&Added>) =
+            holds.mods.iter().partition(|added| added.sort == Sort::Mod);
+        let (packed, own): (Vec<&Added>, Vec<&Added>) =
+            mods.iter().copied().partition(|added| added.packed);
+        let group = |these: &[&Added]| {
+            let rows = these
+                .iter()
+                .map(|added| self.mod_row(one, added, style, cx));
+            PreferencesGroup::new()
+                .rows(rows.collect::<Vec<_>>())
+                .build(style)
+        };
+        let named = |words: String| {
+            div()
+                .text_size(text::SECONDARY.px())
+                .text_color(style.muted)
+                .child(words)
+        };
+        let mut pane = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .children(self.mods_news(one, phone, style, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(bold_title("mods", "Mods"))
+                    .child(add),
+            );
+        if mods.is_empty() {
+            pane = pane.child(
+                div()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(style.muted)
+                    .child("No mods yet"),
+            );
+        }
+        if let Some(pack) = one.pack.as_ref().filter(|_| !packed.is_empty()) {
+            pane = pane
+                .child(named(format!("From {} {}", pack.name, pack.number)))
+                .child(group(&packed));
+            if !own.is_empty() {
+                pane = pane.child(named("Added by you".to_owned()));
+            }
+        }
+        if !own.is_empty() {
+            pane = pane.child(group(&own));
+        }
+        if !looks.is_empty() {
+            pane = pane
+                .child(div().h(px(space::S)))
+                .child(bold_title("looks", "Texture packs and shaders"))
+                .child(group(&looks));
+        }
+        pane
+    }
+
+    /// The one thing there is to say about them: something newer, or the way
+    /// back from the last change.
+    fn mods_news(
+        &self,
+        one: &Installation,
+        phone: bool,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let banner = |title: String, icon: &'static str| {
+            Banner::new("mods-news", title)
+                .kind(BannerKind::Info)
+                .icon(icon)
+                .narrow(phone)
+                .inset(0.)
+                .palette(style)
+                .focus_ring(&self.ring)
+        };
+        let tasks = self.jobs.iter().find(|job| {
+            job.of.as_ref() == Some(&one.id)
+                && job.failed.is_none()
+                && job.project.is_none()
+                && job.task.is_some()
+        });
+        if let Some(job) = tasks {
+            let bar = ProgressBar::new(job.progress.fraction())
+                .id("changing")
+                .label(job.name.clone())
+                .glide("changing-mods")
+                .build(style);
+            let row = ActionRow::new(job.name.clone())
+                .suffix(div().w(px(if phone { 90. } else { 200. })).child(bar))
+                .build(style);
+            return Some(
+                PreferencesGroup::new()
+                    .row(row)
+                    .build(style)
+                    .into_any_element(),
+            );
+        }
+        let run = |name: &'static str, task: Task| {
+            let one = one.clone();
+            let act = Self::act(cx, move |launcher, _, cx| {
+                if launcher.plays(&one.id) {
+                    launcher.say(format!("Close {} first", one.name), cx);
+                } else {
+                    launcher.begin(&one, name.to_owned(), task.clone(), cx);
+                }
+            });
+            move |_: &skaera::ClickEvent, window: &mut Window, cx: &mut skaera::App| act(window, cx)
+        };
+        let newer = self.newer.get(&one.id).and_then(Option::as_ref);
+        if let (Some(number), Some(pack)) = (newer.and_then(|new| new.pack.as_ref()), &one.pack) {
+            return Some(
+                banner(format!("{} {number} is ready", pack.name), "view-refresh")
+                    .primary_button("Update", run("Updating the pack", Task::UpdatePack))
+                    .into_any_element(),
+            );
+        }
+        match newer.map_or(0, |new| new.mods.ready.len()) {
+            0 => {}
+            count => {
+                let words = match count {
+                    1 => "1 update ready".to_owned(),
+                    _ => format!("{count} updates ready"),
+                };
+                return Some(
+                    banner(words, "view-refresh")
+                        .primary_button("Update", run("Updating mods", Task::Update))
+                        .into_any_element(),
+                );
+            }
+        }
+        let before = self.holds_of(&one.id).before.as_ref()?;
+        let of = one.clone();
+        let keep = Self::act(cx, move |launcher, _, _| launcher.alter(&of, Change::Keep));
+        Some(
+            banner(before.why.clone(), "history")
+                .button("Go back", run("Going back", Task::GoBack))
+                .on_dismiss(move |_, window, cx| keep(window, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// What there is to say of one: why it won't work, or what needs it.
+    fn mod_words(&self, one: &Installation, added: &Added) -> (Option<String>, bool) {
+        let all = &self.holds_of(&one.id).mods;
+        if let Some(from) = added.from.as_ref().filter(|_| added.on) {
+            let clash = all
+                .iter()
+                .find(|other| other.on && other.file != added.file && added.clashes(other));
+            if let Some(clash) = clash {
+                return (Some(format!("Clashes with {}", clash.name)), true);
+            }
+            let runs = one.loader.as_ref().map(|loader| loader.kind.runs());
+            let loads = from
+                .loaders
+                .iter()
+                .any(|name| runs.is_some_and(|runs| runs.contains(&name.as_str())));
+            let fits = from.games.contains(&one.version);
+            if !fits || (added.sort == Sort::Mod && !loads) {
+                return (Some(self.why_not(one, &from.games, &from.loaders)), true);
+            }
+            let lacks = frogspawn_core::mods::lacking(all);
+            if let Some((_, project)) = lacks.iter().find(|(needing, _)| *needing == added) {
+                let named = all.iter().find(|one| one.project() == Some(*project));
+                let words = named.map_or("Needs a mod that isn’t here".to_owned(), |one| {
+                    format!("Needs {}, which is off", one.name)
+                });
+                return (Some(words), true);
+            }
+        }
+        let needed = needed_by(all, added);
+        if !needed.is_empty() {
+            return (Some(needs_words(&needed)), false);
+        }
+        let newer = self.newer.get(&one.id).and_then(Option::as_ref);
+        if let Some(Newer { mods, .. }) = newer {
+            if mods.ready.iter().any(|(file, _)| *file == added.file) {
+                return (Some("Update ready".to_owned()), false);
+            }
+            if let Some((_, by)) = mods.held.iter().find(|(file, _)| *file == added.file) {
+                let words = format!("Update waiting until {by} works with it");
+                return (Some(words), false);
+            }
+        }
+        (
+            added.from.is_none().then(|| "From a file".to_owned()),
+            false,
+        )
+    }
+
+    fn mod_row(
+        &self,
+        one: &Installation,
+        added: &Added,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let key = key_of(added);
+        let page = Page::Project(Some(one.id.clone()), key.clone());
+        let open = Self::act(cx, move |launcher, window, _| {
+            launcher.go(page.clone(), window);
+        });
+        let (words, wrong) = self.mod_words(one, added);
+        let symbol = match added.sort {
+            Sort::Mod => "package",
+            _ => "image",
+        };
+        let url = added.from.as_ref().and_then(|from| from.icon.as_deref());
+        // One another needs stays with it.
+        let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
+        let free = !self.plays(&one.id) && !self.busy(&one.id);
+        let ends = (!needed && free).then(|| {
+            let (of, file) = (one.clone(), added.file.clone());
+            let id = format!("remove-{key}");
+            let remove = self.button(
+                id.clone(),
+                Button::new(id)
+                    .flat()
+                    .size(ButtonSize::Icon)
+                    .icon("trash")
+                    .label(format!("Remove {}", added.name)),
+                style,
+                cx,
+                move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(file.clone())),
+            );
+            let id = format!("turn-{key}");
+            let (of, file) = (one.clone(), added.file.clone());
+            let launcher = cx.entity().downgrade();
+            let switch = Switch::new(id.clone(), added.on)
+                .label(added.name.clone())
+                .on_toggle(move |on, _, cx| {
+                    let _ = launcher.update(cx, |launcher, cx| {
+                        launcher.turn(&of, &file, *on);
+                        cx.notify();
+                    });
+                })
+                .build(style);
+            let switch = self.ring.control(
+                switch,
+                skaera::ElementId::Name(id.into()),
+                radius::BUTTON,
+                cx,
+            );
+            div()
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .child(remove)
+                .child(switch)
+        });
+        let mut row = ActionRow::new(added.name.clone())
+            .id(format!("mod-{key}"))
+            .prefix(self.badge(url, symbol, 32., style))
+            .on_click(move |_, window, cx| open(window, cx));
+        if let Some(words) = words {
+            row = row.subtitle(words);
+        }
+        if wrong {
+            row = row.subtitle_colour(skaera::widgets::feedback::warning(style));
+        }
+        if let Some(ends) = ends {
+            row = row.suffix(ends);
+        }
+        row.build(style)
+    }
+
+    /// Shown at once, before it's done.
+    fn turn(&mut self, one: &Installation, file: &str, on: bool) {
+        if let Some(holds) = self.holds.get_mut(&one.id) {
+            for added in holds.mods.iter_mut().filter(|added| added.file == file) {
+                added.on = on;
+            }
+        }
+        self.alter(one, Change::Turn(file.to_owned(), on));
+    }
+
+    // ---- one of them
+
+    /// All about one: `key` is its project on Modrinth, or its file.
+    pub(super) fn project_page(
+        &mut self,
+        of: Option<&Installation>,
+        key: &str,
+        room: f32,
+        style: &Style,
+        cx: &mut Context<Self>,
+    ) -> NavigationPage {
+        let (side, width) = page_room(room, 640.);
+        let phone = room < 550.;
+        let there = of.and_then(|one| self.has(&one.id, key)).cloned();
+        let file = key.starts_with("file:");
+        if !file && !self.abouts.contains_key(key) {
+            self.abouts.insert(key.to_owned(), None);
+            self.ask(Ask::About(key.to_owned()));
+        }
+        let about = self.abouts.get(key).and_then(Option::as_ref);
+        let about = about.and_then(|about| about.as_ref().ok()).cloned();
+        let hit = match &self.finds.results {
+            Some(Ok(results)) => {
+                let mut all = results.found.hits.iter().chain(&results.others);
+                all.find(|hit| hit.id == key).cloned()
+            }
+            _ => None,
+        };
+        let name = there
+            .as_ref()
+            .map(|added| added.name.clone())
+            .or(about.as_ref().map(|about| about.project.title.clone()))
+            .or(hit.as_ref().map(|hit| hit.title.clone()))
+            .unwrap_or_default();
+        let words = about
+            .as_ref()
+            .map(|about| about.project.description.clone())
+            .or(hit.as_ref().map(|hit| hit.description.clone()));
+        let parts = self.project_parts(of, key, there.as_ref(), about.as_ref(), style, cx);
+        let failed = matches!(self.abouts.get(key), Some(Some(Err(_))));
+        let pictures = about
+            .as_ref()
+            .map(|about| self.gallery(about, width, phone));
+        let action = self.project_action(of, key, &name, there.as_ref(), about.as_ref(), style, cx);
+        let url = about
+            .as_ref()
+            .and_then(|about| about.project.icon_url.as_deref())
+            .or(hit.as_ref().and_then(|hit| hit.icon_url.as_deref()));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(space::L))
+            .child(self.badge(url, "package", 56., style))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(text::LARGE_TITLE.px())
+                            .line_height(text::LARGE_TITLE.line_px())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name.clone()),
+                    )
+                    .children(words.map(|words| {
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(style.muted)
+                            .child(words)
+                    })),
+            )
+            .children(action);
+        let inside = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XL))
+            .children(pictures.flatten())
+            .child(head)
+            .children(failed.then(|| {
+                div()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(style.muted)
+                    .child("Modrinth can’t be reached, so there’s no more to show.")
+            }))
+            .children(parts);
+        NavigationPage::new(format!("project-{key}"), name)
+            .header(self.back_header("project-header", style, cx))
+            .background(style.main)
+            .scroll(&self.spot_scroll)
+            .content(column("project", &self.spot_scroll, side, width, inside))
+    }
+
+    /// Its first pictures.
+    fn gallery(&self, about: &About, width: f32, phone: bool) -> Option<Div> {
+        let shown: Vec<_> = gallery_of(about)
+            .into_iter()
+            .take(if phone { 1 } else { 2 })
+            .filter_map(|url| self.shots_of_projects.get(&url)?.clone())
+            .collect();
+        if shown.is_empty() {
+            return None;
+        }
+        let count = shown.len() as f32;
+        let wide = (width - GAP * (count - 1.)) / count;
+        let tall = (wide * 9. / 16.).min(260.);
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(GAP))
+                .children(shown.into_iter().map(|path| {
+                    div().w(px(wide)).h(px(tall)).flex_none().child(
+                        img(path)
+                            .size_full()
+                            .rounded(px(radius::ROW))
+                            .object_fit(ObjectFit::Cover),
+                    )
+                })),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project_action(
+        &self,
+        of: Option<&Installation>,
+        key: &str,
+        name: &str,
+        there: Option<&Added>,
+        about: Option<&About>,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if let (Some(one), Some(added)) = (of, there) {
+            let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
+            if needed || self.plays(&one.id) || self.busy(&one.id) {
+                return None;
+            }
+            let (of, file) = (one.clone(), added.file.clone());
+            let button = Button::new("remove-it").label("Remove");
+            let button = self.button(
+                "remove-it",
+                button,
+                style,
+                cx,
+                move |launcher, window, _| {
+                    launcher.back(window);
+                    launcher.alter(&of, Change::RemoveMod(file.clone()));
+                },
+            );
+            return Some(button.into_any_element());
+        }
+        let project = &about?.project;
+        let sort = match project.project_type.as_str() {
+            "resourcepack" => Sort::Textures,
+            "shader" => Sort::Shaders,
+            "modpack" => Sort::Pack,
+            _ => Sort::Mod,
+        };
+        if of.is_some_and(|one| !self.works(one, project, sort)) {
+            return None;
+        }
+        let id = of.map(|one| one.id.as_str());
+        Some(self.add_button(id, key, name, sort, style, cx))
+    }
+
+    fn works(&self, one: &Installation, project: &modrinth::Project, sort: Sort) -> bool {
+        let runs: Vec<&str> = match &one.loader {
+            Some(loader) => loader.kind.runs().to_vec(),
+            None => LOADERS.iter().map(|kind| kind.id()).collect(),
+        };
+        project.game_versions.contains(&one.version)
+            && (sort != Sort::Mod
+                || project
+                    .loaders
+                    .iter()
+                    .any(|loader| runs.contains(&loader.as_str())))
+    }
+
+    fn project_parts(
+        &self,
+        of: Option<&Installation>,
+        key: &str,
+        there: Option<&Added>,
+        about: Option<&About>,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let fact =
+            |title: &'static str, value: String| ActionRow::new(title).value(value).build(style);
+        let mut parts = Vec::new();
+        let mut group = PreferencesGroup::new();
+        if key.starts_with("file:") {
+            group = group.row(fact("Added from", "A file".to_owned()));
+        }
+        if let Some(About { project, maker }) = about {
+            let mod_like = !matches!(project.project_type.as_str(), "resourcepack" | "shader");
+            let sort = if mod_like { Sort::Mod } else { Sort::Textures };
+            if let Some(one) = of
+                && there.is_none()
+                && !self.works(one, project, sort)
+            {
+                let why = self.why_not(one, &project.game_versions, &project.loaders);
+                parts.push(
+                    Banner::new("wont-work-here", format!("Won’t work here. {why}"))
+                        .kind(BannerKind::Warning)
+                        .inset(0.)
+                        .palette(style)
+                        .into_any_element(),
+                );
+            }
+            if let Some(maker) = maker {
+                group = group.row(fact("Made by", maker.clone()));
+            }
+            group = group.row(fact("Downloads", count_words(project.downloads)));
+            let versions = project.game_versions.iter();
+            // Snapshots have letters in their names.
+            let versions: Vec<&String> = versions
+                .filter(|version| {
+                    version
+                        .bytes()
+                        .all(|byte| byte == b'.' || byte.is_ascii_digit())
+                })
+                .collect();
+            if let (Some(first), Some(last)) = (versions.first(), versions.last()) {
+                let words = match first == last {
+                    true => (*first).clone(),
+                    false => format!("{first} to {last}"),
+                };
+                group = group.row(fact("Game versions", words));
+            }
+            if mod_like {
+                let kinds = Kind::ALL.into_iter().filter(|kind| {
+                    let mut loaders = project.loaders.iter();
+                    loaders.any(|loader| loader == kind.id())
+                });
+                let kinds: Vec<&str> = kinds.map(Kind::name).collect();
+                group = group.row(fact("Mod loaders", kinds.join(", ")));
+            }
+        }
+        if let (Some(one), Some(added)) = (of, there) {
+            if let Some(from) = &added.from {
+                group = group.row(fact("Version", from.number.clone()));
+                let all = &self.holds_of(&one.id).mods;
+                let needs = all.iter().filter(|other| {
+                    let project = other.project();
+                    from.needs
+                        .iter()
+                        .any(|(id, _)| Some(id.as_str()) == project)
+                });
+                let needs: Vec<&str> = needs.map(|other| other.name.as_str()).collect();
+                if !needs.is_empty() {
+                    group = group.row(fact("Needs", needs.join(", ")));
+                }
+            }
+        }
+        parts.push(group.build(style).into_any_element());
+        if !key.starts_with("file:") {
+            let page = modrinth::page(key);
+            let row = ActionRow::new("See it on Modrinth")
+                .id("on-modrinth")
+                .suffix(icon("external-link", 16.).text_color(style.muted))
+                .on_click(move |_, _, cx| cx.open_url(&page))
+                .build(style);
+            parts.push(
+                PreferencesGroup::new()
+                    .row(row)
+                    .build(style)
+                    .into_any_element(),
+            );
+        }
+        let _ = cx;
+        parts
+    }
+
+    pub(super) fn heard_about(&mut self, key: String, about: Result<About, String>) {
+        if let Ok(about) = &about {
+            let mut shots = gallery_of(about);
+            shots.truncate(2);
+            shots.retain(|url| !self.shots_of_projects.contains_key(url));
+            for url in &shots {
+                self.shots_of_projects.insert(url.clone(), None);
+            }
+            if !shots.is_empty() {
+                self.ask(Ask::Shots(shots));
+            }
+            self.want_pictures(about.project.icon_url.clone());
+        }
+        self.abouts.insert(key, Some(about));
+    }
+
+    /// Asks which of the two that clash to have.
+    pub(super) fn use_clashing(
+        &mut self,
+        of: &str,
+        project: String,
+        sort: Sort,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(one) = self.one(of).cloned() {
+            let task = Task::Add {
+                project,
+                sort,
+                anyway: true,
+            };
+            self.begin(&one, name, task, cx);
+        }
+    }
+}
+
+/// The addresses of its pictures, the one it's known by first.
+fn gallery_of(about: &About) -> Vec<String> {
+    let all = &about.project.gallery;
+    let (first, rest): (Vec<_>, Vec<_>) = all.iter().partition(|picture| picture.featured);
+    first
+        .into_iter()
+        .chain(rest)
+        .map(|picture| picture.url.clone())
+        .collect()
+}
+
+/// "Iris Shaders needs this", "Iris Shaders and 2 others need this".
+fn needs_words(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => format!("{one} needs this"),
+        [one, two] => format!("{one} and {two} need this"),
+        [one, rest @ ..] => format!("{one} and {} others need this", rest.len()),
+    }
+}
+
+/// "268.9 million", "12,400".
+fn count_words(count: u64) -> String {
+    match count {
+        1_000_000.. => format!("{:.1} million", count as f64 / 1e6),
+        1000.. => format!("{},{:03}", count / 1000, count % 1000),
+        _ => count.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words() {
+        assert_eq!(count_words(268_886_243), "268.9 million");
+        assert_eq!(count_words(12_400), "12,400");
+        assert_eq!(needs_words(&["A"]), "A needs this");
+        assert_eq!(needs_words(&["A", "B", "C"]), "A and 2 others need this");
+    }
+}

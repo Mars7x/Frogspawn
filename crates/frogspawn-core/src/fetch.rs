@@ -1,0 +1,435 @@
+//! Downloading files and checking each one before it's used.
+
+use crate::store::write;
+use crate::{Error, Result};
+use sha1::{Digest, Sha1};
+use sha2::{Sha256, Sha512};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+/// How many files download at once.
+const AT_ONCE: usize = 12;
+/// How many times one is tried.
+const TRIES: u32 = 4;
+/// The most a list or a description may be, in bytes.
+const TEXT_LIMIT: u64 = 32 << 20;
+
+/// How a file is known to be the right one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Check {
+    Sha1(String),
+    Sha256(String),
+    Sha512(String),
+    /// The SHA-1 is beside it, as Maven Central keeps them.
+    Beside,
+}
+
+/// A file that's needed, and where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub url: String,
+    pub path: PathBuf,
+    pub check: Check,
+    /// In bytes, where it's known beforehand.
+    pub size: Option<u64>,
+}
+
+impl File {
+    /// Whether it's already here. What's written was checked first, so its
+    /// size is enough to tell.
+    pub fn is_here(&self) -> bool {
+        std::fs::metadata(&self.path)
+            .is_ok_and(|found| self.size.is_none_or(|size| found.len() == size))
+    }
+}
+
+/// How far the downloads have got, shared with the window.
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub done: AtomicU64,
+    pub total: AtomicU64,
+    pub stop: AtomicBool,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f32 {
+        let total = self.total.load(Ordering::Relaxed).max(1);
+        (self.done.load(Ordering::Relaxed) as f64 / total as f64).min(1.) as f32
+    }
+
+    pub fn check(&self) -> Result<()> {
+        match self.stop.load(Ordering::Relaxed) {
+            true => Err(Error::Stopped),
+            false => Ok(()),
+        }
+    }
+}
+
+pub struct Fetcher {
+    agent: ureq::Agent,
+    /// Only for tests, which have a server on this computer.
+    plain: bool,
+}
+
+impl Default for Fetcher {
+    fn default() -> Self {
+        Fetcher::new(false)
+    }
+}
+
+impl Fetcher {
+    fn new(plain: bool) -> Fetcher {
+        let agent = ureq::Agent::config_builder()
+            .https_only(!plain)
+            .user_agent(concat!("Frogspawn/", env!("CARGO_PKG_VERSION")))
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .max_idle_connections_per_host(AT_ONCE)
+            .build()
+            .into();
+        Fetcher { agent, plain }
+    }
+
+    /// For tests: plain connections allowed.
+    #[cfg(test)]
+    pub fn plain() -> Fetcher {
+        Fetcher::new(true)
+    }
+
+    fn open(&self, url: &str) -> Result<ureq::BodyReader<'static>> {
+        if !self.plain && !trusted(url) {
+            return Err(Error::Unknown(format!("the address {url}")));
+        }
+        let response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|error| failed(url, error))?;
+        Ok(response.into_body().into_reader())
+    }
+
+    /// Something short, such as a list.
+    pub fn text(&self, url: &str) -> Result<Vec<u8>> {
+        retry(|| {
+            let mut bytes = Vec::new();
+            self.open(url)?
+                .take(TEXT_LIMIT)
+                .read_to_end(&mut bytes)
+                .map_err(|_| Error::Offline)?;
+            Ok(bytes)
+        })
+    }
+
+    /// Something short, asked for with `question`, which is JSON.
+    pub fn ask(&self, url: &str, question: &[u8]) -> Result<Vec<u8>> {
+        if !self.plain && !trusted(url) {
+            return Err(Error::Unknown(format!("the address {url}")));
+        }
+        retry(|| {
+            let request = self.agent.post(url).content_type("application/json");
+            let response = request.send(question).map_err(|error| failed(url, error))?;
+            let mut bytes = Vec::new();
+            response
+                .into_body()
+                .into_reader()
+                .take(TEXT_LIMIT)
+                .read_to_end(&mut bytes)
+                .map_err(|_| Error::Offline)?;
+            Ok(bytes)
+        })
+    }
+
+    /// Something short with a known SHA-1, kept at `path` once it's here.
+    pub fn kept(&self, url: &str, sha1: &str, path: &Path) -> Result<Vec<u8>> {
+        if let Ok(bytes) = std::fs::read(path)
+            && hex(&Sha1::digest(&bytes)) == sha1
+        {
+            return Ok(bytes);
+        }
+        let bytes = self.text(url)?;
+        if hex(&Sha1::digest(&bytes)) != sha1 {
+            return Err(Error::Damaged(url.to_owned()));
+        }
+        write(path, &bytes)?;
+        Ok(bytes)
+    }
+
+    /// Downloads those of `files` that aren't here, several at once.
+    pub fn all(&self, files: &[File], progress: &Progress) -> Result<()> {
+        let missing: Vec<&File> = files.iter().filter(|file| !file.is_here()).collect();
+        let bytes = missing.iter().filter_map(|file| file.size).sum();
+        progress.total.fetch_add(bytes, Ordering::Relaxed);
+        let queue = Mutex::new(missing.into_iter());
+        let failed: Mutex<Option<Error>> = Mutex::new(None);
+        let next = || queue.lock().ok().and_then(|mut queue| queue.next());
+        std::thread::scope(|scope| {
+            for _ in 0..AT_ONCE {
+                scope.spawn(|| {
+                    while let Some(file) = next() {
+                        if let Err(error) = self.one(file, progress) {
+                            // The rest is left: one that's missing is enough
+                            // to not start.
+                            while next().is_some() {}
+                            if let Ok(mut failed) = failed.lock() {
+                                failed.get_or_insert(error);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        match failed.into_inner() {
+            Ok(Some(error)) => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Downloads one file, checks it and puts it in its place.
+    pub fn one(&self, file: &File, progress: &Progress) -> Result<()> {
+        retry(|| {
+            let mut counted = 0;
+            let result = self.attempt(file, progress, &mut counted);
+            if result.is_err() {
+                progress.done.fetch_sub(counted, Ordering::Relaxed);
+            }
+            result
+        })
+    }
+
+    fn attempt(&self, file: &File, progress: &Progress, counted: &mut u64) -> Result<()> {
+        progress.check()?;
+        let check = match &file.check {
+            Check::Beside => {
+                let beside = self.text(&format!("{}.sha1", file.url))?;
+                let beside = String::from_utf8_lossy(&beside);
+                Check::Sha1(beside.split_whitespace().next().unwrap_or("").to_owned())
+            }
+            known => known.clone(),
+        };
+        let folder = file.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(folder)?;
+        let mut kept = tempfile::NamedTempFile::new_in(folder)?;
+        let mut from = self.open(&file.url)?;
+        let (mut sha1, mut sha256) = (Sha1::new(), Sha256::new());
+        let mut sha512 = Sha512::new();
+        let mut buffer = vec![0; 64 << 10];
+        loop {
+            progress.check()?;
+            let read = from.read(&mut buffer).map_err(|_| Error::Offline)?;
+            if read == 0 {
+                break;
+            }
+            let part = &buffer[..read];
+            match check {
+                Check::Sha256(_) => sha256.update(part),
+                Check::Sha512(_) => sha512.update(part),
+                _ => sha1.update(part),
+            }
+            kept.write_all(part)?;
+            if file.size.is_some() {
+                *counted += read as u64;
+                progress.done.fetch_add(read as u64, Ordering::Relaxed);
+            }
+        }
+        let right = match &check {
+            Check::Sha256(wanted) => hex(&sha256.finalize()) == *wanted,
+            Check::Sha512(wanted) => hex(&sha512.finalize()) == *wanted,
+            Check::Sha1(wanted) => hex(&sha1.finalize()) == *wanted,
+            Check::Beside => false,
+        };
+        if !right {
+            return Err(Error::Damaged(file.url.clone()));
+        }
+        kept.persist(&file.path).map_err(|error| error.error)?;
+        Ok(())
+    }
+}
+
+fn failed(url: &str, error: ureq::Error) -> Error {
+    match error {
+        ureq::Error::StatusCode(code) => Error::Server(code),
+        other => {
+            log::info!("{url}: {other}");
+            Error::Offline
+        }
+    }
+}
+
+/// Whether `url` is one of the few places game files come from.
+fn trusted(url: &str) -> bool {
+    let Some(host) = url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+    else {
+        return false;
+    };
+    let plain = host
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte));
+    plain
+        && (host.ends_with(".mojang.com")
+            || host.ends_with(".minecraft.net")
+            || ALSO.contains(&host))
+}
+
+/// Beside Mojang's: Java, libraries, the loaders, and Modrinth with the
+/// places its packs may take files from.
+const ALSO: [&str; 13] = [
+    "discovery.minecraftservices.com",
+    "repo1.maven.org",
+    "api.adoptium.net",
+    "github.com",
+    "meta.fabricmc.net",
+    "maven.fabricmc.net",
+    "meta.quiltmc.org",
+    "maven.quiltmc.org",
+    "maven.neoforged.net",
+    "api.modrinth.com",
+    "cdn.modrinth.com",
+    "raw.githubusercontent.com",
+    "gitlab.com",
+];
+
+/// Tries again, after a moment, what may only have been a hiccup.
+fn retry<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut tried = 1;
+    loop {
+        match attempt() {
+            Err(Error::Offline | Error::Damaged(_) | Error::Server(429 | 500..))
+                if tried < TRIES =>
+            {
+                std::thread::sleep(Duration::from_millis(300 << tried));
+                tried += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    /// A server that answers each path with what `answer` says.
+    fn serve(answer: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let first = lines.next().unwrap().unwrap();
+                while lines
+                    .next()
+                    .is_some_and(|line| line.is_ok_and(|line| !line.is_empty()))
+                {}
+                let (status, body) = match answer(first.split(' ').nth(1).unwrap()) {
+                    Some(body) => ("200 OK", body),
+                    None => ("404 Not Found", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        address
+    }
+
+    fn file(url: String, path: PathBuf, check: Check, size: Option<u64>) -> File {
+        File {
+            url,
+            path,
+            check,
+            size,
+        }
+    }
+
+    #[test]
+    fn downloads_and_checks() {
+        let folder = tempfile::tempdir().unwrap();
+        let sum = hex(&Sha1::digest(b"hello"));
+        let beside = sum.clone();
+        let server = serve(move |path| match path {
+            "/a" | "/b" => Some(b"hello".to_vec()),
+            "/b.sha1" => Some(format!("{beside}  b\n").into_bytes()),
+            _ => None,
+        });
+        let files = [
+            file(
+                format!("{server}/a"),
+                folder.path().join("x/a"),
+                Check::Sha1(sum),
+                Some(5),
+            ),
+            file(
+                format!("{server}/b"),
+                folder.path().join("b"),
+                Check::Beside,
+                None,
+            ),
+        ];
+        let progress = Progress::default();
+        Fetcher::plain().all(&files, &progress).unwrap();
+        assert!(files.iter().all(File::is_here));
+        assert_eq!(progress.fraction(), 1.);
+        assert_eq!(std::fs::read(folder.path().join("x/a")).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn a_wrong_file_is_never_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let server = serve(|_| Some(b"something else".to_vec()));
+        let wrong = file(
+            format!("{server}/a"),
+            folder.path().join("a"),
+            Check::Sha1(hex(&Sha1::digest(b"hello"))),
+            Some(5),
+        );
+        let progress = Progress::default();
+        let mut counted = 0;
+        let result = Fetcher::plain().attempt(&wrong, &progress, &mut counted);
+        assert!(matches!(result, Err(Error::Damaged(_))));
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_missing_file_says_so() {
+        let folder = tempfile::tempdir().unwrap();
+        let server = serve(|_| None);
+        let gone = file(
+            format!("{server}/a"),
+            folder.path().join("a"),
+            Check::Beside,
+            None,
+        );
+        let result = Fetcher::plain().all(&[gone], &Progress::default());
+        assert!(matches!(result, Err(Error::Server(404))));
+    }
+
+    #[test]
+    fn only_known_places_are_trusted() {
+        assert!(trusted("https://piston-meta.mojang.com/mc"));
+        assert!(trusted("https://repo1.maven.org/maven2/a.jar"));
+        for bad in [
+            "http://piston-meta.mojang.com/mc",
+            "https://mojang.com.example.org/",
+            "https://evilmojang.com/",
+            "https://repo1.maven.org@example.org/",
+            "https://example.org?x.mojang.com/",
+        ] {
+            assert!(!trusted(bad), "{bad}");
+        }
+    }
+}

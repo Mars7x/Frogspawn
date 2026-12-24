@@ -1,0 +1,355 @@
+//! What each installation holds, its worlds and servers, with a picture of
+//! each; and the changes made to them, away from the window.
+
+use crate::blocks::free;
+use crate::settings::Account;
+use frogspawn_core::installation::{self, Installation};
+use frogspawn_core::mods::{self, Added, Before, Removed};
+use frogspawn_core::nbt::Value;
+use frogspawn_core::prepare::opens_worlds;
+use frogspawn_core::skins::Kind;
+use frogspawn_core::store::{Store, write};
+use frogspawn_core::worlds::{self, Backup, Mode, Server, World};
+use frogspawn_core::{Error, Result};
+use image::imageops::FilterType;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+/// The small square picture the game makes of a world, or a server sends, and
+/// the same spread out soft to stand behind it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct View {
+    pub front: PathBuf,
+    pub back: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldWorld {
+    pub world: World,
+    pub backups: Vec<Backup>,
+    pub view: Option<View>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldServer {
+    pub server: Server,
+    pub view: Option<View>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    /// Whether its version can open a world as it starts.
+    pub opens: bool,
+    pub worlds: Vec<HeldWorld>,
+    pub servers: Vec<HeldServer>,
+    /// Its mods, texture packs and shaders.
+    pub mods: Vec<Added>,
+    /// How it was before the last change to those.
+    pub before: Option<Before>,
+}
+
+/// By the installation's id.
+pub type AllHolds = HashMap<String, Holds>;
+
+pub enum Change {
+    NewWorld(String, Mode),
+    AddWorld(PathBuf),
+    DeleteWorld(String),
+    BackUp(String),
+    GoBack(String, Backup),
+    Move(String, Installation),
+    SaveAs(String, PathBuf),
+    AddServer(Server),
+    RemoveServer(Server),
+    AddFile(PathBuf),
+    Turn(String, bool),
+    RemoveMod(String),
+    /// The last change to its mods stays: no more way back.
+    Keep,
+    /// The game has closed: what was played since then is backed up.
+    Played(u64),
+    Undo(Undo),
+}
+
+/// How to take back what was deleted.
+#[derive(Clone, Debug)]
+pub enum Undo {
+    /// The accounts there were, and which of them was used.
+    Accounts(Vec<Account>, usize),
+    /// A skin or a cape, and who wore what.
+    Look(Kind, Vec<u8>, Vec<Account>, usize),
+    Installation(Installation, PathBuf),
+    World(Installation, String, PathBuf),
+    /// The list of servers as it was.
+    Servers(Installation, Value),
+    Mods(Installation, Removed),
+}
+
+/// What there is to say about a change.
+pub enum Done {
+    Quietly,
+    Say(String),
+    Deleted(String, Undo),
+}
+
+/// One at a time: two changes to a world would trip over each other.
+static CHANGES: Mutex<()> = Mutex::new(());
+
+pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) -> Result<Done> {
+    let _alone = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
+    match change {
+        Change::NewWorld(name, mode) => {
+            worlds::create(store, one, &name, mode, seed(&name))?;
+        }
+        Change::AddWorld(file) => {
+            worlds::add_file(store, one, &file)?;
+        }
+        Change::DeleteWorld(world) => {
+            let name = name_of(store, one, &world);
+            let place = worlds::delete(store, one, &world)?;
+            let undo = Undo::World(one.clone(), world, place);
+            return Ok(Done::Deleted(format!("“{name}” deleted"), undo));
+        }
+        Change::BackUp(world) => {
+            worlds::back_up(store, one, &world, "Made by you", keep)?;
+        }
+        Change::GoBack(world, backup) => {
+            worlds::go_back(store, one, &world, &backup, keep)?;
+        }
+        Change::Move(world, other) => {
+            let name = name_of(store, one, &world);
+            worlds::move_to(store, one, &world, &other, keep)?;
+            return Ok(Done::Say(format!("“{name}” moved to “{}”", other.name)));
+        }
+        Change::SaveAs(world, file) => {
+            worlds::save_as(store, one, &world, &file)?;
+            return Ok(Done::Say("Saved".to_owned()));
+        }
+        Change::AddServer(server) => worlds::add_server(store, one, &server)?,
+        Change::RemoveServer(server) => {
+            let was = worlds::remove_server(store, one, &server.address)?;
+            let undo = Undo::Servers(one.clone(), was);
+            return Ok(Done::Deleted(format!("“{}” removed", server.name), undo));
+        }
+        Change::AddFile(file) => mods::add_file(store, one, &file)?,
+        Change::Turn(file, on) => mods::turn(store, one, &file, on)?,
+        Change::RemoveMod(file) => {
+            let all = mods::list(store, one);
+            let named = all.into_iter().find(|added| added.file == file);
+            let name = named.map_or(file.clone(), |added| added.name);
+            let removed = mods::remove(store, one, &file)?;
+            let undo = Undo::Mods(one.clone(), removed);
+            return Ok(Done::Deleted(format!("{name} removed"), undo));
+        }
+        Change::Keep => mods::keep(store, one)?,
+        Change::Played(since) => {
+            let played = worlds::list(store, one)
+                .into_iter()
+                .filter(|world| !world.fresh && world.played >= since);
+            let mut count = 0;
+            for world in played {
+                worlds::back_up(store, one, &world.folder, "After playing", keep)?;
+                count += 1;
+            }
+            return Ok(match count {
+                0 => Done::Quietly,
+                1 => Done::Say("Your world is backed up".to_owned()),
+                _ => Done::Say("Your worlds are backed up".to_owned()),
+            });
+        }
+        Change::Undo(Undo::Installation(one, place)) => {
+            installation::undelete(store, &one, &place)?;
+        }
+        Change::Undo(Undo::World(one, world, place)) => {
+            worlds::undelete(store, &one, &world, &place)?;
+        }
+        // Those are the window's own.
+        Change::Undo(Undo::Accounts(..) | Undo::Look(..)) => {}
+        Change::Undo(Undo::Mods(one, removed)) => mods::put_back(store, &one, &removed)?,
+        Change::Undo(Undo::Servers(one, was)) => worlds::put_servers(store, &one, &was)?,
+    }
+    Ok(Done::Quietly)
+}
+
+fn name_of(store: &Store, one: &Installation, folder: &str) -> String {
+    let all = worlds::list(store, one);
+    let world = all.into_iter().find(|world| world.folder == folder);
+    world.map_or_else(|| folder.to_owned(), |world| world.name)
+}
+
+/// Any number will do, as long as it's another each time.
+fn seed(name: &str) -> i64 {
+    let mut hasher = DefaultHasher::new();
+    (name, std::time::SystemTime::now(), std::process::id()).hash(&mut hasher);
+    hasher.finish().cast_signed()
+}
+
+/// An installation for a world or server that's to have a new one: its name
+/// and block are free, and its version is the newest.
+pub fn new_for(store: &Store, all: &[Installation], version: &str) -> Result<Installation> {
+    let name = installation::free_name("Minecraft", all);
+    installation::create(store, &name, free(all), version)
+}
+
+/// What `one` holds now.
+pub fn look(store: &Store, one: &Installation) -> Holds {
+    let views = store.previews().join(&one.id).join("views");
+    let view = |png: Vec<u8>| {
+        view(&png, &views)
+            .inspect_err(|error| log::warn!("A picture isn’t shown: {error}"))
+            .ok()
+    };
+    let worlds = worlds::list(store, one).into_iter().map(|world| HeldWorld {
+        backups: worlds::backups(store, one, &world.folder),
+        view: world
+            .picture
+            .as_ref()
+            .and_then(|path| worlds::contents(path).ok())
+            .and_then(view),
+        world,
+    });
+    let worlds = worlds.collect();
+    let servers = worlds::servers(store, one).into_iter();
+    let servers = servers.map(|server| HeldServer {
+        view: server.picture.clone().and_then(view),
+        server,
+    });
+    Holds {
+        opens: opens_worlds(store, &one.version),
+        worlds,
+        servers: servers.collect(),
+        mods: mods::list(store, one),
+        before: mods::before(store, one),
+    }
+}
+
+/// Makes both pictures of a small PNG, once for each there is.
+fn view(png: &[u8], folder: &std::path::Path) -> Result<View> {
+    view_of(png, Some(image::ImageFormat::Png), folder)
+}
+
+/// The same of a picture of any kind, as Modrinth has them.
+pub fn view_of(
+    bytes: &[u8],
+    format: Option<image::ImageFormat>,
+    folder: &std::path::Path,
+) -> Result<View> {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let name = format!("{:016x}", hasher.finish());
+    let view = View {
+        front: folder.join(format!("{name}.png")),
+        back: folder.join(format!("{name}-back.jpg")),
+    };
+    if view.front.exists() && view.back.exists() {
+        return Ok(view);
+    }
+    let bad = |error: image::ImageError| Error::Damaged(error.to_string());
+    let bytes = std::io::Cursor::new(bytes);
+    let mut reader = match format {
+        Some(format) => image::ImageReader::with_format(bytes, format),
+        None => image::ImageReader::new(bytes).with_guessed_format()?,
+    };
+    // They're small. One that says it's far more isn't read.
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    reader.limits(limits);
+    let picture = reader.decode().map_err(bad)?;
+    // Down to a few dots, then softly up: a blur that costs next to nothing.
+    let soft = picture
+        .resize_to_fill(16, 9, FilterType::Triangle)
+        .resize_exact(640, 360, FilterType::CatmullRom)
+        .blur(14.);
+    let mut back = Vec::new();
+    soft.into_rgb8()
+        .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut back, 85,
+        ))
+        .map_err(bad)?;
+    write(&view.back, &back)?;
+    // Drawn from here on as a small PNG, whatever it came as.
+    let mut front = std::io::Cursor::new(Vec::new());
+    let small = match picture.width().max(picture.height()) {
+        0..=128 => picture,
+        _ => picture.resize(128, 128, FilterType::CatmullRom),
+    };
+    small
+        .into_rgba8()
+        .write_to(&mut front, image::ImageFormat::Png)
+        .map_err(bad)?;
+    write(&view.front, front.get_ref())?;
+    Ok(view)
+}
+
+/// A large picture as a file of its own, at most 960 across.
+pub fn shot_of(bytes: &[u8], folder: &std::path::Path) -> Result<PathBuf> {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let path = folder.join(format!("{:016x}-large.jpg", hasher.finish()));
+    if path.exists() {
+        return Ok(path);
+    }
+    let bad = |error: image::ImageError| Error::Damaged(error.to_string());
+    let bytes = std::io::Cursor::new(bytes);
+    let mut reader = image::ImageReader::new(bytes).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    reader.limits(limits);
+    let picture = reader.decode().map_err(bad)?;
+    let picture = match picture.width() {
+        0..=960 => picture,
+        _ => picture.resize(960, 960, FilterType::Triangle),
+    };
+    let mut small = Vec::new();
+    picture
+        .into_rgb8()
+        .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut small, 85,
+        ))
+        .map_err(bad)?;
+    write(&path, &small)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_world_deleted_and_back_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "One", "hill", "1.20.1").unwrap();
+        let new = Change::NewWorld("Lake".into(), Mode::Creative);
+        change(&store, &one, new, 5).unwrap();
+        change(&store, &one, Change::BackUp("Lake".into()), 5).unwrap();
+        let held = look(&store, &one);
+        assert_eq!(held.worlds[0].backups.len(), 1);
+        let gone = change(&store, &one, Change::DeleteWorld("Lake".into()), 5).unwrap();
+        let Done::Deleted(words, undo) = gone else {
+            panic!("no way back");
+        };
+        assert_eq!(words, "“Lake” deleted");
+        assert!(look(&store, &one).worlds.is_empty());
+        change(&store, &one, Change::Undo(undo), 5).unwrap();
+        assert_eq!(look(&store, &one), held);
+        // One never played isn't backed up after playing.
+        let done = change(&store, &one, Change::Played(0), 5).unwrap();
+        assert!(matches!(done, Done::Quietly));
+    }
+
+    #[test]
+    fn pictures_of_a_world() {
+        let folder = tempfile::tempdir().unwrap();
+        let icon = image::RgbImage::from_pixel(64, 64, image::Rgb([30, 120, 60]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        icon.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let made = view(png.get_ref(), folder.path()).unwrap();
+        assert_eq!(image::image_dimensions(made.back).unwrap(), (640, 360));
+        assert!(view(b"not a picture", folder.path()).is_err());
+    }
+}
