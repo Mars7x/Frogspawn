@@ -4,7 +4,6 @@ use super::home::{clock, day_of, picture};
 use super::worlds::mode_words;
 use super::{Launcher, MODES, Open, Page, Versions};
 use crate::blocks::{BLOCKS, Block};
-use crate::finds::LOADERS;
 use crate::holds::Change;
 use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
@@ -193,8 +192,12 @@ impl Launcher {
                 )
             }
             Open::Edit(_) => form("edit-form", "Name and block", "Save", true)
+                // A sheet is as tall as there's room for, all of it blocks.
+                .when(is_sheet(window), |form| form.content_height(f32::MAX))
                 .child(
                     div()
+                        .flex_1()
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .gap(px(space::L))
@@ -618,7 +621,7 @@ impl Launcher {
             super::Versions::Known(all) => super::newest(all).as_ref() == Some(&one.version),
             _ => false,
         } || is_snapshot(&one.version);
-        let rows = LOADERS.iter().enumerate().map(|(at, kind)| {
+        let rows = Kind::ALL.iter().enumerate().map(|(at, kind)| {
             let ready = match &self.reach {
                 Some(Ok((_, offered))) => offered.has(*kind, &one.version),
                 _ => false,
@@ -636,7 +639,7 @@ impl Launcher {
                 kind.name(),
                 self.kind == *kind,
                 at + 1,
-                LOADERS.len(),
+                Kind::ALL.len(),
             )
             .suffix(muted(words, style))
             .disabled(!ready && now != Some(*kind))
@@ -884,6 +887,7 @@ impl Launcher {
                 },
             )
             .label("Block")
+            .padding(0., 0., dialog::PADDING)
             .mode(SelectionMode::Single)
             .cursor(found.iter().position(|block| block.id == chosen))
             .focus(&self.blocks_focus)
@@ -902,14 +906,23 @@ impl Launcher {
                 });
             })
             .build(style, window, cx);
-            div().h(px(260.)).child(grid)
+            // They scroll on to the dialog's edge, past the room round the rest.
+            let list = div().mb(px(-dialog::PADDING)).child(grid);
+            match is_sheet(window) {
+                true => list.flex_1().min_h_0(),
+                // Half a row says there are more.
+                false => list.h(px(3.5 * (each + BETWEEN))),
+            }
         });
         div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap(px(space::S))
             .child(label("Block"))
-            .child(search)
+            // The field grows into any room there is, and this keeps it off the grid's.
+            .child(div().flex_none().flex().child(search))
             .children(nothing)
             .children(grid)
             .into_any_element()
