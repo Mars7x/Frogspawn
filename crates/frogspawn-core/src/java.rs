@@ -42,7 +42,12 @@ pub fn wanted(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Resul
     let list = fetcher.text(&format!(
         "https://api.adoptium.net/v3/assets/latest/{major}/hotspot\
          ?architecture={arch}&image_type=jre&os=linux&vendor=eclipse"
-    ))?;
+    ));
+    let list = list.map_err(|error| match error {
+        // It's been paused before, over their own safety: said, not got round.
+        Error::Server(_) => Error::NoJava,
+        other => other,
+    })?;
     let releases: Vec<Release> =
         serde_json::from_slice(&list).map_err(|error| Error::Unknown(error.to_string()))?;
     let package = releases
