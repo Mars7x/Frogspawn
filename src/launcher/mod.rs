@@ -53,8 +53,8 @@ use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::style::{radius, text};
 use skaera::widgets::toast::{ToastAction, ToastId};
 use skaera::widgets::{
-    Button, LazyRows, NavigationView, Style, TextInput, TextInputEvent, Toast, ToastOverlay,
-    Toasts, window,
+    Button, LazyRows, NavigationView, ScrollBar, ScrolledWindow, Style, TextInput, TextInputEvent,
+    Toast, ToastOverlay, Toasts, window,
 };
 use skaera::{
     App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, ScrollHandle,
@@ -193,7 +193,7 @@ pub struct Launcher {
     shots: Option<Vec<Screenshot>>,
     shots_of: Option<String>,
     shots_rows: LazyRows,
-    shots_scroll: ScrollHandle,
+    shots_scroll: Scroller,
     shots_focus: FocusHandle,
     /// The one the keyboard is on.
     shots_at: usize,
@@ -269,14 +269,19 @@ pub struct Launcher {
     toasts: Entity<Toasts>,
     ring: Ring,
     surface: FocusHandle,
-    home_scroll: ScrollHandle,
-    page_scroll: ScrollHandle,
-    spot_scroll: ScrollHandle,
-    browse_scroll: ScrollHandle,
-    skins_scroll: ScrollHandle,
-    settings_scroll: ScrollHandle,
-    versions_scroll: ScrollHandle,
+    home_scroll: Scroller,
+    page_scroll: Scroller,
+    spot_scroll: Scroller,
+    browse_scroll: Scroller,
+    skins_scroll: Scroller,
+    settings_scroll: Scroller,
+    versions_scroll: Scroller,
+    report_scroll: Scroller,
+    downloads_scroll: Scroller,
     blocks_scroll: UniformListScrollHandle,
+    blocks_bar: ScrollBar,
+    skins_grid: skins::Choices,
+    capes_grid: skins::Choices,
     blocks_focus: FocusHandle,
 }
 
@@ -380,7 +385,7 @@ impl Launcher {
             shots: None,
             shots_of: None,
             shots_rows: LazyRows::default(),
-            shots_scroll: ScrollHandle::new(),
+            shots_scroll: Scroller::default(),
             shots_focus: cx.focus_handle().tab_stop(true),
             shots_at: 0,
             pages: Vec::new(),
@@ -433,14 +438,19 @@ impl Launcher {
             toasts: cx.new(|_| Toasts::new(Duration::from_secs(6))),
             ring,
             surface,
-            home_scroll: ScrollHandle::new(),
-            page_scroll: ScrollHandle::new(),
-            spot_scroll: ScrollHandle::new(),
-            browse_scroll: ScrollHandle::new(),
-            skins_scroll: ScrollHandle::new(),
-            settings_scroll: ScrollHandle::new(),
-            versions_scroll: ScrollHandle::new(),
+            home_scroll: Scroller::default(),
+            page_scroll: Scroller::default(),
+            spot_scroll: Scroller::default(),
+            browse_scroll: Scroller::default(),
+            skins_scroll: Scroller::default(),
+            settings_scroll: Scroller::default(),
+            versions_scroll: Scroller::default(),
+            report_scroll: Scroller::default(),
+            downloads_scroll: Scroller::default(),
             blocks_scroll: UniformListScrollHandle::new(),
+            blocks_bar: ScrollBar::default(),
+            skins_grid: skins::Choices::new(cx),
+            capes_grid: skins::Choices::new(cx),
             blocks_focus: cx.focus_handle().tab_stop(true),
             store,
         };
@@ -682,12 +692,12 @@ impl Launcher {
                 if !self.newer.contains_key(id) {
                     self.look_for_newer(&id.clone());
                 }
-                self.page_scroll.set_offset(Default::default());
+                self.page_scroll.to_top();
                 // From one of its own worlds it's the page before, not after.
                 self.pages.clear();
             }
             Page::Browse(_) | Page::Packs => {}
-            _ => self.spot_scroll.set_offset(Default::default()),
+            _ => self.spot_scroll.to_top(),
         }
         self.pages.push(page);
         window.focus(&self.surface);
@@ -749,6 +759,7 @@ impl Launcher {
     }
 
     fn show_dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        self.report_scroll.to_top();
         let typed = match &open {
             Open::NewInstallation => {
                 if matches!(self.versions, Versions::Unknown(_)) {
@@ -758,7 +769,7 @@ impl Launcher {
                 if let Versions::Known(versions) = &self.versions {
                     self.version = newest(versions);
                 }
-                self.versions_scroll.set_offset(Default::default());
+                self.versions_scroll.to_top();
                 Some(free_name("My Minecraft", &self.all))
             }
             Open::Edit(id) => {
@@ -800,7 +811,7 @@ impl Launcher {
                     let mods = self.holds.get(id).map(|holds| holds.mods.clone());
                     self.ask(Ask::Reach(one.id, mods.unwrap_or_default()));
                 }
-                self.versions_scroll.set_offset(Default::default());
+                self.versions_scroll.to_top();
                 None
             }
             _ => None,
@@ -852,7 +863,7 @@ impl Launcher {
                         let id = one.id.clone();
                         self.all.insert(0, one);
                         self.get_ready(&id, cx);
-                        self.home_scroll.set_offset(Default::default());
+                        self.home_scroll.to_top();
                         self.go_home(window);
                     }
                     Err(error) => self.fail("It couldn’t be made", error, cx),
@@ -1033,7 +1044,7 @@ impl Launcher {
     /// The page to play from, from its top.
     fn show_top(&mut self, window: &mut Window) {
         self.tab = Tab::Play;
-        self.home_scroll.set_offset(Default::default());
+        self.home_scroll.to_top();
         self.go_home(window);
     }
 
@@ -1236,25 +1247,63 @@ impl Render for Launcher {
     }
 }
 
+/// Where something that scrolls has got to, and its bar.
+#[derive(Clone, Default)]
+struct Scroller(ScrollHandle, ScrollBar);
+
+impl Scroller {
+    fn to_top(&self) {
+        self.0.set_offset(Default::default());
+    }
+
+    fn area(&self, id: &'static str) -> ScrolledWindow {
+        ScrolledWindow::new(id, &self.0, &self.1)
+    }
+
+    /// `inside`, as tall as it is but no taller than `most`: scrolling from
+    /// there, with a shadow where it goes on.
+    fn hold(
+        &self,
+        id: &'static str,
+        most: f32,
+        inside: impl IntoElement,
+        style: &Style,
+    ) -> Stateful<Div> {
+        div()
+            .id((id, 0usize))
+            .max_h(px(most))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.area(id).child(inside).build(style)),
+            )
+    }
+}
+
 /// The room beside a page's edges, and how wide what's in it gets.
 fn page_room(room: f32, most: f32) -> (f32, f32) {
     let side = if room < 550. { 16. } else { 28. };
     (side, (room - 2. * side).min(most))
 }
 
-/// A page's content, scrolling as a whole, in a centred column.
+/// A page's content, scrolling as a whole, in a centred column. The page has
+/// the shadow under its header.
 fn column(
     id: &'static str,
-    scroll: &ScrollHandle,
+    scroll: &Scroller,
     side: f32,
     width: f32,
     inside: Div,
+    style: &Style,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size_full()
-        .overflow_y_scroll()
-        .track_scroll(scroll)
+    scroll
+        .area(id)
+        .shadows(false, false)
         .child(
             div()
                 .flex()
@@ -1265,6 +1314,7 @@ fn column(
                 .pb(px(28.))
                 .child(inside.w(px(width))),
         )
+        .build(style)
 }
 
 /// A block's picture, corners and all, is content: `radius` round.

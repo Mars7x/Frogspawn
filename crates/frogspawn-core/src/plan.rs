@@ -219,7 +219,7 @@ fn from_maven(name: &Name, store: &Store) -> Result<File> {
     })
 }
 
-fn from_mojang(download: &Download, path: PathBuf) -> File {
+pub(crate) fn from_mojang(download: &Download, path: PathBuf) -> File {
     File {
         url: download.url.clone(),
         path,

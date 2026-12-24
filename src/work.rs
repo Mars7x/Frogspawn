@@ -73,7 +73,7 @@ pub enum Ask {
     Search(Search),
     /// All about one project there.
     About(String),
-    /// The skins and capes there are to wear.
+    /// The skins and capes there are to wear, and the game's own blocks.
     Looks,
     /// One of the player's own, from a file.
     AddLook(Kind, PathBuf),
@@ -248,6 +248,8 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::Ended(ended.map_err(|error| error.to_string()))
         }
         Ask::Looks => {
+            crate::blocks::look(store);
+            let _ = tell.try_send(own_looks(store));
             if let Err(error) = skins::unpack(store) {
                 log::info!("The game’s skins aren’t here: {error}");
             }

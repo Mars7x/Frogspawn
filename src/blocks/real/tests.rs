@@ -1,0 +1,108 @@
+use super::*;
+use std::io::Write;
+
+/// A jar with one block of each sort, all in one colour.
+fn jar(folder: &std::path::Path) -> Jar {
+    let mut paint = Cursor::new(Vec::new());
+    let red = RgbaImage::from_pixel(16, 32, Rgba([200, 40, 40, 255]));
+    red.write_to(&mut paint, ImageFormat::Png).unwrap();
+    let cube = r##"{"textures":{"all":"#side","side":"minecraft:block/red"},"elements":[{
+        "from":[0,0,0],"to":[16,16,16],"faces":{
+            "up":{"texture":"#all"},"north":{"texture":"#all"},"east":{"texture":"#all"},
+            "south":{"texture":"#all"}}}]}"##;
+    let shown = |model: &str| format!(r#"{{"model":{{"type":"model","model":"{model}"}}}}"#);
+    let words = r#"{"block.minecraft.red_wool":"Gray Wool","block.minecraft.tnt":"TNT",
+        "block.minecraft.odd_door":"Odd Door","block.minecraft.gone":"Gone",
+        "block.minecraft.round":"Round","block.minecraft.waxed_tnt":"Waxed TNT",
+        "block.minecraft.odd_door.locked":"Locked","item.minecraft.stick":"Stick"}"#;
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("lang/en_us.json", words.into()),
+        ("textures/block/red.png", paint.get_ref().clone()),
+        ("models/block/cube.json", cube.into()),
+        (
+            "models/block/child.json",
+            br#"{"parent":"minecraft:block/cube"}"#.to_vec(),
+        ),
+        (
+            "models/block/round.json",
+            br##"{"parent":"block/round","textures":{"a":"#a"}}"##.to_vec(),
+        ),
+        (
+            "models/item/door.json",
+            br#"{"parent":"item/generated","textures":{"layer0":"block/red"}}"#.to_vec(),
+        ),
+        ("items/red_wool.json", shown("minecraft:block/child").into()),
+        ("items/waxed_tnt.json", shown("block/cube").into()),
+        ("items/tnt.json", shown("block/cube").into()),
+        ("items/odd_door.json", shown("item/door").into()),
+        ("items/round.json", shown("block/round").into()),
+    ];
+    let path = folder.join("a.jar");
+    let mut jar = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for (name, bytes) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        jar.start_file(format!("{GAME}{name}"), options).unwrap();
+        jar.write_all(&bytes).unwrap();
+    }
+    jar.finish().unwrap();
+    open(&path).unwrap()
+}
+
+#[test]
+fn blocks_are_read_and_drawn() {
+    let folder = tempfile::tempdir().unwrap();
+    let real = from_jar(jar(folder.path())).unwrap().unwrap();
+    let mut names: Vec<_> = real.blocks.iter().map(|one| (one.id, one.name)).collect();
+    // Without the one that's twice there, and those with nothing to draw. Those
+    // there are drawings of come first, and keep their names here.
+    assert_eq!(names.pop(), Some(("odd_door", "Odd door")));
+    names.sort_unstable();
+    assert_eq!(names, [("red-wool", "Grey wool"), ("tnt", "TNT")]);
+
+    let draw = |id: &str| {
+        let bytes = real.draw(id, 100).unwrap();
+        image::load_from_memory(&bytes).unwrap().into_rgba8()
+    };
+    let block = draw("red-wool");
+    let red = |x, y| block.get_pixel(x, y).0;
+    // Its top, its left and its right, each darker than the last.
+    let (top, left, right) = (red(50, 20), red(30, 60), red(70, 60));
+    assert!(
+        top[0] > left[0] && left[0] > right[0],
+        "{top:?} {left:?} {right:?}"
+    );
+    assert_eq!((top[3], red(1, 1)[3]), (255, 0));
+    // What's flat isn't shaded.
+    assert_eq!(draw("odd_door").get_pixel(50, 50).0, [200, 40, 40, 255]);
+    assert!(real.draw("gone", 100).is_none());
+}
+
+/// All of them on one picture, to look at: with the version's jar in `BLOCKS_OF`
+/// and where to put it in `BLOCKS_TO`.
+#[test]
+#[ignore = "only for looking at"]
+fn all_on_one_picture() {
+    let jar = std::env::var_os("BLOCKS_OF").unwrap();
+    let start = std::time::Instant::now();
+    let real = from_jar(open(std::path::Path::new(&jar)).unwrap());
+    let real = real.unwrap().unwrap();
+    eprintln!(
+        "{} blocks, read in {:?}",
+        real.blocks.len(),
+        start.elapsed()
+    );
+    let (size, across) = (80, 30);
+    let down = real.blocks.len().div_ceil(across) as u32;
+    let mut all = RgbaImage::new(size * across as u32, size * down);
+    let start = std::time::Instant::now();
+    for (at, block) in real.blocks.iter().enumerate() {
+        let [_, r, g, b] = block.tint.to_be_bytes();
+        let (x, y) = ((at % across) as u32 * size, (at / across) as u32 * size);
+        let behind = RgbaImage::from_pixel(size - 4, size - 4, Rgba([r, g, b, 255]));
+        image::imageops::overlay(&mut all, &behind, x.into(), y.into());
+        let picture = real.shapes[block.id].draw(size - 4);
+        image::imageops::overlay(&mut all, &picture, x.into(), y.into());
+    }
+    eprintln!("drawn in {:?}", start.elapsed());
+    all.save(std::env::var_os("BLOCKS_TO").unwrap()).unwrap();
+}

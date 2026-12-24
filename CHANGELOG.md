@@ -8,6 +8,7 @@ What changed in Frogspawn, newest first.
 - Go straight into a world or a server, from Minecraft 1.20 on.
 - Worlds are backed up after you play and before a change that could harm them. Move one to
   another installation, or save it as a file.
+- Show an installation as any of Minecraft's own blocks.
 - F11 fills the screen in every version.
 - The game opens inside the window. Move to the top edge to show the launcher, with
   the game still open.

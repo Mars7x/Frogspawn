@@ -192,12 +192,13 @@ impl Launcher {
         let inside = inside
             .child(section(title, buttons))
             .child(grid().children(cards));
-        page.scroll(&self.home_scroll).content(column(
+        page.scroll(&self.home_scroll.0).content(column(
             "home",
             &self.home_scroll,
             side,
             width,
             inside,
+            style,
         ))
     }
 
@@ -709,6 +710,15 @@ pub(super) fn small(style: &Style) -> Div {
 
 /// The block called `id` on its own colour, filling what it's in.
 pub(super) fn picture(id: &str, corners: f32) -> Div {
+    sized_picture(id, corners, false)
+}
+
+/// The same, where there are many of them, or little room.
+pub(super) fn small_picture(id: &str, corners: f32) -> Div {
+    sized_picture(id, corners, true)
+}
+
+fn sized_picture(id: &str, corners: f32, small: bool) -> Div {
     let block = block(id);
     // nothing-custom: block, a picture of a block on its colour.
     div()
@@ -719,10 +729,10 @@ pub(super) fn picture(id: &str, corners: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            img(block.picture())
-                .size_full()
-                .object_fit(ObjectFit::Contain),
+        .children(
+            block
+                .picture(small)
+                .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
         )
 }
 

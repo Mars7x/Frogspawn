@@ -187,13 +187,14 @@ impl Launcher {
         NavigationPage::new(format!("installation-{}", one.id), one.name.clone())
             .header(self.back_header("installation-header", style, cx))
             .background(style.main)
-            .scroll(&self.page_scroll)
+            .scroll(&self.page_scroll.0)
             .content(column(
                 "installation",
                 &self.page_scroll,
                 side,
                 width,
                 inside,
+                style,
             ))
     }
 

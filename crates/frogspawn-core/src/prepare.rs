@@ -3,9 +3,9 @@
 
 use crate::fetch::{Fetcher, File, Progress};
 use crate::loader::{self, Loader, Profile, Run};
-use crate::plan::{AssetIndex, Plan, plan};
+use crate::plan::{AssetIndex, Plan, from_mojang, plan};
 use crate::store::{Store, inside};
-use crate::version::{MANIFEST, Manifest, Version};
+use crate::version::{MANIFEST, Manifest, Version, is_snapshot};
 use crate::{Arch, Error, Result, java, old};
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,20 @@ pub fn manifest(fetcher: &Fetcher, store: &Store) -> Result<Manifest> {
         Err(error) => std::fs::read(&path).map_err(|_| error)?,
     };
     read(&bytes)
+}
+
+/// The newest finished version's own jar, fetched if it isn't here: for how
+/// the game looks now, not to play.
+pub fn newest_client(fetcher: &Fetcher, store: &Store) -> Result<PathBuf> {
+    let list = manifest(fetcher, store)?;
+    let newest = list.offered().find(|version| !is_snapshot(&version.id));
+    let newest = newest.ok_or_else(|| Error::Unknown("no versions".to_owned()))?;
+    let version = describe(fetcher, store, &newest.id)?;
+    let client = version.downloads.get("client");
+    let client = client.ok_or_else(|| Error::Unknown("no client".to_owned()))?;
+    let path = store.shared().join("looks.jar");
+    fetcher.all(&[from_mojang(client, path.clone())], &Progress::default())?;
+    Ok(path)
 }
 
 /// Makes the version called `id` ready. Quick, and without the internet, when

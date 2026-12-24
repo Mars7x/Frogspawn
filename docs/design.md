@@ -108,6 +108,14 @@ too. `native/lwjgl2/frogspawn` has an AWT whose windows are never seen.
 The Java classes are kept compiled, in `lwjgl2.jar`, so that building Frogspawn takes
 no Java. After changing one, run `native/lwjgl2/build.sh`.
 
+## Blocks
+
+An installation is shown as one of the game's blocks (`src/blocks/real.rs`). Once a
+version is downloaded, they're drawn from its models and textures, always as the newest
+versions have them: where only old ones are here, the newest one's jar is fetched for it.
+None of the game's art is in this repository. Till there's a version, Frogspawn uses its
+own drawings of 165, in `data/blocks`.
+
 ## Pictures of worlds
 
 A world's picture is drawn from its save (`pictures/`): the land where the player was

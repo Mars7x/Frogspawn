@@ -1,6 +1,6 @@
 //! Who plays, and what they wear.
 
-use super::home::{WIDEST, small};
+use super::home::{WIDEST, bold_title, small};
 use super::{Launcher, Open, column, page_room};
 use crate::doll::{self, Dressed, Turning};
 use crate::holds::Undo;
@@ -10,20 +10,21 @@ use frogspawn_core::signin::Member;
 use frogspawn_core::skins::{self, BUILT_IN, CAPES, Kind};
 use frogspawn_core::store::Store;
 use image::{Frame, RgbaImage};
-use skaera::widgets::icons::icon;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Button, ButtonSize, Menu, MenuButton, MenuItem, NavigationPage, PreferencesGroup,
-    Style, Toggle, ToggleGroup, motion,
+    ActionRow, Button, ButtonSize, GridLayout, GridView, Item, LazyRows, Menu, MenuButton,
+    MenuItem, NavigationPage, PreferencesGroup, SelectionMode, Style, Toggle, ToggleGroup,
+    Windowing, motion,
 };
 use skaera::{
-    AnyElement, App, Context, CursorStyle, ElementId, FileType, FocusHandle, FontWeight,
+    AnyElement, App, Context, CursorStyle, Div, ElementId, FileType, FocusHandle, FontWeight, Hsla,
     ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PathPromptOptions, Pixels, Point, RenderImage, Role, SharedString, Window, canvas, div, img,
     prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,34 @@ const SETTLED: Duration = Duration::from_millis(1500);
 /// The head in the header.
 const HEAD: f32 = 28.;
 /// A skin or a cape to choose.
-const CHOICE: (f32, f32) = (72., 112.);
+const CHOICE: (f32, f32) = (78., 112.);
+/// Between the figure and what's beside it.
+const BESIDE: f32 = 28.;
+
+/// What there is to choose from, and where the keyboard is in it.
+pub(super) struct Choices {
+    rows: LazyRows,
+    pub(super) focus: FocusHandle,
+    /// What's worn, till it's moved.
+    at: Option<usize>,
+}
+
+impl Choices {
+    pub(super) fn new(cx: &App) -> Choices {
+        Choices {
+            rows: LazyRows::default(),
+            focus: cx.focus_handle().tab_stop(true),
+            at: None,
+        }
+    }
+}
+
+/// A skin or a cape to wear.
+struct Choice {
+    id: Option<String>,
+    name: String,
+    picture: Option<Arc<RenderImage>>,
+}
 
 /// Pictures of heads, skins and capes, each worked out once.
 #[derive(Default)]
@@ -561,37 +589,57 @@ impl Launcher {
             .control(stage, ElementId::Name("stage".into()), radius::SURFACE, cx);
 
         let own = self.own_skins.iter().map(String::as_str);
-        let own: Vec<_> = own.map(|id| self.skin_choice(id, &me, style, cx)).collect();
-        let built_in: Vec<_> = BUILT_IN
-            .iter()
-            .filter(|id| skins::skin(&self.store, id, me.slim).is_some())
-            .map(|id| self.skin_choice(id, &me, style, cx))
-            .collect();
-        let mut capes = vec![self.cape_choice(None, "None", &me, style, cx)];
+        let built_in = BUILT_IN.iter().copied();
+        let built_in = built_in.filter(|id| skins::skin(&self.store, id, me.slim).is_some());
+        let all = own.chain(built_in).map(|id| self.skin_choice(id, &me));
+        let all: Vec<Choice> = all.collect();
+        let mut capes = vec![self.cape_choice(None, "No cape")];
         let owns = |id: &str| me.capes.iter().any(|cape| cape.picture == id);
         // Their own first: those others can see.
         for cape in &me.capes {
-            capes.push(self.cape_choice(Some(&cape.picture), &cape.name, &me, style, cx));
+            capes.push(self.cape_choice(Some(&cape.picture), &cape.name));
         }
         for (name, id) in CAPES {
             if !owns(id) && skins::cape(&self.store, id).is_some() {
-                capes.push(self.cape_choice(Some(id), name, &me, style, cx));
+                capes.push(self.cape_choice(Some(id), name));
             }
         }
         for id in &self.own_capes {
-            capes.push(self.cape_choice(Some(id), "Yours", &me, style, cx));
+            capes.push(self.cape_choice(Some(id), "Yours"));
         }
-        let choices =
-            |these: Vec<AnyElement>| div().flex().flex_wrap().gap(px(space::S)).children(these);
-        let heading = |id: &'static str, words: &'static str| {
+        let beside = if phone { width } else { width - wide - BESIDE };
+        let skins = self.choices(Kind::Skin, all, Some(&me.skin), beside, style, window, cx);
+        let capes = self.choices(
+            Kind::Cape,
+            capes,
+            me.cape.as_ref(),
+            beside,
+            style,
+            window,
+            cx,
+        );
+        // What they are, and a way to add another.
+        let heading = |kind: Kind, id: &'static str, words: &'static str| {
+            let add = match kind {
+                Kind::Skin => "add-skin",
+                Kind::Cape => "add-cape",
+            };
+            let button = Button::new(add)
+                .size(ButtonSize::Small)
+                .icon("folder")
+                .label("Add from a file");
+            let button = self.button(add, button, style, cx, move |launcher, window, cx| {
+                launcher.pick_look(kind, window, cx);
+            });
             div()
-                .id(id)
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(words)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(words)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(bold_title(id, words))
+                .child(button)
         };
+        let skin_heading = heading(Kind::Skin, "skin", "Skin");
+        let cape_heading = heading(Kind::Cape, "cape", "Cape");
         let mine = self
             .own_skins
             .contains(&me.skin)
@@ -635,9 +683,6 @@ impl Launcher {
             let row = ActionRow::new("Others see").suffix(button).build(style);
             PreferencesGroup::new().row(row).build(style)
         });
-        let mut own = own;
-        own.push(self.add_choice(Kind::Skin, style, cx));
-        capes.push(self.add_choice(Kind::Cape, style, cx));
         let arms = ToggleGroup::new("arms")
             .label("Arms")
             .toggle(Toggle::new("Wide", "Wide"))
@@ -671,12 +716,10 @@ impl Launcher {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(me.name.clone()),
             )
-            .child(heading("skin", "Skin"))
-            .child(choices(own))
-            .children((!built_in.is_empty()).then(|| small(style).child("From the game")))
-            .children((!built_in.is_empty()).then(|| choices(built_in)))
-            .child(heading("cape", "Cape"))
-            .child(choices(capes))
+            .child(skin_heading)
+            .child(skins)
+            .child(cape_heading)
+            .child(capes)
             .children(alone.then(|| small(style).child("Only you can see this cape")))
             .children(others)
             .children(
@@ -687,58 +730,85 @@ impl Launcher {
             .flex()
             .when(phone, |all| all.flex_col())
             .items_start()
-            .gap(px(28.))
+            .gap(px(BESIDE))
             .child(stage)
             .child(rest.when(phone, |rest| rest.w_full()));
-        page.scroll(&self.skins_scroll).content(column(
+        page.scroll(&self.skins_scroll.0).content(column(
             "skins",
             &self.skins_scroll,
             side,
             width,
             inside,
+            style,
         ))
     }
 
+    /// Skins or capes to choose from, across `room`.
     #[allow(clippy::too_many_arguments)]
-    fn choice(
+    fn choices(
         &self,
-        id: String,
-        name: String,
-        on: bool,
-        inside: impl IntoElement,
+        kind: Kind,
+        all: Vec<Choice>,
+        worn: Option<&String>,
+        room: f32,
         style: &Style,
-        cx: &Context<Self>,
-        act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let act = Self::act(cx, act);
-        // nothing-custom: game, a skin or a cape to choose.
-        let choice = div()
-            .id(ElementId::Name(id.clone().into()))
-            .role(Role::RadioButton)
-            .aria_label(name)
-            .aria_toggled(on.into())
-            .w(px(CHOICE.0))
-            .h(px(CHOICE.1))
-            .flex_none()
-            .rounded(px(radius::ROW))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(space::XS))
-            .bg(if on { style.selected } else { style.inset })
-            .border_2()
-            .border_color(if on {
-                style.accent
-            } else {
-                skaera::transparent_black()
-            })
-            .when(!on, |choice| choice.hover(|choice| choice.bg(style.hover)))
-            .on_click(move |_, window, cx| act(window, cx))
-            .child(inside);
-        self.ring
-            .control(choice, ElementId::Name(id.into()), radius::ROW, cx)
-            .into_any_element()
+        let (id, label, grid) = match kind {
+            Kind::Skin => ("skins-grid", "Skin", &self.skins_grid),
+            Kind::Cape => ("capes-grid", "Cape", &self.capes_grid),
+        };
+        let on = all.iter().position(|one| one.id.as_ref() == worn);
+        let all = Rc::new(all);
+        let (shown, chosen) = (all.clone(), all.clone());
+        let (moved, launcher) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let divider = style.divider;
+        GridView::new(
+            id,
+            Windowing::in_page(&grid.rows, &self.skins_scroll.0),
+            all.len(),
+            GridLayout::spread_gaps(room, CHOICE.0, CHOICE.1, space::S, space::S),
+            move |at, _, _| {
+                let one = &shown[at];
+                let content = match kind {
+                    Kind::Skin => skin_shown(one),
+                    Kind::Cape => cape_shown(one, divider),
+                };
+                Item::new(one.name.clone(), content).selected(on == Some(at))
+            },
+        )
+        .label(label)
+        // Moving the keyboard over them wears none: Mojang would hear of each.
+        .mode(SelectionMode::None)
+        .single_click_activate(true)
+        .cursor(Some(
+            grid.at.or(on).unwrap_or(0).min(all.len().saturating_sub(1)),
+        ))
+        .focus(&grid.focus)
+        .focus_ring(&self.ring)
+        .on_select(move |change, _, cx| {
+            let Some(at) = change.cursor() else {
+                return;
+            };
+            let _ = moved.update(cx, |launcher, cx| {
+                match kind {
+                    Kind::Skin => launcher.skins_grid.at = Some(at),
+                    Kind::Cape => launcher.capes_grid.at = Some(at),
+                }
+                cx.notify();
+            });
+        })
+        .on_activate(move |at, _, cx| {
+            let Some(one) = chosen.get(at) else {
+                return;
+            };
+            let _ = launcher.update(cx, |launcher, cx| {
+                launcher.put_on(kind, one.id.clone(), cx);
+                cx.notify();
+            });
+        })
+        .build(style, window, cx)
     }
 
     /// The skin `id`, worn.
@@ -750,8 +820,7 @@ impl Launcher {
         })
     }
 
-    fn skin_choice(&self, id: &str, me: &Account, style: &Style, cx: &Context<Self>) -> AnyElement {
-        let picture = self.worn(id, me.slim);
+    fn skin_choice(&self, id: &str, me: &Account) -> Choice {
         let name = match BUILT_IN.contains(&id) {
             true => {
                 let mut name = id.to_owned();
@@ -760,105 +829,64 @@ impl Launcher {
             }
             false => "Your skin".to_owned(),
         };
-        let inside = div().children(picture.map(|picture| img(picture).w(px(58.)).h(px(92.))));
-        let wear = id.to_owned();
-        let on = me.skin == id;
-        self.choice(
-            format!("skin-{id}"),
+        Choice {
+            id: Some(id.to_owned()),
             name,
-            on,
-            inside,
-            style,
-            cx,
-            move |launcher, _, cx| launcher.put_on(Kind::Skin, Some(wear.clone()), cx),
-        )
+            picture: self.worn(id, me.slim),
+        }
     }
 
-    fn cape_choice(
-        &self,
-        id: Option<&str>,
-        name: &str,
-        me: &Account,
-        style: &Style,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn cape_choice(&self, id: Option<&str>, name: &str) -> Choice {
         let picture = id.and_then(|id| {
             self.drawn.get(format!("cape-{id}"), || {
                 let cape = doll::open_cape(&skins::cape(&self.store, id)?)?;
                 Some(swapped(doll::cloth(&cape, 70, 112)))
             })
         });
-        // nothing-custom: game, a cape as it hangs.
-        let cloth = div()
-            .w(px(35.))
-            .h(px(56.))
-            .rounded(px(3.))
-            .overflow_hidden();
-        let cloth = match picture {
-            Some(picture) => cloth.child(img(picture).size_full()),
-            None => cloth.border_2().border_color(style.divider),
-        };
-        let inside = div()
-            .h_full()
-            .pt(px(space::S))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(space::XS))
-            .child(cloth)
-            .child(
-                div()
-                    .w(px(CHOICE.0 - 6.))
-                    .text_center()
-                    .text_size(px(11.))
-                    .line_height(px(14.))
-                    .line_clamp(2)
-                    .child(name.to_owned()),
-            );
-        let wear = id.map(str::to_owned);
-        self.choice(
-            format!("cape-{}", id.unwrap_or("none")),
-            match id {
-                Some(_) => format!("{name} cape"),
-                None => "No cape".to_owned(),
-            },
-            me.cape.as_deref() == id,
-            inside,
-            style,
-            cx,
-            move |launcher, _, cx| launcher.put_on(Kind::Cape, wear.clone(), cx),
-        )
+        Choice {
+            id: id.map(str::to_owned),
+            name: name.to_owned(),
+            picture,
+        }
     }
+}
 
-    fn add_choice(&self, kind: Kind, style: &Style, cx: &Context<Self>) -> AnyElement {
-        let (id, name) = match kind {
-            Kind::Skin => ("add-skin", "Add a skin from a file"),
-            Kind::Cape => ("add-cape", "Add a cape from a file"),
-        };
-        let act = Self::act(cx, move |launcher, window, cx| {
-            launcher.pick_look(kind, window, cx);
-        });
-        // nothing-custom: game, beside the skins it adds to.
-        let add = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(name)
-            .w(px(CHOICE.0))
-            .h(px(CHOICE.1))
-            .flex_none()
-            .rounded(px(radius::ROW))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(space::XS))
-            .bg(style.inset)
-            .hover(|add| add.bg(style.hover))
-            .on_click(move |_, window, cx| act(window, cx))
-            .child(icon("list-add", 20.))
-            .child(div().text_size(px(11.)).child("Add yours"));
-        self.ring
-            .control(add, ElementId::Name(id.into()), radius::ROW, cx)
-            .into_any_element()
-    }
+fn skin_shown(one: &Choice) -> Div {
+    let picture = one.picture.clone();
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(picture.map(|picture| img(picture).w(px(58.)).h(px(92.))))
+}
+
+/// A cape as it hangs, with its name.
+fn cape_shown(one: &Choice, divider: Hsla) -> Div {
+    let cloth = div()
+        .w(px(35.))
+        .h(px(56.))
+        .rounded(px(3.))
+        .overflow_hidden();
+    let cloth = match one.picture.clone() {
+        Some(picture) => cloth.child(img(picture).size_full()),
+        None => cloth.border_2().border_color(divider),
+    };
+    div()
+        .size_full()
+        .pt(px(space::S))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(space::XS))
+        .child(cloth)
+        .child(
+            div()
+                .w(px(CHOICE.0 - 4.))
+                .text_center()
+                .text_size(text::CAPTION.px())
+                .line_height(px(14.))
+                .line_clamp(2)
+                .child(one.name.clone()),
+        )
 }

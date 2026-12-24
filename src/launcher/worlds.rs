@@ -189,10 +189,11 @@ impl Launcher {
             .gap(px(6.))
             .min_w_0()
             .child(
-                img(block(&one.block).picture())
-                    .flex_none()
-                    .size(px(18.))
-                    .object_fit(ObjectFit::Contain),
+                div().flex_none().size(px(18.)).children(
+                    block(&one.block)
+                        .picture(true)
+                        .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
+                ),
             )
             .child(div().min_w_0().truncate().child(words))
             .into_any_element()
@@ -374,8 +375,15 @@ impl Launcher {
                 skaera::widgets::navigation::page_title("spot-title", name, style),
             ))
             .background(style.main)
-            .scroll(&self.spot_scroll)
-            .content(column("spot", &self.spot_scroll, side, width, inside))
+            .scroll(&self.spot_scroll.0)
+            .content(column(
+                "spot",
+                &self.spot_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ))
     }
 
     fn world_parts(

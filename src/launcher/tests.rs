@@ -335,7 +335,9 @@ fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     let id = skins::add(&tried.store, Kind::Skin, skin.get_ref()).unwrap();
     tried.press("ctrl-3");
     tried.hear(News::Looks(vec![id.clone()], Vec::new()));
-    tried.choose("Your skin");
+    let focus = tried.has(|launcher| launcher.skins_grid.focus.clone());
+    tried.window.update(|window, _| window.focus(&focus));
+    tried.press("enter");
     assert_eq!(tried.has(|launcher| launcher.me().skin), id);
     tried.choose("Slim");
     assert!(Settings::read(&tried.store).accounts[0].slim);
@@ -731,4 +733,23 @@ fn the_microphone_and_the_camera_are_asked_for(cx: &mut TestAppContext) {
     tried.hear(News::Wants(Sense::Camera));
     tried.choose("Allow");
     assert!(may.have(Sense::Camera) && tried.has(|launcher| launcher.all[0].sees));
+}
+
+#[skaera::test]
+fn escape_closes_a_form_with_nothing_to_type(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    for form in [Open::Version(id.clone()), Open::Loader(id)] {
+        let (launcher, shown) = (tried.launcher.clone(), form.clone());
+        tried.window.update(|window, cx| {
+            launcher.update(cx, |launcher, cx| {
+                launcher.show_dialog(shown, window, cx);
+                cx.notify();
+            });
+        });
+        tried.window.run_until_parked();
+        assert_eq!(tried.has(|launcher| launcher.open.clone()), Some(form));
+        tried.press("escape");
+        assert_eq!(tried.has(|launcher| launcher.open.clone()), None);
+    }
 }
