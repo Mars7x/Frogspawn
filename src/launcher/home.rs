@@ -163,6 +163,7 @@ impl Launcher {
         let section = |title: Option<Stateful<Div>>, buttons: Vec<Stateful<Div>>| {
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(space::S))
@@ -220,10 +221,16 @@ impl Launcher {
             .size(ButtonSize::Large)
             .icon("play");
         let action = self.play_spot("play-spot".to_owned(), button, one, spot, style, cx);
+        let shown = spot.picture(!phone, 112., HERO_RADIUS);
+        // Clear of the words, which reach under it there.
+        let shown = match phone && !spot.is_drawn() {
+            true => shown.pb(px(110.)),
+            false => shown,
+        };
         self.hero_frame(
             "hero-spot",
             spot.name().to_owned(),
-            spot.picture(!phone, 112., HERO_RADIUS),
+            shown,
             self.spot_line(one, words),
             action,
             Some(spot.page(one)),

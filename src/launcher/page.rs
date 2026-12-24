@@ -137,18 +137,20 @@ impl Launcher {
         let on = |added: &&Added| added.on && added.sort == Sort::Mod;
         let mods = held.map_or(0, |held| held.mods.iter().filter(on).count());
         let count = held.map_or(0, |held| held.worlds.len() + held.servers.len());
+        // All three fit a phone without their symbols.
+        let item = |id: &'static str, name: &'static str, symbol: &'static str| {
+            let item = ViewSwitcherItem::new(id, name);
+            if phone { item } else { item.icon(symbol) }
+        };
+        let holds = if phone {
+            "Worlds"
+        } else {
+            "Worlds and servers"
+        };
         let tabs = InlineViewSwitcher::new("panes")
-            .item(
-                ViewSwitcherItem::new("pane-mods", "Mods")
-                    .icon("package")
-                    .badge(mods),
-            )
-            .item(
-                ViewSwitcherItem::new("pane-holds", "Worlds and servers")
-                    .icon("globe")
-                    .badge(count),
-            )
-            .item(ViewSwitcherItem::new("pane-settings", "Settings").icon("settings"))
+            .item(item("pane-mods", "Mods", "package").badge(mods))
+            .item(item("pane-holds", holds, "globe").badge(count))
+            .item(item("pane-settings", "Settings", "settings"))
             .label("Installation")
             .active(
                 panes
