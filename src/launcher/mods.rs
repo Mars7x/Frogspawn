@@ -1018,23 +1018,25 @@ impl Launcher {
             _ => "image",
         };
         let url = added.from.as_ref().and_then(|from| from.icon.as_deref());
-        // One another needs stays with it.
+        // One another needs stays with it, and can only be turned on again.
         let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
         let free = !self.plays(&one.id) && !self.busy(&one.id);
-        let ends = (!needed && free).then(|| {
+        let ends = ((!needed || !added.on) && free).then(|| {
             let (of, file) = (one.clone(), added.file.clone());
             let id = format!("remove-{key}");
-            let remove = self.button(
-                id.clone(),
-                Button::new(id)
-                    .flat()
-                    .size(ButtonSize::Icon)
-                    .icon("trash")
-                    .label(format!("Remove {}", added.name)),
-                style,
-                cx,
-                move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(file.clone())),
-            );
+            let remove = (!needed).then(|| {
+                self.button(
+                    id.clone(),
+                    Button::new(id)
+                        .flat()
+                        .size(ButtonSize::Icon)
+                        .icon("trash")
+                        .label(format!("Remove {}", added.name)),
+                    style,
+                    cx,
+                    move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(file.clone())),
+                )
+            });
             let id = format!("turn-{key}");
             let (of, file) = (one.clone(), added.file.clone());
             let launcher = cx.entity().downgrade();
@@ -1058,7 +1060,7 @@ impl Launcher {
                 .flex()
                 .items_center()
                 .gap(px(space::S))
-                .child(remove)
+                .children(remove)
                 .child(switch)
         });
         let mut row = ActionRow::new(added.name.clone())
