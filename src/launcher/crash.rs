@@ -110,16 +110,16 @@ impl Launcher {
         });
         let dialog = AlertDialog::new("crashed", "Minecraft stopped")
             .body(words)
-            .response("not-now", "Not now", ResponseAppearance::Default)
             .extra_child(div().flex().justify_center().child(details))
-            .close_response("not-now")
+            .close_response("close")
             .focus_ring(&self.ring)
             .phase(phase);
         let dialog = match &mend {
             Some((_, label)) => dialog
+                .response("close", "Not now", ResponseAppearance::Default)
                 .response("mend", label.clone(), ResponseAppearance::Suggested)
                 .default_response("mend"),
-            None => dialog,
+            None => dialog.response("close", "Close", ResponseAppearance::Default),
         };
         let mend = mend.map(|(mend, _)| mend);
         let act = Self::act(cx, move |launcher, _, cx| {

@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 /// The pack to make an installation from.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // One at a time, and rarely.
 pub enum Wanted {
     /// By its project on Modrinth.
     Project(String),
