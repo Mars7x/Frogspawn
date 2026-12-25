@@ -6,6 +6,8 @@
 
 <p align="center">A Minecraft: Java Edition launcher for Linux.</p>
 
+![Frogspawn showing worlds and an installation to play](docs/images/frogspawn.png)
+
 The game plays inside Frogspawn's window, and each one runs in a sandbox of its
 own.
 
