@@ -127,7 +127,7 @@ fn from_jar(jar: Jar) -> Result<Option<Real>> {
             id,
             name: String::leak(name),
             game: id,
-            tint: ours.map_or_else(|| shape.behind(), |ours| ours.tint),
+            tint: ours.map_or_else(|| shape.colour(), |ours| ours.tint),
             order: ours.and_then(|ours| ours.order),
         });
         real.shapes.insert(id, shape);
@@ -434,8 +434,9 @@ impl Shown {
     }
 }
 
-/// Grass takes its colour from where it grows. In the game's lists it's this.
-const GRASS: u32 = 0x7cbd6b;
+/// Grass takes its colour from where it grows. In the game's lists it's
+/// greyer than this.
+const GRASS: u32 = 0x7fd64a;
 
 /// The models under one of those that say how something is shown.
 fn gather(value: &Value, at: Point, depth: usize, all: &mut Vec<Shown>) {
@@ -620,7 +621,7 @@ fn spun(of: Point, about: Point, rotation: &Value) -> Point {
 
 /// How much light falls on a side, by where it looks once it's turned: from
 /// above, and more from the left.
-const LIT: [f32; 2] = [0.82, 0.62];
+const LIT: [f32; 2] = [0.85, 0.66];
 
 impl Side {
     /// Marks it to be shaded, by a colour that [`seen`] works out.
@@ -665,9 +666,8 @@ const WHOLE: f32 = 25.2;
 const MORE: f32 = 2.;
 
 impl Shape {
-    /// The colour to put behind it: its own, but quieter, and lighter or
-    /// darker than it is.
-    fn behind(&self) -> u32 {
+    /// The colour it has on the whole.
+    fn colour(&self) -> u32 {
         let mut sum = [0.; 4];
         let mut take = |texture: &RgbaImage, colour: [f32; 3]| {
             for pixel in texture.pixels().filter(|pixel| pixel.0[3] > 128) {
@@ -685,40 +685,9 @@ impl Shape {
                 .iter()
                 .for_each(|(texture, colour)| take(texture, *colour)),
         }
-        let [red, green, blue] = [0, 1, 2].map(|at| sum[at] / sum[3].max(1.));
-        let (most, least) = (red.max(green).max(blue), red.min(green).min(blue));
-        let light = (most + least) / 2.;
-        let spread = most - least;
-        let strong = spread / (1. - (2. * light - 1.).abs()).max(0.01);
-        let hue = match spread {
-            ..0.001 => 0.,
-            _ if most == red => ((green - blue) / spread).rem_euclid(6.),
-            _ if most == green => (blue - red) / spread + 2.,
-            _ => (red - green) / spread + 4.,
-        };
-        let light = if light > 0.42 {
-            light - 0.16
-        } else {
-            light + 0.2
-        };
-        // Grey on grey says nothing: those stand on a slate blue.
-        let (hue, strong) = match strong {
-            ..0.12 => (3.6, 0.2),
-            strong => (hue, strong.clamp(0.3, 0.55)),
-        };
-        let light = light.clamp(0.3, 0.6);
-        let spread = (1. - (2. * light - 1.).abs()) * strong;
-        let middle = spread * (1. - (hue % 2. - 1.).abs());
-        let rgb = match hue as u32 {
-            0 => [spread, middle, 0.],
-            1 => [middle, spread, 0.],
-            2 => [0., spread, middle],
-            3 => [0., middle, spread],
-            4 => [middle, 0., spread],
-            _ => [spread, 0., middle],
-        };
-        rgb.iter().fold(0, |all, part| {
-            all << 8 | ((part + light - spread / 2.) * 255.).clamp(0., 255.) as u32
+        let mean = [0, 1, 2].map(|at| sum[at] / sum[3].max(1.));
+        mean.iter().fold(0, |all, part| {
+            all << 8 | (part * 255.).clamp(0., 255.) as u32
         })
     }
 
@@ -826,8 +795,19 @@ fn solid(sides: &[Side], size: u32) -> RgbaImage {
                 *part += of / 4.;
             }
         }
-        pixel(sum)
+        pixel(livelier(sum))
     })
+}
+
+/// How much brighter blocks are than their textures, and how much stronger
+/// their colours: they're drawn small, on something bright.
+const LIFT: f32 = 1.18;
+const STRONGER: f32 = 1.25;
+
+fn livelier([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    let grey = r * 0.3 + g * 0.59 + b * 0.11;
+    let [r, g, b] = [r, g, b].map(|part| (grey + (part - grey) * STRONGER) * LIFT);
+    [r, g, b, a]
 }
 
 /// A colour already lessened by how much is seen through it, as it's kept.

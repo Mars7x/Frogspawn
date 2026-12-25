@@ -96,7 +96,7 @@ fn all_on_one_picture() {
     let mut all = RgbaImage::new(size * across as u32, size * down);
     let start = std::time::Instant::now();
     for (at, block) in real.blocks.iter().enumerate() {
-        let [_, r, g, b] = block.tint.to_be_bytes();
+        let [_, r, g, b] = block.colour().to_be_bytes();
         let (x, y) = ((at % across) as u32 * size, (at / across) as u32 * size);
         let behind = RgbaImage::from_pixel(size - 4, size - 4, Rgba([r, g, b, 255]));
         image::imageops::overlay(&mut all, &behind, x.into(), y.into());
