@@ -5,13 +5,14 @@ use frogspawn_core::installation::{Installation, MEMORY};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use frogspawn_sound::Sense;
+use skaera::widgets::motion::Swap;
 use skaera::widgets::navigation::back_button;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, Adjustment, HeaderBar, InlineViewSwitcher, NavigationPage, PreferencesGroup, Scale,
     Style, SwitchRow, ViewSwitcherItem,
 };
-use skaera::{AnyElement, Context, FontWeight, Window, div, prelude::*, px};
+use skaera::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 impl Launcher {
     pub(super) fn installation_page(
@@ -202,17 +203,30 @@ impl Launcher {
                 self.ring
                     .control(tab, ("pane", at).into(), radius::BUTTON, cx)
             });
-        let pane = match self.pane {
+        let swap = Swap::new(
+            SharedString::from(format!("pane-{}", one.id)),
+            self.pane,
+            window,
+            cx,
+        );
+        let mut settings = Some((settings, delete));
+        let mut pane = |pane| match pane {
             Pane::Mods => self.mods_pane(one, phone, style, cx),
             Pane::Holds => self.holds_pane(one, style, cx),
-            Pane::Settings => div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XL))
-                .child(settings.build(style))
-                .child(self.whole(one, free, style, cx).build(style))
-                .children(delete),
+            Pane::Settings => {
+                let (settings, delete) = settings.take().expect("one pane is another's before");
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XL))
+                    .child(settings.build(style))
+                    .child(self.whole(one, free, style, cx).build(style))
+                    .children(delete)
+            }
         };
+        let old = swap.was().filter(|was| *was != self.pane);
+        let old = old.map(|was| pane(was).into_any_element());
+        let pane = swap.draw(pane(self.pane), old, style.main);
         div()
             .flex()
             .flex_col()

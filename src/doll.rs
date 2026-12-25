@@ -809,10 +809,10 @@ pub struct Turning {
 }
 
 impl Turning {
-    /// Turning to the front, from a little to the side.
-    pub fn new(animate: bool) -> Turning {
+    /// At rest, facing the front.
+    pub fn new() -> Turning {
         Turning {
-            yaw: FRONT - if animate { 1.3 } else { 0. },
+            yaw: FRONT,
             pitch: TILT,
             speed: 0.,
             goal: Some(FRONT),
@@ -1113,7 +1113,11 @@ mod tests {
 
     #[test]
     fn it_comes_to_rest() {
-        let mut turning = Turning::new(true);
+        let mut turning = Turning::new();
+        assert!(!turning.step(1. / 60., true), "it's at rest from the first");
+        turning.face(true);
+        assert!(turning.step(1. / 60., true));
+        turning.face(false);
         let frames = (0..600)
             .take_while(|_| turning.step(1. / 60., true))
             .count();

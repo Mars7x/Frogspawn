@@ -168,7 +168,7 @@ impl Launcher {
     pub(super) fn origin_at(&self, origin: &Origin) -> Option<Bounds<Pixels>> {
         let room = self.places.room.bounds()?;
         let mut at = origin.spot.bounds()?;
-        at.origin = at.origin - room.origin;
+        at.origin -= room.origin;
         Some(at)
     }
 

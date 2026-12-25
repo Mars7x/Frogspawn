@@ -197,7 +197,7 @@ impl Figure {
     pub(super) fn new(cx: &mut Context<Self>) -> Figure {
         Figure {
             stand: Rc::new(RefCell::new(Stand {
-                turning: Turning::new(false),
+                turning: Turning::new(),
                 dressed: None,
                 shadow: None,
                 last: None,
@@ -208,9 +208,9 @@ impl Figure {
         }
     }
 
-    /// It turns to the front as its page opens.
+    /// It faces the front as its page opens.
     pub(super) fn open(&mut self, cx: &mut Context<Self>) {
-        self.stand.borrow_mut().turning = Turning::new(motion::animate(cx));
+        self.stand.borrow_mut().turning = Turning::new();
         cx.notify();
     }
 
