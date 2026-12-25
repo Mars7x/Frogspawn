@@ -8,6 +8,7 @@ mod crash;
 mod dialogs;
 mod downloads;
 mod game;
+mod grow;
 mod home;
 mod mods;
 mod page;
@@ -43,6 +44,7 @@ use frogspawn_core::version::is_snapshot;
 use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
 use frogspawn_sound::Sense;
 use game::Game;
+use grow::Places;
 use mods::{Finds, Job};
 pub use signin::Step;
 use signin::{First, Signing};
@@ -77,7 +79,7 @@ enum Tab {
 }
 
 /// A page over the one to play from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Page {
     /// By its id.
     Installation(String),
@@ -207,6 +209,8 @@ pub struct Launcher {
     pane: Pane,
     /// The page left, while they move, and whether it was under the new one.
     left: Option<(Option<Page>, Instant)>,
+    /// The pictures that pages grow out of.
+    places: Places,
     holds: AllHolds,
     /// What's downloading, and what couldn't be.
     jobs: Vec<Job>,
@@ -403,6 +407,7 @@ impl Launcher {
             pages: Vec::new(),
             pane: Pane::Holds,
             left: None,
+            places: Places::default(),
             heard: 0,
             holds: AllHolds::new(),
             jobs: Vec::new(),
@@ -1237,7 +1242,14 @@ impl Render for Launcher {
             .take_if(|(_, since)| !motion::page_progress(*since).1);
         drop(left);
         let leaving = self.left.as_ref().map(|(page, _)| page.clone());
-        let leaving = leaving.filter(|_| motion::animate(cx)).map(|page| {
+        let leaving = leaving.filter(|_| motion::animate(cx));
+        let phone = room < 550.;
+        let grows = leaving.as_ref().and_then(|left| {
+            let shown = self.pages.last();
+            let opened = shown.and_then(|page| self.grows(left.as_ref(), page, phone, &style));
+            opened.or_else(|| self.grows(shown, left.as_ref()?, phone, &style))
+        });
+        let leaving = leaving.map(|page| {
             let page = self.page_of(page.as_ref(), room, &style, window, cx);
             NavigationView::new("left").page(page).into_any_element()
         });
@@ -1256,6 +1268,7 @@ impl Render for Launcher {
             .page(page)
             .depth(self.pages.len())
             .when_some(leaving, NavigationView::leaving)
+            .when_some(grows, |pages, (card, page)| pages.grows(card, page))
             .when_some(under, NavigationView::under)
             .swipe(&self.swipe)
             .pop_on_escape(self.open.is_none())

@@ -1,6 +1,7 @@
 //! The page to play from: the last played installation large at the top, the
 //! others as cards under it.
 
+use super::grow::{Looks, Within};
 use super::worlds::Spot;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
 use crate::blocks::{Block, block};
@@ -125,6 +126,7 @@ impl Launcher {
             false => ((width + GAP) / (CARD + GAP)).floor().max(1.) as usize,
         };
         let card = (width - GAP * (across as f32 - 1.)) / across as f32;
+        self.places.made_again(None);
         // What was played last: a world or server, or an installation from its
         // own first screen. With a game open, that.
         let mut spots = self.spots();
@@ -223,6 +225,15 @@ impl Launcher {
             .into_any_element()
     }
 
+    /// The line on the world or server last played.
+    pub(super) fn spot_hero_line(&self, one: &Installation, spot: &Spot) -> AnyElement {
+        let words = match self.plays_at(&one.id, &spot.place()) {
+            true => format!("{}, still open", one.name),
+            false => format!("{}, {}", one.name, spot.played(one)),
+        };
+        self.spot_line(one, words)
+    }
+
     /// The world or server last played, large.
     fn spot_hero(
         &self,
@@ -233,15 +244,8 @@ impl Launcher {
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let words = match self.plays_at(&one.id, &spot.place()) {
-            true => format!("{}, still open", one.name),
-            false => format!("{}, {}", one.name, spot.played(one)),
-        };
-        let button = Button::new("play-spot")
-            .primary()
-            .pill()
-            .size(ButtonSize::Large)
-            .icon("play");
+        let words = self.spot_hero_line(one, spot);
+        let button = hero_button("play-spot").icon("play");
         let action = self.play_spot("play-spot".to_owned(), button, one, spot, style, cx);
         let shown = spot.picture(!phone, 112., HERO_RADIUS);
         // Clear of the words, which reach under it there.
@@ -249,11 +253,18 @@ impl Launcher {
             true => shown.pb(px(110.)),
             false => shown,
         };
+        let looks = Looks {
+            size: 112.,
+            corners: HERO_RADIUS,
+            wide: !phone,
+            within: Within::Hero,
+        };
+        let shown = shown.child(self.places.opens(None, spot.page(one), looks));
         self.hero_frame(
             "hero-spot",
             spot.name().to_owned(),
             shown,
-            self.spot_line(one, words),
+            words,
             action,
             Some(spot.page(one)),
             phone,
@@ -404,6 +415,26 @@ impl Launcher {
         }
     }
 
+    /// The line on `one`, large: what's happening to it.
+    pub(super) fn hero_line(&self, one: &Installation) -> AnyElement {
+        let line: SharedString = if self.getting.contains_key(&one.id) {
+            "Getting it ready".into()
+        } else if let Some(why) = self.stopped.get(&one.id) {
+            format!("Download stopped. {why}").into()
+        } else {
+            self.about(one).into()
+        };
+        div().truncate().child(line).into_any_element()
+    }
+
+    /// The button on it, called `name`.
+    pub(super) fn hero_play(&self, name: &'static str, one: &Installation) -> Button {
+        match self.stopped.contains_key(&one.id) {
+            true => hero_button(name).label("Try again"),
+            false => hero_button(name).icon("play").label(self.play_words(one)),
+        }
+    }
+
     /// `one` large, with what's happening to it and the button that plays it.
     /// It opens its page where `opens`.
     pub(super) fn hero(
@@ -416,13 +447,6 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let id = one.id.clone();
-        let line: SharedString = if self.getting.contains_key(&id) {
-            "Getting it ready".into()
-        } else if let Some(why) = self.stopped.get(&id) {
-            format!("Download stopped. {why}").into()
-        } else {
-            self.about(one).into()
-        };
         let action = match self.getting.get(&id) {
             Some(progress) => div()
                 .w(px(180.))
@@ -435,11 +459,7 @@ impl Launcher {
                 let stopped = self.stopped.contains_key(&id);
                 // The page and the one it slides over both have one.
                 let name = if opens { "play-last" } else { "play-this" };
-                let button = Button::new(name).primary().pill().size(ButtonSize::Large);
-                let button = match stopped {
-                    true => button.label("Try again"),
-                    false => button.icon("play").label(self.play_words(one)),
-                };
+                let button = self.hero_play(name, one);
                 self.button(
                     name,
                     button,
@@ -453,12 +473,26 @@ impl Launcher {
                 .into_any_element()
             }
         };
-        let page = opens.then(|| Page::Installation(one.id.clone()));
+        let own = Page::Installation(one.id.clone());
+        let shown = picture(one, true, HERO_RADIUS);
+        let shown = match opens {
+            true => {
+                let looks = Looks {
+                    size: 0.,
+                    corners: HERO_RADIUS,
+                    wide: true,
+                    within: Within::Hero,
+                };
+                shown.child(self.places.opens(None, own.clone(), looks))
+            }
+            false => shown.child(self.places.tops(own.clone())),
+        };
+        let page = opens.then_some(own);
         self.hero_frame(
             if opens { "hero-last" } else { "hero-this" },
             one.name.clone(),
-            picture(one, true, HERO_RADIUS),
-            div().truncate().child(line).into_any_element(),
+            shown,
+            self.hero_line(one),
             action,
             page,
             phone,
@@ -483,30 +517,8 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let tall = f32::from(window.viewport_size().height) * 0.42;
-        let words = div()
-            .absolute()
-            .left(px(24.))
-            .right(px(if phone { 24. } else { 210. }))
-            .bottom(px(if phone { 80. } else { 22. }))
-            .text_color(white())
-            .child(
-                div()
-                    .id("hero-name")
-                    .role(Role::Heading)
-                    .aria_level(if page.is_some() { 2 } else { 1 })
-                    .aria_label(name.clone())
-                    .text_size(text::TITLE_1.px())
-                    .line_height(text::TITLE_1.line_px())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(white().opacity(0.86))
-                    .child(line),
-            );
+        let level = if page.is_some() { 2 } else { 1 };
+        let words = hero_words(level, name.clone(), line, phone);
         // nothing-custom: block, a picture with a name on it.
         div()
             .id(id)
@@ -516,29 +528,10 @@ impl Launcher {
             .rounded(px(HERO_RADIUS))
             .overflow_hidden()
             .child(shown)
-            // nothing-custom: block, shade under the name, to read it by.
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(HERO_RADIUS))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(black().opacity(0.), 0.35),
-                        linear_color_stop(black().opacity(0.62), 1.),
-                    )),
-            )
+            .child(hero_shade(HERO_RADIUS))
             .children(page.map(|page| self.opener("open-hero", name, page, HERO_RADIUS, cx)))
             .child(words)
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(24.))
-                    .when(phone, |action| action.left(px(24.)))
-                    .when(!phone, |action| action.right(px(24.)))
-                    .block_mouse_except_scroll()
-                    .child(action),
-            )
+            .child(hero_action(phone).block_mouse_except_scroll().child(action))
     }
 
     fn bar(&self, id: &'static str, fraction: f32, style: &Style) -> Div {
@@ -653,6 +646,13 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let looks = Looks {
+            size: if beside.is_some() { 40. } else { 72. },
+            corners: radius::SURFACE - PictureCard::PADDING,
+            wide: false,
+            within: Within::Card,
+        };
+        let picture = picture.child(self.places.opens(None, page.clone(), looks));
         let open = Self::act(cx, move |launcher, window, _| {
             launcher.go(page.clone(), window);
         });
@@ -677,6 +677,62 @@ impl Launcher {
             .child(card.build(style, cx))
             .into_any_element()
     }
+}
+
+/// The button on a large picture.
+pub(super) fn hero_button(name: &'static str) -> Button {
+    Button::new(name).primary().pill().size(ButtonSize::Large)
+}
+
+/// Where it is.
+pub(super) fn hero_action(phone: bool) -> Div {
+    let action = div().absolute().bottom(px(24.));
+    match phone {
+        true => action.left(px(24.)),
+        false => action.right(px(24.)),
+    }
+}
+
+/// The shade under the name on a large picture, to read it by.
+pub(super) fn hero_shade(corners: f32) -> Div {
+    // nothing-custom: block, shade over a picture.
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(corners))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(black().opacity(0.), 0.35),
+            linear_color_stop(black().opacity(0.62), 1.),
+        ))
+}
+
+/// The name on a large picture, and the line under it.
+pub(super) fn hero_words(level: usize, name: String, line: AnyElement, phone: bool) -> Div {
+    div()
+        .absolute()
+        .left(px(24.))
+        .right(px(if phone { 24. } else { 210. }))
+        .bottom(px(if phone { 80. } else { 22. }))
+        .text_color(white())
+        .child(
+            div()
+                .id("hero-name")
+                .role(Role::Heading)
+                .aria_level(level)
+                .aria_label(name.clone())
+                .text_size(text::TITLE_1.px())
+                .line_height(text::TITLE_1.line_px())
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(name),
+        )
+        .child(
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(white().opacity(0.86))
+                .child(line),
+        )
 }
 
 /// A heading over part of a page.

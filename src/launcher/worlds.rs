@@ -1,6 +1,7 @@
 //! Worlds and servers: on the page to play from, on an installation's, and
 //! each on a page of its own.
 
+use super::grow::{Looks, Within};
 use super::home::{bold_title, clock, day_of};
 use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
 use crate::blocks::block;
@@ -236,6 +237,14 @@ impl Launcher {
         let holds = self.holds.get(&one.id);
         let row = |spot: Spot, plays: bool| {
             let page = spot.page(one);
+            let looks = Looks {
+                size: 28.,
+                corners: space::S,
+                wide: false,
+                within: Within::Row,
+            };
+            let on = Some(Page::Installation(one.id.clone()));
+            let mark = self.places.opens(on, page.clone(), looks);
             let open = Self::act(cx, move |launcher, window, _| {
                 launcher.go(page.clone(), window);
             });
@@ -259,7 +268,8 @@ impl Launcher {
                 .w(px(64.))
                 .h(px(36.))
                 .flex_none()
-                .child(spot.picture(false, 28., space::S));
+                .child(spot.picture(false, 28., space::S))
+                .child(mark);
             ActionRow::new(spot.name().to_owned())
                 .id(format!("row-{key}"))
                 .subtitle(words)
@@ -374,7 +384,8 @@ impl Launcher {
             .h(px((width * 0.36).clamp(120., 220.)))
             .rounded(px(HERO_RADIUS))
             .overflow_hidden()
-            .child(spot.picture(true, 96., HERO_RADIUS));
+            .child(spot.picture(true, 96., HERO_RADIUS))
+            .child(self.places.tops(spot.page(one)));
         // Which installation, where that isn't the page before.
         let of = (self.pages.len() < 2).then(|| {
             let page = Page::Installation(one.id.clone());
