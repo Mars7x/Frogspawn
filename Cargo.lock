@@ -420,7 +420,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 [[package]]
 name = "blade-graphics"
 version = "0.7.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "ash",
  "ash-window",
@@ -429,7 +429,6 @@ dependencies = [
  "codespan-reporting",
  "gpu-alloc",
  "gpu-alloc-ash",
- "hidden-trait",
  "log",
  "mint",
  "naga",
@@ -441,7 +440,7 @@ dependencies = [
 [[package]]
 name = "blade-macros"
 version = "0.3.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -451,7 +450,7 @@ dependencies = [
 [[package]]
 name = "blade-util"
 version = "0.3.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "blade-graphics",
  "bytemuck",
@@ -654,12 +653,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "convert_case"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
-
-[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,22 +766,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ctor"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec09e802f5081de6157da9a75701d6c713d8dc3ba52571fd4bd25f412644e8a6"
-dependencies = [
- "ctor-proc-macro",
- "dtor",
-]
-
-[[package]]
-name = "ctor-proc-macro"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2931af7e13dc045d8e9d26afccc6fa115d64e115c9c84b1166288b46f6782c2"
-
-[[package]]
 name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -809,19 +786,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "derive_more"
-version = "0.99.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6edb4b64a43d977b8e99788fe3a04d483834fba1215a7e02caa415b626497f7f"
-dependencies = [
- "convert_case",
- "proc-macro2",
- "quote",
- "rustc_version",
- "syn 2.0.106",
 ]
 
 [[package]]
@@ -861,31 +825,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
-name = "dtor"
-version = "0.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97cbdf2ad6846025e8e25df05171abfb30e3ababa12ee0a0e44b9bbe570633a8"
-dependencies = [
- "dtor-proc-macro",
-]
-
-[[package]]
-name = "dtor-proc-macro"
-version = "0.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7454e41ff9012c00d53cf7f475c5e3afa3b91b7c90568495495e8d9bf47a1055"
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
-
-[[package]]
-name = "either"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "endi"
@@ -927,7 +870,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -979,7 +922,7 @@ dependencies = [
  "cfg-if",
  "document-features",
  "num-traits",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -995,17 +938,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
-]
-
-[[package]]
-name = "filedescriptor"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e40758ed24c9b2eeb76c35fb0aebc66c626084edd827e07e1552279814c6682d"
-dependencies = [
- "libc",
- "thiserror 1.0.69",
- "winapi",
 ]
 
 [[package]]
@@ -1046,15 +978,6 @@ name = "float_next_after"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8bf7cc16383c4b8d58b9905a8509f02926ce3058053c056376248d958c9df1e8"
-
-[[package]]
-name = "flume"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da0e4dd2a88388a1f4ccc7c9ce104604dab68d9f408dc34cd45823d5a9069095"
-dependencies = [
- "spin",
-]
 
 [[package]]
 name = "foldhash"
@@ -1176,7 +1099,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror",
  "ureq",
  "zip",
 ]
@@ -1218,7 +1141,6 @@ checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
 dependencies = [
  "futures-channel",
  "futures-core",
- "futures-executor",
  "futures-io",
  "futures-sink",
  "futures-task",
@@ -1240,17 +1162,6 @@ name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
-
-[[package]]
-name = "futures-executor"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432"
-dependencies = [
- "futures-core",
- "futures-task",
- "futures-util",
-]
 
 [[package]]
 name = "futures-io"
@@ -1484,17 +1395,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
-name = "hidden-trait"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68ed9e850438ac849bec07e7d09fbe9309cbd396a5988c30b010580ce08860df"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
-]
-
-[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1677,15 +1577,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1697e6b71679da96d5c41bb9035116141baadbf59a60625fd66cb3c9584e7b0"
 
 [[package]]
-name = "itertools"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
-dependencies = [
- "either",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1761,7 +1652,7 @@ dependencies = [
  "jxl_transforms",
  "num-derive",
  "num-traits",
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -1793,7 +1684,7 @@ dependencies = [
 [[package]]
 name = "kbvm"
 version = "0.2.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "arrayvec",
  "bstr",
@@ -1808,7 +1699,7 @@ dependencies = [
  "pkg-config",
  "secure-execution",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
  "unicode-width",
 ]
 
@@ -2058,8 +1949,8 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "strum 0.26.3",
- "thiserror 2.0.21",
+ "strum",
+ "thiserror",
  "unicode-ident",
 ]
 
@@ -2095,16 +1986,6 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
  "libm",
-]
-
-[[package]]
-name = "num_cpus"
-version = "1.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
-dependencies = [
- "hermit-abi",
- "libc",
 ]
 
 [[package]]
@@ -2171,25 +2052,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pathfinder_geometry"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b7b7e7b4ea703700ce73ebf128e1450eb69c3a8329199ffbfb9b2a0418e5ad3"
-dependencies = [
- "log",
- "pathfinder_simd",
-]
-
-[[package]]
-name = "pathfinder_simd"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf9027960355bf3afff9841918474a81a5f972ac6d226d518060bba758b5ad57"
-dependencies = [
- "rustc_version",
-]
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2243,26 +2105,6 @@ name = "pico-args"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
-
-[[package]]
-name = "pin-project"
-version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "677f1add503faace112b9f1373e43e9e054bfdd22ff1a63c1bc485eaec6a6a8a"
-dependencies = [
- "pin-project-internal",
-]
-
-[[package]]
-name = "pin-project-internal"
-version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e918e4ff8c4549eb882f14b3a4bc8c8bc93de829416eacf579f1207a8fbf861"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.106",
-]
 
 [[package]]
 name = "pin-project-lite"
@@ -2587,15 +2429,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d"
 
 [[package]]
-name = "rustc_version"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
-dependencies = [
- "semver",
-]
-
-[[package]]
 name = "rustix"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2605,7 +2438,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2697,12 +2530,6 @@ name = "self_cell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
-
-[[package]]
-name = "semver"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d767eb0aabc880b29956c35734170f26ed551a859dbd361d140cdbeca61ab1e2"
 
 [[package]]
 name = "serde"
@@ -2821,7 +2648,7 @@ checksum = "56199f7ddabf13fe5074ce809e7d3f42b42ae711800501b5b16ea82ad029c39d"
 [[package]]
 name = "skaera"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "skaera-core",
  "skaera-wayland",
@@ -2831,7 +2658,7 @@ dependencies = [
 [[package]]
 name = "skaera-core"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2840,20 +2667,14 @@ dependencies = [
  "async-task",
  "backtrace",
  "cosmic-text",
- "ctor",
- "derive_more",
  "etagere",
  "futures",
  "image",
  "inventory",
- "itertools",
  "log",
  "lyon",
- "num_cpus",
  "parking",
  "parking_lot",
- "pathfinder_geometry",
- "pin-project",
  "profiling",
  "rand",
  "raw-window-handle",
@@ -2866,20 +2687,18 @@ dependencies = [
  "slotmap",
  "smallvec",
  "smol",
- "strum 0.27.2",
  "sys-locale",
  "taffy",
- "thiserror 2.0.21",
+ "thiserror",
  "unicode-linebreak",
  "unicode-segmentation",
  "usvg",
- "waker-fn",
 ]
 
 [[package]]
 name = "skaera-decode"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "bytemuck",
  "fast_image_resize",
@@ -2896,14 +2715,14 @@ dependencies = [
  "rustix",
  "seccompiler",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror",
  "usvg",
 ]
 
 [[package]]
 name = "skaera-macros"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2913,7 +2732,7 @@ dependencies = [
 [[package]]
 name = "skaera-render"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "anyhow",
  "blade-graphics",
@@ -2932,17 +2751,16 @@ dependencies = [
 [[package]]
 name = "skaera-wayland"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "accesskit",
  "accesskit_unix",
  "anyhow",
  "ashpd",
+ "async-channel",
  "async-task",
  "calloop",
  "calloop-wayland-source",
- "filedescriptor",
- "flume",
  "futures",
  "kbvm",
  "libc",
@@ -2953,7 +2771,6 @@ dependencies = [
  "skaera-core",
  "skaera-render",
  "smol",
- "strum 0.27.2",
  "url",
  "wayland-backend",
  "wayland-client",
@@ -2965,10 +2782,9 @@ dependencies = [
 [[package]]
 name = "skaera-widgets"
 version = "2026.12.24"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "ashpd",
- "async-io",
  "futures-lite",
  "jiff",
  "skaera-core",
@@ -3030,15 +2846,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
 
 [[package]]
-name = "spin"
-version = "0.9.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6980e8d7511241f8acf4aebddbb1ff938df5eebe98691418c4468d0b72a96a67"
-dependencies = [
- "lock_api",
-]
-
-[[package]]
 name = "spirv"
 version = "0.3.0+sdk-1.3.268.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3074,16 +2881,7 @@ version = "0.26.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
 dependencies = [
- "strum_macros 0.26.4",
-]
-
-[[package]]
-name = "strum"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
-dependencies = [
- "strum_macros 0.27.2",
+ "strum_macros",
 ]
 
 [[package]]
@@ -3096,18 +2894,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "rustversion",
- "syn 2.0.106",
-]
-
-[[package]]
-name = "strum_macros"
-version = "0.27.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7695ce3845ea4b33927c055a39dc438a45b059f7c1b3d91d38d10355fb8cbca7"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
  "syn 2.0.106",
 ]
 
@@ -3142,17 +2928,6 @@ dependencies = [
  "skrifa",
  "yazi",
  "zeno",
-]
-
-[[package]]
-name = "syn"
-version = "1.0.109"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
 ]
 
 [[package]]
@@ -3200,7 +2975,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.9.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#a11a20399d414c6714269ba3b4be2ec1c840fd33"
+source = "git+https://github.com/Mars7x/Skaera?tag=v2026.12.24#90e52c5d9fae2766d43f73dfb74dba1f91f185c6"
 dependencies = [
  "arrayvec",
  "grid",
@@ -3228,7 +3003,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3242,31 +3017,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
-dependencies = [
- "thiserror-impl 1.0.69",
-]
-
-[[package]]
-name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
- "thiserror-impl 2.0.21",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.106",
+ "thiserror-impl",
 ]
 
 [[package]]
@@ -3583,12 +3338,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "waker-fn"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "317211a0dc0ceedd78fb2ca9a44aed3d7b9b26f81870d485c07122b4350673b7"
-
-[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3779,7 +3528,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
