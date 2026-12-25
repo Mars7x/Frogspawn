@@ -4,7 +4,7 @@
 use super::grow::{Looks, Within};
 use super::home::{bold_title, clock, day_of};
 use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
-use crate::blocks::block;
+use crate::blocks::{self, block};
 use crate::holds::{Change, HeldServer, HeldWorld, View};
 use crate::work::Ask;
 use frogspawn_core::installation::Installation;
@@ -192,7 +192,7 @@ impl Launcher {
             .child(
                 div().flex_none().size(px(18.)).children(
                     block(&one.block)
-                        .picture(true)
+                        .picture(blocks::SMALL)
                         .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
                 ),
             )

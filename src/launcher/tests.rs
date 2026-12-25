@@ -787,6 +787,81 @@ fn a_cancelled_game_goes_back_into_what_it_came_out_of(cx: &mut TestAppContext) 
     assert!(tried.has(|launcher| launcher.game.is_some() && launcher.gone.is_none()));
 }
 
+/// The bar gets to its end before the game takes over.
+#[skaera::test]
+fn the_bar_ends_before_the_game_shows(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Open Minecraft");
+    tried.window.update(|_, cx| cx.set_animations_enabled(true));
+    tried.hear(game_picture());
+    let waits = |launcher: &Launcher| launcher.game.as_ref().unwrap().waits();
+    assert!(tried.has(waits));
+    tried.window.update(|window, cx| {
+        cx.set_animations_enabled(false);
+        window.refresh();
+    });
+    tried.window.run_until_parked();
+    assert!(!tried.has(waits));
+}
+
+/// A small one is in before its bar has moved: that goes to its end, and stays
+/// till the mods have been read again.
+#[skaera::test]
+fn a_mods_bar_ends_before_it_says_added(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let launcher = tried.launcher.clone();
+    let task = Task::Add {
+        project: "menu".into(),
+        sort: frogspawn_core::modrinth::Sort::Mod,
+        anyway: false,
+    };
+    let number = tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.begin(&one, "Mod Menu".into(), task, cx);
+            launcher.last_job
+        })
+    });
+    tried.hear(News::Tasked(number, Ok(crate::finds::Outcome::Done(one))));
+    let settle = |tried: &mut Tried| {
+        tried.window.update(|_, cx| {
+            launcher.update(cx, |launcher, cx| {
+                launcher.settle(cx);
+                launcher.arrived.len()
+            })
+        })
+    };
+    assert_eq!(settle(&mut tried), 1);
+    let mut holds = crate::holds::Holds::default();
+    holds.mods.push(frogspawn_core::mods::Added {
+        sort: frogspawn_core::modrinth::Sort::Mod,
+        file: "menu.jar".into(),
+        name: "Mod Menu".into(),
+        on: true,
+        sha1: String::new(),
+        size: 1,
+        from: Some(frogspawn_core::mods::From {
+            project: "menu".into(),
+            version: String::new(),
+            number: String::new(),
+            published: String::new(),
+            games: Vec::new(),
+            loaders: Vec::new(),
+            needs: Vec::new(),
+            clashes: Vec::new(),
+            icon: None,
+        }),
+        helper: false,
+        packed: false,
+    });
+    tried.hear(News::Holds([(id, holds)].into()));
+    assert_eq!(settle(&mut tried), 0);
+}
+
 #[skaera::test]
 fn a_copy_is_made_and_changed_instead(cx: &mut TestAppContext) {
     let mut tried = open(cx);

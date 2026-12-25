@@ -72,6 +72,14 @@ fn blocks_are_read_and_drawn() {
         "{top:?} {left:?} {right:?}"
     );
     assert_eq!((top[3], red(1, 1)[3]), (255, 0));
+    // A large one, drawn in strips, is the same.
+    let began = std::time::Instant::now();
+    let large = real.shapes["red-wool"].draw(1840);
+    println!("drawn in {:?}", began.elapsed());
+    for (x, y) in [(50, 20), (30, 60), (70, 60), (50, 90), (1, 1)] {
+        let there = large.get_pixel(x * 184 / 10 + 9, y * 184 / 10 + 9).0;
+        assert_eq!(there, red(x, y), "at {x}, {y}");
+    }
     // What's flat isn't shaded.
     assert_eq!(draw("odd_door").get_pixel(50, 50).0, [200, 40, 40, 255]);
     assert!(real.draw("gone", 100).is_none());

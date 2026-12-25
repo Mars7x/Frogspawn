@@ -7,6 +7,7 @@ use frogspawn_core::loader::{Jar, open, part};
 use frogspawn_core::prepare::newest_client;
 use frogspawn_core::store::Store;
 use frogspawn_core::{Error, Result};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ImageFormat, Rgba, RgbaImage};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -707,6 +708,11 @@ fn at(texture: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
     pixel.map_or([0.; 4], |pixel| pixel.0.map(|part| f32::from(part) / 255.))
 }
 
+/// How many rows of a block are drawn together, and how many such strips at
+/// once.
+const STRIP: usize = 32;
+const AT_ONCE: usize = 4;
+
 fn solid(sides: &[Side], size: u32) -> RgbaImage {
     let corners = |side: &Side| {
         let (a, b) = (add(side.corner, side.across), add(side.corner, side.down));
@@ -727,76 +733,101 @@ fn solid(sides: &[Side], size: u32) -> RgbaImage {
         .min(FILLS.1 * room / (high[1] - low[1]).max(0.1))
         .min(whole * MORE);
     let middle = [(low[0] + high[0]) / 2., (low[1] + high[1]) / 2.];
-    let mut depth = vec![f32::MIN; fine * fine];
-    let mut out = vec![[0f32; 4]; fine * fine];
-    for clear in [false, true] {
-        for side in sides {
-            let x0 = (side.corner[0] - middle[0]) * scale + room / 2.;
-            let y0 = room / 2. - (side.corner[1] - middle[1]) * scale;
-            let (ax, ay) = (side.across[0] * scale, -side.across[1] * scale);
-            let (bx, by) = (side.down[0] * scale, -side.down[1] * scale);
-            let area = ax * by - ay * bx;
-            if area.abs() < 0.01 {
-                continue;
-            }
-            let span = |from: f32, a: f32, b: f32| {
-                let ends = [from, from + a, from + b, from + a + b];
-                let low = ends.iter().copied().fold(f32::MAX, f32::min).max(0.);
-                let high = ends.iter().copied().fold(0., f32::max).min(room);
-                low as usize..high.ceil() as usize
-            };
-            for y in span(y0, ay, by) {
-                for x in span(x0, ax, bx) {
-                    let (dx, dy) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
-                    let s = (dx * by - dy * bx) / area;
-                    let t = (dy * ax - dx * ay) / area;
-                    if !(0. ..1.).contains(&s) || !(0. ..1.).contains(&t) {
-                        continue;
-                    }
-                    let (u, v) = match side.turned {
-                        1 => (t, 1. - s),
-                        2 => (1. - s, 1. - t),
-                        3 => (1. - t, s),
-                        _ => (s, t),
-                    };
-                    let [left, top, right, foot] = side.shows;
-                    let u = (left + (right - left) * u) / 16.;
-                    let v = (top + (foot - top) * v) / 16.;
-                    let [r, g, b, a] = at(&side.texture, u, v);
-                    let through = a < 0.99;
-                    if a < 0.05 || through != clear {
-                        continue;
-                    }
-                    let near = side.corner[2] + side.across[2] * s + side.down[2] * t;
-                    let place = y * fine + x;
-                    // What lies on something is as near as that is.
-                    if near < depth[place] - 0.01 {
-                        continue;
-                    }
-                    let new = [r * side.colour[0], g * side.colour[1], b * side.colour[2]];
-                    let old = &mut out[place];
-                    for at in 0..3 {
-                        old[at] = new[at] * a + old[at] * (1. - a);
-                    }
-                    old[3] = a + old[3] * (1. - a);
-                    if !clear {
-                        depth[place] = near;
+    // A strip at a time: a large one would take hundreds of megabytes whole.
+    let strip = |first: usize, drawn: &mut [u8]| {
+        let row = size as usize * 4;
+        let rows = first * 2..(first + drawn.len() / row) * 2;
+        let mut depth = vec![f32::MIN; fine * rows.len()];
+        let mut out = vec![[0f32; 4]; fine * rows.len()];
+        for clear in [false, true] {
+            for side in sides {
+                let x0 = (side.corner[0] - middle[0]) * scale + room / 2.;
+                let y0 = room / 2. - (side.corner[1] - middle[1]) * scale;
+                let (ax, ay) = (side.across[0] * scale, -side.across[1] * scale);
+                let (bx, by) = (side.down[0] * scale, -side.down[1] * scale);
+                let area = ax * by - ay * bx;
+                if area.abs() < 0.01 {
+                    continue;
+                }
+                let span = |from: f32, a: f32, b: f32| {
+                    let ends = [from, from + a, from + b, from + a + b];
+                    let low = ends.iter().copied().fold(f32::MAX, f32::min).max(0.);
+                    let high = ends.iter().copied().fold(0., f32::max).min(room);
+                    low as usize..high.ceil() as usize
+                };
+                let down = span(y0, ay, by);
+                for y in down.start.max(rows.start)..down.end.min(rows.end) {
+                    for x in span(x0, ax, bx) {
+                        let (dx, dy) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+                        let s = (dx * by - dy * bx) / area;
+                        let t = (dy * ax - dx * ay) / area;
+                        if !(0. ..1.).contains(&s) || !(0. ..1.).contains(&t) {
+                            continue;
+                        }
+                        let (u, v) = match side.turned {
+                            1 => (t, 1. - s),
+                            2 => (1. - s, 1. - t),
+                            3 => (1. - t, s),
+                            _ => (s, t),
+                        };
+                        let [left, top, right, foot] = side.shows;
+                        let u = (left + (right - left) * u) / 16.;
+                        let v = (top + (foot - top) * v) / 16.;
+                        let [r, g, b, a] = at(&side.texture, u, v);
+                        let through = a < 0.99;
+                        if a < 0.05 || through != clear {
+                            continue;
+                        }
+                        let near = side.corner[2] + side.across[2] * s + side.down[2] * t;
+                        let place = (y - rows.start) * fine + x;
+                        // What lies on something is as near as that is.
+                        if near < depth[place] - 0.01 {
+                            continue;
+                        }
+                        let new = [r * side.colour[0], g * side.colour[1], b * side.colour[2]];
+                        let old = &mut out[place];
+                        for at in 0..3 {
+                            old[at] = new[at] * a + old[at] * (1. - a);
+                        }
+                        old[3] = a + old[3] * (1. - a);
+                        if !clear {
+                            depth[place] = near;
+                        }
                     }
                 }
             }
         }
-    }
-    RgbaImage::from_fn(size, size, |x, y| {
-        let (x, y) = (x as usize * 2, y as usize * 2);
-        let four = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
-        let mut sum = [0.; 4];
-        for (x, y) in four {
-            for (part, of) in sum.iter_mut().zip(out[y * fine + x]) {
-                *part += of / 4.;
+        for (at, drawn) in drawn.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (at % size as usize * 2, at / size as usize * 2);
+            let four = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+            let mut sum = [0.; 4];
+            for (x, y) in four {
+                for (part, of) in sum.iter_mut().zip(out[y * fine + x]) {
+                    *part += of / 4.;
+                }
             }
+            *drawn = pixel(livelier(sum)).0;
         }
-        pixel(livelier(sum))
-    })
+    };
+    let mut picture = RgbaImage::new(size, size);
+    let mut strips: Vec<_> = picture
+        .chunks_mut(size as usize * 4 * STRIP)
+        .enumerate()
+        .collect();
+    let each = strips.len().div_ceil(AT_ONCE).max(1);
+    // Each has some of the middle, where there's the most to draw.
+    strips.sort_by_key(|(at, _)| at % AT_ONCE);
+    std::thread::scope(|scope| {
+        for some in strips.chunks_mut(each) {
+            let strip = &strip;
+            scope.spawn(move || {
+                for (at, drawn) in some {
+                    strip(*at * STRIP, drawn);
+                }
+            });
+        }
+    });
+    picture
 }
 
 /// How much brighter blocks are than their textures, and how much stronger
@@ -853,7 +884,9 @@ impl Real {
     pub fn draw(&self, id: &str, size: u32) -> Option<Vec<u8>> {
         let mut bytes = Cursor::new(Vec::new());
         let picture = self.shapes.get(id)?.draw(size);
-        picture.write_to(&mut bytes, ImageFormat::Png).ok()?;
+        let quickly =
+            PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Sub);
+        picture.write_with_encoder(quickly).ok()?;
         Some(bytes.into_inner())
     }
 }

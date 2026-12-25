@@ -9,7 +9,8 @@ use frogspawn_core::installation::Installation;
 use frogspawn_core::store::Store;
 use real::Real;
 use std::path::PathBuf;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 pub struct Block {
     pub id: &'static str,
@@ -86,15 +87,22 @@ pub fn free(all: &[Installation]) -> &'static str {
         .map_or(BLOCKS[0].id, |block| block.id)
 }
 
-/// How large the game's are drawn, for where they fill a card and where
-/// there are many.
-const LARGE: u32 = 400;
-const SMALL: u32 = 160;
+/// How large the game's are drawn, in pixels: where there are many, on a card,
+/// in a large picture, and as large as a window.
+pub const SMALL: u32 = 160;
+pub const CARD: u32 = 400;
+pub const LARGE: u32 = 800;
+const LARGER: [u32; 3] = [LARGE, 1200, 1840];
+
+/// How large to draw one for a place so many pixels across.
+pub fn size_for(pixels: f32) -> u32 {
+    let enough = |size: &u32| *size as f32 >= pixels;
+    LARGER.into_iter().find(enough).unwrap_or(LARGER[2])
+}
 
 impl Block {
     /// Its picture's name among the app's assets, once it's known which.
-    pub fn picture(&self, small: bool) -> Option<String> {
-        let size = if small { SMALL } else { LARGE };
+    pub fn picture(&self, size: u32) -> Option<String> {
         match REAL.get().is_some_and(|real| real.has(self.id)) {
             true => Some(format!("blocks/real/{size}/{}", self.id)),
             false => LOOKED.get().map(|()| self.drawing()),
@@ -117,6 +125,30 @@ impl Block {
     }
 }
 
+/// The large ones drawn last, as they're kept in a file: one's asked for again
+/// and again as it grows, and takes a moment to draw.
+static DRAWN: Mutex<Vec<(String, u32, Vec<u8>)>> = Mutex::new(Vec::new());
+const KEPT: usize = 4;
+
+fn large(real: &Real, id: &str, size: u32) -> Option<Vec<u8>> {
+    // Whoever else wants it waits for it, rather than drawing it too.
+    let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = drawn.iter().position(|one| one.0 == id && one.1 == size);
+    let one = match kept {
+        Some(at) => drawn.remove(at),
+        None => {
+            let began = Instant::now();
+            let one = (id.to_owned(), size, real.draw(id, size)?);
+            log::debug!("{id} drawn at {size} in {:?}", began.elapsed());
+            one
+        }
+    };
+    let bytes = one.2.clone();
+    drawn.insert(0, one);
+    drawn.truncate(KEPT);
+    Some(bytes)
+}
+
 /// The picture called that.
 pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
     if let Some(rest) = path.strip_prefix("blocks/behind/") {
@@ -124,7 +156,12 @@ pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
     }
     let real = path.strip_prefix("blocks/real/").and_then(|rest| {
         let (size, id) = rest.split_once('/')?;
-        REAL.get()?.draw(id, size.parse().ok()?)
+        let size = size.parse().ok()?;
+        let real = REAL.get()?;
+        match size < LARGE {
+            true => real.draw(id, size),
+            false => large(real, id, size),
+        }
     });
     real.map_or_else(|| std::fs::read(data().join(path)), Ok)
 }

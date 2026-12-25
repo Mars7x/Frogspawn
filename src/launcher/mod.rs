@@ -45,7 +45,7 @@ use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
 use frogspawn_sound::Sense;
 use game::Game;
 use grow::Places;
-use mods::{Finds, Job};
+use mods::{Arrived, Finds, Job};
 pub use signin::Step;
 use signin::{First, Signing};
 use skaera::widgets::focus::Ring;
@@ -217,6 +217,8 @@ pub struct Launcher {
     held: HashMap<String, u64>,
     /// What's downloading, and what couldn't be.
     jobs: Vec<Job>,
+    /// What was just put in: its bar goes to its end first.
+    arrived: Vec<Arrived>,
     last_job: u64,
     finds: Finds,
     words: Entity<TextInput>,
@@ -419,6 +421,7 @@ impl Launcher {
             holds: AllHolds::new(),
             held: HashMap::new(),
             jobs: Vec::new(),
+            arrived: Vec::new(),
             last_job: 0,
             finds: Finds::default(),
             words,
@@ -744,8 +747,10 @@ impl Launcher {
                     .timer(Duration::from_millis(200))
                     .await;
                 let going = launcher.update(cx, |launcher, cx| {
+                    launcher.settle(cx);
                     cx.notify();
                     !launcher.getting.is_empty()
+                        || !launcher.arrived.is_empty()
                         || launcher.jobs.iter().any(|job| job.failed.is_none())
                         || launcher.game.as_ref().is_some_and(Game::is_starting)
                 });

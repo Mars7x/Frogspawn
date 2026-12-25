@@ -13,7 +13,9 @@ use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
 use frogspawn_core::mods::{Added, needed_by};
 use frogspawn_core::version::is_snapshot;
 use skaera::widgets::icons::icon;
+use skaera::widgets::motion::{self, reveal_still};
 use skaera::widgets::preferences::parted;
+use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, Banner, BannerKind, Button, ButtonSize, LazyLayout, NavigationPage, PictureCard,
@@ -26,7 +28,7 @@ use skaera::{
 };
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long after the last letter typed it's looked for.
 const TYPING: Duration = Duration::from_millis(250);
@@ -72,6 +74,16 @@ pub(super) struct Job {
     pub wanted: Option<Wanted>,
 }
 
+/// Something that's in by now, for its bar.
+pub(super) struct Arrived {
+    of: String,
+    project: String,
+    since: Instant,
+}
+
+/// The longest its bar waits for the mods to be read again.
+const PATIENCE: f32 = 4.;
+
 /// What's looked for, and what was found.
 #[derive(Default)]
 pub(super) struct Finds {
@@ -106,6 +118,18 @@ impl Launcher {
         jobs.find(|job| {
             (of.is_none() || job.of.as_deref() == of) && job.project.as_deref() == Some(project)
         })
+    }
+
+    /// Those whose bar has been to its end say they're added.
+    pub(super) fn settle(&mut self, cx: &Context<Self>) {
+        let finish = if motion::animate(cx) { FINISH } else { 0. };
+        let mut arrived = std::mem::take(&mut self.arrived);
+        arrived.retain(|one| {
+            let waited = motion::elapsed(one.since).as_secs_f32();
+            let there = self.has(&one.of, &one.project).is_some();
+            waited < if there { finish } else { PATIENCE }
+        });
+        self.arrived = arrived;
     }
 
     /// Whether something about `id` is being changed.
@@ -225,6 +249,14 @@ impl Launcher {
             Ok(Outcome::Done(now)) => {
                 let job = self.jobs.remove(at);
                 let id = now.id.clone();
+                if let (Some(of), Some(project)) = (job.of.clone(), job.project.clone()) {
+                    self.arrived.push(Arrived {
+                        of,
+                        project,
+                        since: motion::now(),
+                    });
+                    self.watch(cx);
+                }
                 // Only what the change was of: its name may be another by now.
                 if let Some(one) = self.all.iter_mut().find(|one| one.id == id) {
                     one.version = now.version;
@@ -764,6 +796,35 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = format!("add-{project}");
+        let there = |shown| {
+            let words = div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .text_size(text::SECONDARY.px())
+                .text_color(style.muted)
+                .child(icon("object-select", 14.))
+                .child("Added");
+            reveal_still(
+                ElementId::Name(format!("added-{project}").into()),
+                shown,
+                words,
+            )
+        };
+        let adding = |fraction| {
+            let bar = ProgressBar::new(fraction)
+                .id(ElementId::Name(id.clone().into()))
+                .label(format!("Adding {name}"))
+                .glide(ElementId::Name(format!("adding-{project}").into()))
+                .build(style);
+            // It fades in where its bar was.
+            let next = div().absolute().right_0().child(there(false));
+            let place = div().relative().flex().items_center();
+            place
+                .child(div().w(px(56.)).child(bar))
+                .child(next)
+                .into_any_element()
+        };
         if let Some(job) = self.job(of, project) {
             let number = job.number;
             if job.failed.is_some() {
@@ -776,27 +837,14 @@ impl Launcher {
                     })
                     .into_any_element();
             }
-            return div()
-                .w(px(56.))
-                .child(
-                    ProgressBar::new(job.progress.fraction())
-                        .id(ElementId::Name(id.into()))
-                        .label(format!("Adding {name}"))
-                        .glide(ElementId::Name(format!("adding-{project}").into()))
-                        .build(style),
-                )
-                .into_any_element();
+            return adding(job.progress.fraction());
+        }
+        let arrived = |one: &Arrived| Some(one.of.as_str()) == of && one.project == project;
+        if self.arrived.iter().any(arrived) {
+            return adding(1.);
         }
         if of.is_some_and(|of| self.has(of, project).is_some()) {
-            return div()
-                .flex()
-                .items_center()
-                .gap(px(space::XS))
-                .text_size(text::SECONDARY.px())
-                .text_color(style.muted)
-                .child(icon("object-select", 14.))
-                .child("Added")
-                .into_any_element();
+            return there(true).into_any_element();
         }
         let button = Button::new(id.clone()).size(ButtonSize::Small).label("Add");
         let spoken = format!("Add {name}");

@@ -5,6 +5,7 @@ use super::home::{
     close_button, hero_action, hero_actions, hero_button, hero_shade, hero_words, open_tag, picture,
 };
 use super::{HERO_RADIUS, Launcher, Page};
+use crate::blocks;
 use frogspawn_core::launch::Place;
 use skaera::widgets::Style;
 use skaera::widgets::navigation::{GrowEnd, PictureSpot};
@@ -228,7 +229,10 @@ impl Launcher {
     /// The picture of what `page` is about, shaded where there's a name on it.
     fn looks(&self, page: &Page, wide: bool, size: f32, named: bool) -> Option<AnyElement> {
         let shown = match page {
-            Page::Installation(id) => picture(self.one(id)?, wide, 0.),
+            Page::Installation(id) => {
+                let size = if named { blocks::LARGE } else { blocks::CARD };
+                picture(self.one(id)?, wide, 0., size)
+            }
             _ => self.spot(page)?.1.picture(wide, size, 0.),
         };
         let left = self.left_at(page).filter(|_| named);

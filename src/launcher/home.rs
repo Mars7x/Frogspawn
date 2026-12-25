@@ -5,7 +5,7 @@ use super::game::Still;
 use super::grow::{Looks, Within};
 use super::worlds::Spot;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
-use crate::blocks::{Block, block};
+use crate::blocks::{self, Block, block};
 use crate::holds::{Drawn, HeldWorld};
 use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
@@ -25,6 +25,7 @@ use skaera::{
     AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
     Window, black, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, white,
 };
+use std::time::Duration;
 
 pub(super) const WIDEST: f32 = 1040.;
 const CARD: f32 = 230.;
@@ -573,7 +574,7 @@ impl Launcher {
         };
         let own = Page::Installation(one.id.clone());
         let land = (self.left_at(&own), None);
-        let art = |_| picture(one, true, HERO_RADIUS);
+        let art = |_| picture(one, true, HERO_RADIUS, blocks::LARGE);
         let name = format!("land-{}-{opens}", one.id);
         let shown = Self::land(name, land, art, style, window, cx);
         let shown = match opens {
@@ -741,7 +742,7 @@ impl Launcher {
         self.card_frame(
             &id,
             one.name.clone(),
-            picture(one, false, 0.),
+            picture(one, false, 0., blocks::CARD),
             line,
             retry,
             Page::Installation(id.clone()),
@@ -917,7 +918,7 @@ pub(super) fn small(style: &Style) -> Div {
 }
 
 /// The block of `one`, with sparks and petals around it, filling what it's in.
-pub(super) fn picture(one: &Installation, wide: bool, corners: f32) -> Div {
+pub(super) fn picture(one: &Installation, wide: bool, corners: f32, size: u32) -> Div {
     let block = block(&one.block);
     let behind = img(block.behind(&one.id, wide))
         .absolute()
@@ -927,14 +928,14 @@ pub(super) fn picture(one: &Installation, wide: bool, corners: f32) -> Div {
         .object_fit(ObjectFit::Cover);
     on_colour(block, corners)
         .child(behind)
-        .children(shown(block, false))
+        .children(shown(block, size))
 }
 
 /// The block called `id` on its own colour, where there are many of them, or
 /// little room.
 pub(super) fn small_picture(id: &str, corners: f32) -> Div {
     let block = block(id);
-    on_colour(block, corners).children(shown(block, true))
+    on_colour(block, corners).children(shown(block, blocks::SMALL))
 }
 
 fn on_colour(block: &Block, corners: f32) -> Div {
@@ -949,9 +950,17 @@ fn on_colour(block: &Block, corners: f32) -> Div {
         .justify_center()
 }
 
-fn shown(block: &Block, small: bool) -> Option<Img> {
-    let picture = block.picture(small)?;
-    Some(img(picture).size_full().object_fit(ObjectFit::Contain))
+fn shown(block: &'static Block, size: u32) -> Option<Img> {
+    let fill = |picture: String| img(picture).size_full().object_fit(ObjectFit::Contain);
+    let shown = fill(block.picture(size)?);
+    // A large one takes a moment to draw: a smaller one is there till then.
+    let smaller = match size {
+        blocks::SMALL | blocks::CARD => return Some(shown),
+        blocks::LARGE => block.picture(blocks::CARD)?,
+        _ => block.picture(blocks::LARGE)?,
+    };
+    let till = move || fill(smaller.clone()).into_any_element();
+    Some(shown.with_loading(till).loading_after(Duration::ZERO))
 }
 
 fn moment(seconds: u64) -> Timestamp {

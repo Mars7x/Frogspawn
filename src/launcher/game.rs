@@ -5,22 +5,24 @@
 use super::grow::Origin;
 use super::home::picture;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
+use crate::blocks;
 use crate::holds::Change;
 use crate::work::{Ask, News};
 use frogspawn_core::fetch::Progress;
-use frogspawn_core::installation::{self, Installation, now};
+use frogspawn_core::installation::{self, now};
 use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Buffer, Event, Input, Picture, Stage};
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
+use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{size, space};
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
 use skaera::{
-    AnyElement, Bounds, Context, CursorStyle, DmaBufFrame, FocusHandle, KeyDownEvent, KeyUpEvent,
-    ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta, Window,
-    black, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
+    AnyElement, Bounds, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, KeyDownEvent,
+    KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta,
+    Window, black, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -73,6 +75,8 @@ pub(super) struct Game {
     was: Option<Bounds<Pixels>>,
     /// How far its first picture has come in.
     first: Track,
+    /// When that came: it's shown once the bar has got to its end.
+    came: Option<Instant>,
     bar: bool,
     /// How far the bar has come down.
     down: Track,
@@ -152,6 +156,12 @@ impl Game {
     /// Whether it's still to show its first picture.
     pub fn is_starting(&self) -> bool {
         self.picture.is_none()
+    }
+
+    /// Whether its first picture waits for the bar.
+    #[cfg(test)]
+    pub fn waits(&self) -> bool {
+        self.came.is_some()
     }
 
     /// Whether it's over the launcher.
@@ -279,6 +289,7 @@ impl Launcher {
             was: origin.as_ref().and_then(|origin| self.origin_at(origin)),
             origin,
             first: Track::new(FIRST, FIRST, 0.),
+            came: None,
             bar: false,
             down: Track::new(BAR_IN, BAR_OUT, 0.),
             focus: cx.focus_handle(),
@@ -401,7 +412,7 @@ impl Launcher {
                     .replace(Rc::new(RefCell::new(picture)))
                     .is_none();
                 if first {
-                    game.first.set(true, motion::animate(cx));
+                    game.came = Some(motion::now());
                     let id = game.id.clone();
                     let place = game.place.clone();
                     self.change(&id, cx, |one| {
@@ -637,6 +648,14 @@ impl Launcher {
         let animate = motion::animate(cx);
         if let Some(game) = self.game.as_mut().or(self.gone.as_mut()) {
             game.down.set(game.bar, animate);
+            if let Some(came) = game.came {
+                if !animate || motion::elapsed(came).as_secs_f32() >= FINISH {
+                    game.came = None;
+                    game.first.set(true, animate);
+                } else {
+                    motion::next_frame(window);
+                }
+            }
         }
         let game = self.game.as_ref().or(self.gone.as_ref())?;
         let (come, moving) = game.grown.sample();
@@ -669,8 +688,13 @@ impl Launcher {
             let playing = self.playing(game, shown, corners, window, cx);
             div().absolute().inset_0().opacity(first).child(playing)
         });
-        let starting = (game.is_starting() || first < 1.)
-            .then(|| self.starting(game, one, corners, come, style, cx));
+        let room = window.viewport_size();
+        let across = f32::from(room.width.min(room.height)) * window.scale_factor();
+        let size = blocks::size_for(across);
+        let starting = (game.is_starting() || first < 1.).then(|| {
+            let behind = picture(one, true, corners, size);
+            self.starting(game, behind, corners, come, style, cx)
+        });
         let bar = (down > 0.).then(|| {
             let back = self.button(
                 "show-launcher",
@@ -722,11 +746,13 @@ impl Launcher {
         let view = match (game.was, self.room()) {
             // Out of the picture that opened it, which it lies on exactly.
             (Some(was), Some(room)) => {
-                let far = |small: Pixels, large: Pixels| small + (large - small) * eased;
-                view.left(far(was.left(), px(0.)))
-                    .top(far(was.top(), px(0.)))
-                    .w(far(was.size.width, room.size.width))
-                    .h(far(was.size.height, room.size.height))
+                // By its edges: once it's open it fills the window, even one
+                // that has just become another size.
+                let near = |edge: Pixels| edge * (1. - eased);
+                view.left(near(was.left()))
+                    .top(near(was.top()))
+                    .right(near(room.size.width - was.right()))
+                    .bottom(near(room.size.height - was.bottom()))
             }
             // From nothing that's seen: a little in from the window's edges.
             _ => {
@@ -754,7 +780,7 @@ impl Launcher {
     fn starting(
         &self,
         game: &Game,
-        one: &Installation,
+        behind: Div,
         corners: f32,
         come: f32,
         style: &Style,
@@ -762,6 +788,7 @@ impl Launcher {
     ) -> AnyElement {
         let step = game.step();
         let fraction = match game.since {
+            _ if !game.is_starting() => 1.,
             None => game.progress.fraction() * 0.6,
             Some(since) => {
                 let waited = since.elapsed().as_secs_f32();
@@ -799,7 +826,7 @@ impl Launcher {
             .when(game.is_starting(), |view| view.track_focus(&game.focus))
             .absolute()
             .inset_0()
-            .child(picture(one, true, corners))
+            .child(behind)
             .child(shade)
             .child(
                 div()

@@ -191,16 +191,9 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             let played = worlds::list(store, one)
                 .into_iter()
                 .filter(|world| !world.fresh && world.played >= since);
-            let mut count = 0;
             for world in played {
                 worlds::back_up(store, one, &world.folder, "After playing", keep)?;
-                count += 1;
             }
-            return Ok(match count {
-                0 => Done::Quietly,
-                1 => Done::Say("Your world is backed up".to_owned()),
-                _ => Done::Say("Your worlds are backed up".to_owned()),
-            });
         }
         Change::Undo(Undo::Installation(one, place)) => {
             installation::undelete(store, &one, &place)?;
