@@ -642,6 +642,18 @@ fn a_game_holds_the_pointer_to_look_around(cx: &mut TestAppContext) {
     // Not before there's anything to look at.
     tried.hear(looks(true));
     assert!(!tried.window.pointer_lock().0);
+    tried.hear(game_picture());
+    assert!(tried.window.pointer_lock().0 && tried.window.keeps_screen_on());
+    tried.hear(looks(false));
+    assert!(!tried.window.pointer_lock().0);
+    tried.hear(looks(true));
+    assert!(tried.window.pointer_lock().0);
+    tried.hear(News::Ended(Ok(true)));
+    assert!(!tried.window.pointer_lock().0 && !tried.window.keeps_screen_on());
+}
+
+/// A picture of the game's.
+fn game_picture() -> News {
     let fd: std::os::fd::OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
     let buffer = Buffer {
         fd: Arc::new(fd),
@@ -653,14 +665,100 @@ fn a_game_holds_the_pointer_to_look_around(cx: &mut TestAppContext) {
         modifier: 0,
         opaque: true,
     };
-    tried.hear(News::Game(Event::Picture(Picture { number: 1, buffer })));
-    assert!(tried.window.pointer_lock().0 && tried.window.keeps_screen_on());
-    tried.hear(looks(false));
-    assert!(!tried.window.pointer_lock().0);
-    tried.hear(looks(true));
-    assert!(tried.window.pointer_lock().0);
+    News::Game(Event::Picture(Picture { number: 1, buffer }))
+}
+
+#[skaera::test]
+fn cancel_leaves_the_game_open(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Open Minecraft");
+    tried.hear(game_picture());
+    let launcher = tried.launcher.clone();
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| launcher.show_launcher(window, cx));
+    });
+    tried.press("ctrl-q");
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Leave)));
+    tried.choose("Cancel");
+    assert!(tried.has(|launcher| launcher.open.is_none() && launcher.game.is_some()));
+}
+
+/// The large picture is the game as it was left, with a way back in there and
+/// on the other tabs, and Close.
+#[skaera::test]
+fn a_game_thats_open_says_so_everywhere(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    tried.choose("Open Minecraft");
+    tried.hear(game_picture());
+    let News::Game(Event::Picture(picture)) = game_picture() else {
+        unreachable!();
+    };
+    tried.hear(News::Game(Event::Left(Some(picture))));
+    let launcher = tried.launcher.clone();
+    let leave = |tried: &mut Tried| {
+        tried.window.update(|window, cx| {
+            launcher.update(cx, |launcher, cx| launcher.show_launcher(window, cx));
+        });
+        tried.window.run_until_parked();
+    };
+    let shown = |launcher: &Launcher| launcher.game.as_ref().unwrap().is_shown();
+    leave(&mut tried);
+    let page = Page::Installation(id);
+    assert!(tried.has(|launcher| launcher.left_at(&page).is_some() && !shown(launcher)));
+    tried.choose("Go back in");
+    assert!(tried.has(shown));
+    leave(&mut tried);
+    tried.press("ctrl-2");
+    let name = tried.has(|launcher| launcher.open_name()).unwrap();
+    tried.choose(&name);
+    assert!(tried.has(shown));
+    leave(&mut tried);
+    tried.press("ctrl-1");
+    tried.choose("Close");
+    assert!(tried.has(Launcher::is_closing));
     tried.hear(News::Ended(Ok(true)));
-    assert!(!tried.window.pointer_lock().0 && !tried.window.keeps_screen_on());
+    assert!(tried.has(|launcher| launcher.left_at(&page).is_none()));
+}
+
+/// The world's own time is read only once it's backed up, and until then its
+/// installation is newer: the game would go back into another picture.
+#[skaera::test]
+fn what_was_played_stays_at_the_top_as_it_closes(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let change = Change::NewWorld("Pond".into(), Mode::Survival);
+    crate::holds::change(&tried.store, &one, change, 5).unwrap();
+    let mut holds = crate::holds::look(&tried.store, &one);
+    holds.opens = true;
+    // Last played long ago.
+    holds.worlds[0].world.played = 1;
+    let place = Place::World(holds.worlds[0].world.folder.clone());
+    tried.hear(News::Holds([(id.clone(), holds)].into()));
+    let top = |tried: &mut Tried| {
+        tried.has(|launcher| {
+            let top = launcher.last_played(&launcher.spots(), &launcher.all[0]);
+            top.map(|(id, place)| (id.clone(), place.clone()))
+        })
+    };
+    assert_eq!(top(&mut tried), None);
+    let launcher = tried.launcher.clone();
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.play_at(&id, place.clone(), window, cx);
+        });
+    });
+    tried.hear(game_picture());
+    let played = Some((id, place));
+    assert_eq!(top(&mut tried), played);
+    tried.hear(News::Ended(Ok(true)));
+    assert!(tried.has(|launcher| launcher.game.is_none()));
+    assert_eq!(top(&mut tried), played);
 }
 
 #[skaera::test]

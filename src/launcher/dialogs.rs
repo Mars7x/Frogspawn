@@ -420,9 +420,12 @@ impl Launcher {
         cx: &Context<Self>,
         act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
     ) -> AnyElement {
-        let act = Self::act(cx, move |launcher, window, cx| {
+        let respond = cx.listener(move |launcher, yes: &bool, window, cx| {
             launcher.close_dialog();
-            act(launcher, window, cx);
+            if *yes {
+                act(launcher, window, cx);
+            }
+            cx.notify();
         });
         let lasting = matches!(look, ResponseAppearance::Destructive);
         AlertDialog::new(id, title)
@@ -434,9 +437,7 @@ impl Launcher {
             .focus_ring(&self.ring)
             .phase(phase)
             .on_response(move |response, window, cx| {
-                if response.as_ref() == answer {
-                    act(window, cx);
-                }
+                respond(&(response.as_ref() == answer), window, cx);
             })
             .on_close(Self::act(cx, |launcher, _, _| launcher.close_dialog()))
             .into_any_element()

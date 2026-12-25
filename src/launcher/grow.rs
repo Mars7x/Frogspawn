@@ -1,7 +1,9 @@
 //! What opens from a card grows out of its picture, and goes back into it:
 //! where those pictures are, and what they look like.
 
-use super::home::{hero_action, hero_button, hero_shade, hero_words, picture};
+use super::home::{
+    close_button, hero_action, hero_actions, hero_button, hero_shade, hero_words, open_tag, picture,
+};
 use super::{HERO_RADIUS, Launcher, Page};
 use frogspawn_core::launch::Place;
 use skaera::widgets::Style;
@@ -36,9 +38,15 @@ pub(super) struct Origin {
     spot: PictureSpot,
     looks: Looks,
     page: Page,
+    /// The page it's on, where it opens `page` from there.
+    on: Option<Option<Page>>,
 }
 
 impl Origin {
+    pub(super) fn now_looks(&mut self, looks: Looks) {
+        self.looks = looks;
+    }
+
     /// How round its corners are.
     pub(super) fn corners(&self) -> f32 {
         self.looks.corners
@@ -147,7 +155,8 @@ impl Launcher {
             Place::Server(address) => Page::Server(id, address),
         };
         let on = self.pages.last();
-        let (spot, looks) = if on == Some(&page) {
+        let top = on == Some(&page);
+        let (spot, looks) = if top {
             let named = matches!(page, Page::Installation(_));
             let looks = Looks {
                 size: 96.,
@@ -161,7 +170,20 @@ impl Launcher {
             open.get(&(on.cloned(), page.clone()))?.clone()
         };
         spot.bounds()?;
-        Some(Origin { spot, looks, page })
+        let on = (!top).then(|| on.cloned());
+        Some(Origin {
+            spot,
+            looks,
+            page,
+            on,
+        })
+    }
+
+    /// How that picture looks by now: a card's may have become the large one.
+    pub(super) fn looks_now(&self, origin: &Origin) -> Option<Looks> {
+        let held = (origin.on.clone()?, origin.page.clone());
+        let open = self.places.open.borrow();
+        open.get(&held).map(|(_, looks)| *looks)
     }
 
     /// Where that is in the window's room, while it's drawn.
@@ -197,6 +219,7 @@ impl Launcher {
                     // nothing-custom: block, the light it had as it was pressed.
                     div().absolute().inset_0().bg(style.picture_light())
                 }))
+                .children((hero && self.goes_back_in(&origin.page)).then(|| open_tag(style)))
                 .children(words)
                 .children(play.flatten()),
         )
@@ -208,7 +231,11 @@ impl Launcher {
             Page::Installation(id) => picture(self.one(id)?, wide, 0.),
             _ => self.spot(page)?.1.picture(wide, size, 0.),
         };
-        let shown = div().size_full().child(shown);
+        let left = self.left_at(page).filter(|_| named);
+        let shown = div()
+            .size_full()
+            .child(shown)
+            .children(left.map(|left| left.view()));
         let shown = shown.children(named.then(|| hero_shade(0.)));
         Some(shown.into_any_element())
     }
@@ -221,6 +248,10 @@ impl Launcher {
         let corner = match phone {
             true => Corner::BottomLeft,
             false => Corner::BottomRight,
+        };
+        let end = match self.goes_back_in(page) {
+            true => end.over(Corner::TopLeft, open_tag(style)),
+            false => end,
         };
         Some(match play {
             Some(play) => end.over(corner, play),
@@ -245,7 +276,11 @@ impl Launcher {
                 (spot.name().to_owned(), line, Some(play))
             }
         };
-        let play = play.map(|play| hero_action(phone).child(play.build(style)));
-        Some((hero_words(2, name, line, phone), play))
+        let open = self.goes_back_in(page);
+        let play = play.map(|play| {
+            let close = open.then(|| close_button("grows-close", self.is_closing()).build(style));
+            hero_action(phone).child(hero_actions(close, play.build(style)))
+        });
+        Some((hero_words(2, name, line, open, phone), play))
     }
 }

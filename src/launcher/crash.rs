@@ -11,6 +11,7 @@ use skaera::widgets::motion::Phase;
 use skaera::widgets::style::{space, text};
 use skaera::widgets::{AlertDialog, Button, ButtonSize, Dialog, ResponseAppearance, Style};
 use skaera::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, px};
+use std::rc::Rc;
 
 /// The last game to stop by itself.
 #[derive(Debug)]
@@ -128,18 +129,19 @@ impl Launcher {
                 launcher.mend(mend, cx);
             }
         });
+        // Details may have opened another.
+        let shut = Rc::new(Self::act(cx, |launcher, _, _| {
+            if launcher.open == Some(Open::Crashed) {
+                launcher.close_dialog();
+            }
+        }));
+        let close = shut.clone();
         dialog
-            .on_response(move |response, window, cx| {
-                if response.as_ref() == "mend" {
-                    act(window, cx);
-                }
+            .on_response(move |response, window, cx| match response.as_ref() {
+                "mend" => act(window, cx),
+                _ => close(window, cx),
             })
-            .on_close(Self::act(cx, |launcher, _, _| {
-                // Its answers close it too, and Details has opened another.
-                if launcher.open == Some(Open::Crashed) {
-                    launcher.close_dialog();
-                }
-            }))
+            .on_close(move |window, cx| shut(window, cx))
             .into_any_element()
     }
 

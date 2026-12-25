@@ -60,8 +60,8 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, ScrollHandle, SharedString, Stateful, UniformListScrollHandle, Window, div, kept,
-    prelude::*, px,
+    ImgResourceLoader, KeyDownEvent, Resource, ScrollHandle, SharedString, Stateful,
+    UniformListScrollHandle, Window, div, kept, prelude::*, px,
 };
 use skins::{Drawn, Figure};
 use std::collections::HashMap;
@@ -212,6 +212,9 @@ pub struct Launcher {
     /// The pictures that pages grow out of.
     places: Places,
     holds: AllHolds,
+    /// How often those have been heard of: what waits for a picture gives way
+    /// to what's newer.
+    held: HashMap<String, u64>,
     /// What's downloading, and what couldn't be.
     jobs: Vec<Job>,
     last_job: u64,
@@ -266,6 +269,8 @@ pub struct Launcher {
     game: Option<Game>,
     /// The one that's closed, on its way back into the page.
     gone: Option<Game>,
+    /// What was played last since the launcher opened, and when it closed.
+    played: Option<(String, Place, u64)>,
     open: Option<Open>,
     dialog: Presence<Open>,
     /// What's typed and chosen in a dialog.
@@ -412,6 +417,7 @@ impl Launcher {
             places: Places::default(),
             heard: 0,
             holds: AllHolds::new(),
+            held: HashMap::new(),
             jobs: Vec::new(),
             last_job: 0,
             finds: Finds::default(),
@@ -446,6 +452,7 @@ impl Launcher {
             swipe: SwipeState::default(),
             game: None,
             gone: None,
+            played: None,
             open: None,
             dialog: Presence::default(),
             name,
@@ -636,7 +643,7 @@ impl Launcher {
                 let icons = icons.filter_map(|added| added.from.as_ref()?.icon.clone());
                 let icons: Vec<String> = icons.collect();
                 self.want_pictures(icons);
-                self.holds.extend(holds);
+                self.hold_all(holds, window, cx);
             }
             News::Found(search, results) => self.found(&search, results),
             News::About(key, about) => self.heard_about(key, about),
@@ -748,6 +755,51 @@ impl Launcher {
             }
         })
         .detach();
+    }
+
+    /// What's held from now on. A world whose picture is another by now keeps
+    /// the one it had until the new one can be drawn: there'd be none between.
+    fn hold_all(&mut self, holds: AllHolds, window: &mut Window, cx: &mut Context<Self>) {
+        for id in holds.keys() {
+            *self.held.entry(id.clone()).or_default() += 1;
+        }
+        for (id, holds) in holds {
+            let had = self.holds.get(&id).map(|had| &had.worlds[..]);
+            let had = had.unwrap_or_default();
+            let new = holds.worlds.iter().filter_map(|world| {
+                let was = had
+                    .iter()
+                    .find(|was| was.world.folder == world.world.folder)?;
+                let (was, now) = (was.drawn.as_ref()?, world.drawn.as_ref()?);
+                (was != now).then_some([&now.wide, &now.card])
+            });
+            let coming: Vec<_> = new
+                .flatten()
+                .map(|picture| {
+                    let picture = Resource::Path(picture.as_path().into());
+                    cx.fetch_asset::<ImgResourceLoader>(&picture).0
+                })
+                .collect();
+            if coming.is_empty() {
+                self.holds.insert(id, holds);
+                continue;
+            }
+            let number = self.held.get(&id).copied();
+            cx.spawn_in(window, async move |launcher, cx| {
+                for picture in coming {
+                    // One that can't be read is shown as any such is.
+                    let _ = picture.await;
+                }
+                let _ = launcher.update(cx, |launcher, cx| {
+                    if launcher.held.get(&id).copied() == number {
+                        launcher.holds.insert(id, holds);
+                        launcher.heard += 1;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     /// What `id` holds, looked at again.

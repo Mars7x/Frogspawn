@@ -8,6 +8,7 @@ use skaera::widgets::motion::Phase;
 use skaera::widgets::style::space;
 use skaera::widgets::{ActionRow, AlertDialog, PreferencesGroup, ResponseAppearance, Style};
 use skaera::{AnyElement, Context, div, prelude::*, px};
+use std::rc::Rc;
 
 impl Launcher {
     /// Its mods that won't work, by file and name, and why not.
@@ -70,6 +71,12 @@ impl Launcher {
                 launcher.alter(&one, Change::TurnOff(files.clone()));
             }
         });
+        let shut = Rc::new(Self::act(cx, |launcher, _, _| {
+            if matches!(launcher.open, Some(Open::Trouble(..))) {
+                launcher.close_dialog();
+            }
+        }));
+        let close = shut.clone();
         dialog
             .response("cancel", "Cancel", ResponseAppearance::Default)
             .response("anyway", "Play anyway", ResponseAppearance::Default)
@@ -81,13 +88,9 @@ impl Launcher {
             .on_response(move |response, window, cx| match response.as_ref() {
                 "anyway" => anyway(window, cx),
                 "off" => turn(window, cx),
-                _ => {}
+                _ => close(window, cx),
             })
-            .on_close(Self::act(cx, |launcher, _, _| {
-                if matches!(launcher.open, Some(Open::Trouble(..))) {
-                    launcher.close_dialog();
-                }
-            }))
+            .on_close(move |window, cx| shut(window, cx))
             .into_any_element()
     }
 }

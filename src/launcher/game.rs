@@ -4,7 +4,7 @@
 
 use super::grow::Origin;
 use super::home::picture;
-use super::{HERO_RADIUS, Launcher, Open, Tab};
+use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
 use crate::holds::Change;
 use crate::work::{Ask, News};
 use frogspawn_core::fetch::Progress;
@@ -12,10 +12,10 @@ use frogspawn_core::installation::{self, Installation, now};
 use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
-use frogspawn_stage::{Event, Input, Picture, Stage};
+use frogspawn_stage::{Buffer, Event, Input, Picture, Stage};
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
-use skaera::widgets::style::space;
+use skaera::widgets::style::{size, space};
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
 use skaera::{
     AnyElement, Bounds, Context, CursorStyle, DmaBufFrame, FocusHandle, KeyDownEvent, KeyUpEvent,
@@ -33,6 +33,9 @@ const NEAR: f32 = 46.;
 const AWAY: f32 = 70.;
 /// How long the block takes to fill the window.
 const GROW: f32 = 0.45;
+/// How long the bar takes to come down, and to go back up.
+const BAR_IN: f32 = 0.24;
+const BAR_OUT: f32 = 0.18;
 /// How long the game's first picture takes to come in over the block.
 const FIRST: f32 = 0.45;
 /// How long a game may take to close by itself before it's stopped.
@@ -52,6 +55,8 @@ pub(super) struct Game {
     /// When its display opened: from then on it's starting.
     since: Option<Instant>,
     picture: Option<Rc<RefCell<Picture>>>,
+    /// How it looked as it was left for one of its menus.
+    left: Option<Still>,
     /// Whether it shows no pointer, or holds it to look around.
     hidden: bool,
     locked: bool,
@@ -69,6 +74,8 @@ pub(super) struct Game {
     /// How far its first picture has come in.
     first: Track,
     bar: bool,
+    /// How far the bar has come down.
+    down: Track,
     focus: FocusHandle,
     /// Where it's drawn.
     area: Rc<Cell<Bounds<Pixels>>>,
@@ -76,6 +83,54 @@ pub(super) struct Game {
     filled: bool,
     /// What's to happen once it's closed.
     then: Then,
+}
+
+/// One of the game's pictures, which stays as it is.
+#[derive(Clone)]
+pub(super) struct Still(Picture);
+
+impl PartialEq for Still {
+    fn eq(&self, other: &Still) -> bool {
+        self.0.number == other.0.number
+    }
+}
+
+impl Still {
+    /// It, filling what it's in and cropped to that.
+    pub fn view(&self) -> impl IntoElement + use<> {
+        let picture = self.0.clone();
+        // nothing-custom: game, a picture the game drew.
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let (wide, tall) = (picture.buffer.width as f32, picture.buffer.height as f32);
+                let (across, down) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let scale = (across / wide.max(1.)).max(down / tall.max(1.));
+                let whole = skaera::size(px(wide * scale), px(tall * scale));
+                let half = skaera::point(whole.width / 2., whole.height / 2.);
+                let whole = Bounds::new(bounds.center() - half, whole);
+                let picture = picture.clone();
+                window.paint_live(move |shapes| {
+                    shapes.paint_dma_buf(whole, frame(&picture.buffer), true);
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+/// `buffer` as the window draws it.
+fn frame(buffer: &Buffer) -> DmaBufFrame {
+    DmaBufFrame {
+        fd: buffer.fd.clone(),
+        key: buffer.key,
+        width: buffer.width,
+        height: buffer.height,
+        stride: buffer.stride,
+        offset: buffer.offset,
+        modifier: buffer.modifier,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,6 +269,7 @@ impl Launcher {
             stage: None,
             since: None,
             picture: None,
+            left: None,
             hidden: false,
             locked: false,
             holds: false,
@@ -224,6 +280,7 @@ impl Launcher {
             origin,
             first: Track::new(FIRST, FIRST, 0.),
             bar: false,
+            down: Track::new(BAR_IN, BAR_OUT, 0.),
             focus: cx.focus_handle(),
             area: Rc::default(),
             then: Then::Nothing,
@@ -362,6 +419,7 @@ impl Launcher {
                 game.locked = locked;
                 game.bar &= !locked;
             }
+            Event::Left(left) => game.left = left.map(Still),
             Event::Fill(on) => {
                 if game.shown && window.is_fullscreen() != on {
                     window.toggle_fullscreen();
@@ -416,6 +474,9 @@ impl Launcher {
             None => {}
         }
         let (id, place) = (game.id.clone(), game.place.clone());
+        if game.picture.is_some() {
+            self.played = Some((id.clone(), place.clone(), now()));
+        }
         let (began, last) = (game.began, game.last);
         let then = std::mem::replace(&mut game.then, Then::Stay);
         if !matches!(then, Then::Quit | Then::Play(..)) && motion::animate(cx) {
@@ -435,6 +496,60 @@ impl Launcher {
                 Err(why) => self.fail("Minecraft didn’t open", why, cx),
             },
         }
+    }
+
+    /// Whether `page` is about where the game that's open went.
+    pub(super) fn is_open(&self, page: &Page) -> bool {
+        self.open_game()
+            .is_some_and(|game| match (page, &game.place) {
+                (Page::Installation(id), Place::Title) => *id == game.id,
+                (Page::World(id, at), Place::World(place))
+                | (Page::Server(id, at), Place::Server(place)) => *id == game.id && at == place,
+                _ => false,
+            })
+    }
+
+    /// The name of where the game that's open went.
+    pub(super) fn open_name(&self) -> Option<String> {
+        let game = self.open_game()?;
+        Some(match &game.place {
+            Place::Title => self.one(&game.id)?.name.clone(),
+            place => {
+                let spots = self.spots();
+                let spot = spots
+                    .iter()
+                    .find(|(one, spot)| one.id == game.id && spot.place() == *place);
+                match spot {
+                    Some((_, spot)) => spot.name().to_owned(),
+                    None => self.one(&game.id)?.name.clone(),
+                }
+            }
+        })
+    }
+
+    /// Whether `page` is where to go back into the game that's open from.
+    pub(super) fn goes_back_in(&self, page: &Page) -> bool {
+        match page {
+            Page::Installation(id) => self.open_game().is_some_and(|game| game.id == *id),
+            _ => self.is_open(page),
+        }
+    }
+
+    /// How the game `page` is about looked as it was left, if it's open.
+    pub(super) fn left_at(&self, page: &Page) -> Option<Still> {
+        let game = self.open_game().filter(|_| self.is_open(page))?;
+        game.left.clone()
+    }
+
+    /// Whether it has been asked to close.
+    pub(super) fn is_closing(&self) -> bool {
+        let game = self.game.as_ref();
+        game.is_some_and(|game| game.then != Then::Nothing)
+    }
+
+    /// Closes the game, from a page of the launcher.
+    pub(super) fn close_from_here(&mut self) {
+        self.close_game(Then::Stay);
     }
 
     /// Asks the game to close, and stops it if it doesn't.
@@ -496,12 +611,16 @@ impl Launcher {
     /// again.
     pub(super) fn follow_origin(&mut self) {
         let game = self.game.as_ref().or(self.gone.as_ref());
-        let origin = game.and_then(|game| game.origin.as_ref());
-        let Some(at) = origin.and_then(|origin| self.origin_at(origin)) else {
+        let Some(origin) = game.and_then(|game| game.origin.as_ref()) else {
             return;
         };
-        if let Some(game) = self.game.as_mut().or(self.gone.as_mut()) {
-            game.was = Some(at);
+        let (at, looks) = (self.origin_at(origin), self.looks_now(origin));
+        let Some(game) = self.game.as_mut().or(self.gone.as_mut()) else {
+            return;
+        };
+        game.was = at.or(game.was);
+        if let (Some(origin), Some(looks)) = (&mut game.origin, looks) {
+            origin.now_looks(looks);
         }
     }
 
@@ -515,13 +634,18 @@ impl Launcher {
     ) -> Option<AnyElement> {
         let home = |game: &mut Game| game.grown.sample() == (0., false);
         self.gone.take_if(home);
+        let animate = motion::animate(cx);
+        if let Some(game) = self.game.as_mut().or(self.gone.as_mut()) {
+            game.down.set(game.bar, animate);
+        }
         let game = self.game.as_ref().or(self.gone.as_ref())?;
         let (come, moving) = game.grown.sample();
         if come == 0. && !moving {
             return None;
         }
         let (first, coming) = game.first.sample();
-        if moving || coming {
+        let (down, sliding) = game.down.sample();
+        if moving || coming || sliding {
             motion::next_frame(window);
         }
         let one = self.one(&game.id)?;
@@ -547,7 +671,7 @@ impl Launcher {
         });
         let starting = (game.is_starting() || first < 1.)
             .then(|| self.starting(game, one, corners, come, style, cx));
-        let bar = game.bar.then(|| {
+        let bar = (down > 0.).then(|| {
             let back = self.button(
                 "show-launcher",
                 Button::new("show-launcher")
@@ -557,6 +681,7 @@ impl Launcher {
                 cx,
                 Self::show_launcher,
             );
+            let name = self.open_name().unwrap_or(name);
             let full = window.is_fullscreen();
             let screen = self.button(
                 "full-screen",
@@ -564,9 +689,9 @@ impl Launcher {
                     .flat()
                     .size(ButtonSize::Icon)
                     .icon(if full {
-                        "window-restore"
+                        "view-restore"
                     } else {
-                        "window-maximize"
+                        "view-fullscreen"
                     })
                     .label(if full {
                         "Leave full screen"
@@ -579,7 +704,9 @@ impl Launcher {
             );
             div()
                 .absolute()
-                .top_0()
+                .top(px(
+                    -size::header_height(false) * (1. - motion::ease_out(down))
+                ))
                 .left_0()
                 .right_0()
                 .occlude()
@@ -756,16 +883,7 @@ impl Launcher {
                     window.paint_live(move |shapes| {
                         let shown = shown.borrow();
                         let buffer = &shown.buffer;
-                        let frame = DmaBufFrame {
-                            fd: buffer.fd.clone(),
-                            key: buffer.key,
-                            width: buffer.width,
-                            height: buffer.height,
-                            stride: buffer.stride,
-                            offset: buffer.offset,
-                            modifier: buffer.modifier,
-                        };
-                        shapes.paint_dma_buf(bounds, frame, buffer.opaque);
+                        shapes.paint_dma_buf(bounds, frame(buffer), buffer.opaque);
                         stage.send(Input::Drawn(shown.number));
                     });
                 },

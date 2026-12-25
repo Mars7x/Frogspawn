@@ -172,6 +172,7 @@ struct Pending {
 type Surface = Mutex<Pending>;
 
 /// A picture on its way to the window.
+#[derive(Clone)]
 struct Waiting {
     number: u64,
     buffer: wl_buffer::WlBuffer,
@@ -221,6 +222,8 @@ struct State {
     finishing: VecDeque<Waiting>,
     /// Those the window has, the one on screen and the one before among them.
     passed: VecDeque<Waiting>,
+    /// The one there was as the game let go of the pointer.
+    kept: Option<Waiting>,
     callbacks: Vec<wl_callback::WlCallback>,
     drawn: Instant,
 }
@@ -253,6 +256,7 @@ impl State {
             keys: HashSet::new(),
             finishing: VecDeque::new(),
             passed: VecDeque::new(),
+            kept: None,
             callbacks: Vec::new(),
             drawn: Instant::now(),
         }
@@ -413,10 +417,45 @@ impl State {
         let third = |passed: &VecDeque<Waiting>| passed.get(2).map(|waiting| waiting.number);
         while third(&self.passed).is_some_and(|third| third <= number) {
             if let Some(old) = self.passed.pop_front() {
-                old.buffer.release();
+                self.give_back(&old);
             }
         }
         self.go_on();
+    }
+
+    /// The game may draw over `old`, unless it's the one that's kept.
+    fn give_back(&self, old: &Waiting) {
+        let kept = self.kept.as_ref();
+        if kept.is_none_or(|kept| kept.number != old.number) {
+            old.buffer.release();
+        }
+    }
+
+    /// The game let go of the pointer, for a menu that isn't drawn yet.
+    fn keep(&mut self) {
+        self.keep_no_more();
+        let last = self.passed.back().cloned();
+        let Some(last) = last else {
+            return;
+        };
+        if let Some(Some(buffer)) = last.buffer.data::<Option<Buffer>>() {
+            self.tell(Event::Left(Some(Picture {
+                number: last.number,
+                buffer: buffer.clone(),
+            })));
+            self.kept = Some(last);
+        }
+    }
+
+    fn keep_no_more(&mut self) {
+        let Some(kept) = self.kept.take() else {
+            return;
+        };
+        self.tell(Event::Left(None));
+        // One the window still has goes back once it's done with.
+        if self.passed.iter().all(|one| one.number != kept.number) {
+            kept.buffer.release();
+        }
     }
 
     /// The game may draw its next picture.
@@ -434,7 +473,7 @@ impl State {
         }
         while self.passed.len() > 2 {
             if let Some(old) = self.passed.pop_front() {
-                old.buffer.release();
+                self.give_back(&old);
             }
         }
         self.go_on();
@@ -585,6 +624,9 @@ impl State {
         self.fills = false;
         self.finishing.clear();
         self.passed.clear();
+        if self.kept.take().is_some() {
+            self.tell(Event::Left(None));
+        }
         self.callbacks.clear();
     }
 }
@@ -911,6 +953,7 @@ requests!(
                 let lock = init.init(id, ());
                 lock.locked();
                 state.lock = Some(lock);
+                state.keep_no_more();
                 state.pointer_changed();
             }
             constraints::Request::ConfinePointer { id, .. } => init.init(id, ()).confined(),
@@ -925,6 +968,7 @@ requests!(
     |state, lock, request, _, _| {
         if matches!(request, locked::Request::Destroy) && state.lock.as_ref() == Some(lock) {
             state.lock = None;
+            state.keep();
             state.pointer_changed();
         }
     }
