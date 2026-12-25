@@ -43,7 +43,7 @@ frogspawn-stage = { path = "crates/frogspawn-stage" }
 frogspawn-sound = { path = "crates/frogspawn-sound" }
 # Skaera, the UI toolkit. After changing its release, here and below, run
 # scripts/sync-cargo-sources.py.
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.24" }
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.25" }
 async-channel.workspace = true
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Small copies of screenshots, for the page of them.
@@ -58,7 +58,7 @@ serde_json.workspace = true
 [dev-dependencies]
 # Making a jar to read blocks from.
 zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.24", features = ["test-support"] }
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.25", features = ["test-support"] }
 tempfile.workspace = true
 
 # Optimised across crates, the lighter way: as one program ("fat") it needs
