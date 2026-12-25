@@ -16,7 +16,7 @@ use skaera::widgets::icons::icon;
 use skaera::widgets::preferences::parted;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Banner, BannerKind, Button, ButtonSize, LazyLayout, NavigationPage,
+    ActionRow, Banner, BannerKind, Button, ButtonSize, LazyLayout, NavigationPage, PictureCard,
     PreferencesGroup, ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch, Toggle,
     ToggleGroup,
 };
@@ -734,6 +734,7 @@ impl Launcher {
     ) -> AnyElement {
         let id = of.map(|one| one.id.as_str());
         let sort = self.finds.sort.unwrap_or(Sort::Mod);
+        let on_card = PictureCard::inside(style);
         self.card_frame(
             &hit.id,
             hit.title.clone(),
@@ -743,7 +744,7 @@ impl Launcher {
                 .line_clamp(2)
                 .text_ellipsis()
                 .child(hit.description.clone()),
-            Some(self.add_button(id, &hit.id, &hit.title, sort, style, cx)),
+            Some(self.add_button(id, &hit.id, &hit.title, sort, &on_card, cx)),
             Page::Project(id.map(str::to_owned), hit.id.clone()),
             width,
             Some((ICON, ICON)),

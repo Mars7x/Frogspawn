@@ -71,7 +71,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// The pages the header's tabs show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tab {
     Play,
     Screenshots,

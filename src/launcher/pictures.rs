@@ -33,21 +33,29 @@ impl Launcher {
         let page = self.tab_page("screenshots", room, style, window, cx);
         let Some(all) = &self.shots else {
             return page.content(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Spinner::new("looking", 24., style.muted).label("Finding screenshots")),
+                self.comes(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Spinner::new("looking", 24., style.muted).label("Finding screenshots"),
+                        ),
+                    style,
+                ),
             );
         };
         if all.is_empty() {
             return page.content(
-                StatusPage::new("no-screenshots", "No screenshots yet")
-                    .icon("camera")
-                    .description("Press F2 while you play.")
-                    .narrow(room < 550.)
-                    .build(style),
+                self.comes(
+                    StatusPage::new("no-screenshots", "No screenshots yet")
+                        .icon("camera")
+                        .description("Press F2 while you play.")
+                        .narrow(room < 550.)
+                        .build(style),
+                    style,
+                ),
             );
         }
         let (side, width) = page_room(room, WIDEST);
@@ -58,12 +66,15 @@ impl Launcher {
             same,
             move |launcher, style, window, cx| launcher.shots_inside(width, style, window, cx),
         );
-        page.scroll(&self.shots_scroll.0).content(column(
-            "screenshots-page",
-            &self.shots_scroll,
-            side,
-            width,
-            inside,
+        page.scroll(&self.shots_scroll.0).content(self.comes(
+            column(
+                "screenshots-page",
+                &self.shots_scroll,
+                side,
+                width,
+                inside,
+                style,
+            ),
             style,
         ))
     }

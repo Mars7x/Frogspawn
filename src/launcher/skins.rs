@@ -31,8 +31,6 @@ use std::time::{Duration, Instant};
 
 /// How long after the last skin chosen it's sent to Mojang.
 const SETTLED: Duration = Duration::from_millis(1500);
-/// The head in the header.
-const HEAD: f32 = 28.;
 /// A skin or a cape to choose.
 const CHOICE: (f32, f32) = (78., 112.);
 /// Between the figure and what's beside it.
@@ -408,18 +406,6 @@ impl Launcher {
         head.map(ImageSource::from)
     }
 
-    pub(super) fn head(&self, who: &Account, size: f32) -> Option<AnyElement> {
-        let head = self.face(who)?;
-        // nothing-custom: game, a player's own face.
-        Some(
-            img(head)
-                .size(px(size))
-                .flex_none()
-                .rounded(px(space::S))
-                .into_any_element(),
-        )
-    }
-
     /// Who plays, and the others who can.
     pub(super) fn accounts(
         &self,
@@ -453,26 +439,15 @@ impl Launcher {
         let menu = Menu::new()
             .items(each)
             .section(None::<SharedString>, Menu::new().item(add).item(remove));
-        let face = self.head(&me, HEAD).unwrap_or_else(|| {
-            img(crate::HEAD)
-                .size(px(HEAD))
-                .rounded(px(space::S))
-                .into_any_element()
-        });
-        div()
-            .flex()
-            .items_center()
-            .child(div().pl(px(6.)).child(face))
-            .child(
-                MenuButton::new("player")
-                    .label(name)
-                    .menu(menu)
-                    .menu_label("Accounts")
-                    .role(skaera::widgets::ButtonRole::Flat)
-                    .align(skaera::widgets::menu::Align::Start)
-                    .focus_ring(&self.ring)
-                    .build(style, window, cx),
-            )
+        MenuButton::new("player")
+            .picture(self.face(&me).unwrap_or_else(|| crate::HEAD.into()))
+            .label(name)
+            .menu(menu)
+            .menu_label("Accounts")
+            .role(skaera::widgets::ButtonRole::Flat)
+            .align(skaera::widgets::menu::Align::Start)
+            .focus_ring(&self.ring)
+            .build(style, window, cx)
     }
 
     /// Keeps what's changed about who plays, and shows it.
@@ -751,12 +726,8 @@ impl Launcher {
             .gap(px(BESIDE))
             .child(stage)
             .child(rest.when(phone, |rest| rest.w_full()));
-        page.scroll(&self.skins_scroll.0).content(column(
-            "skins",
-            &self.skins_scroll,
-            side,
-            width,
-            inside,
+        page.scroll(&self.skins_scroll.0).content(self.comes(
+            column("skins", &self.skins_scroll, side, width, inside, style),
             style,
         ))
     }

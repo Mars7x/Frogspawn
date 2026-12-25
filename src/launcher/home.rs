@@ -9,7 +9,9 @@ use frogspawn_core::installation::Installation;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use skaera::widgets::motion;
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
+use skaera::widgets::press::whole_light;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, PictureCard,
@@ -84,11 +86,14 @@ impl Launcher {
                 |launcher, window, cx| launcher.show_dialog(Open::Add, window, cx),
             );
             return page.content(
-                StatusPage::new("no-installations", "Ready when you are")
-                    .icon("cube")
-                    .narrow(room < 550.)
-                    .child(add)
-                    .build(style),
+                self.comes(
+                    StatusPage::new("no-installations", "Ready when you are")
+                        .icon("cube")
+                        .narrow(room < 550.)
+                        .child(add)
+                        .build(style),
+                    style,
+                ),
             );
         };
         let (side, width) = page_room(room, WIDEST);
@@ -102,12 +107,8 @@ impl Launcher {
                 launcher.home_inside(first, width, phone, style, window, cx)
             },
         );
-        page.scroll(&self.home_scroll.0).content(column(
-            "home",
-            &self.home_scroll,
-            side,
-            width,
-            inside,
+        page.scroll(&self.home_scroll.0).content(self.comes(
+            column("home", &self.home_scroll, side, width, inside, style),
             style,
         ))
     }
@@ -285,7 +286,7 @@ impl Launcher {
         let key = format!("{}-{}", one.id, spot.key());
         let id = format!("play-{key}");
         let button = Button::new(id.clone()).size(ButtonSize::Medium);
-        let play = self.play_spot(id, button, one, spot, style, cx);
+        let play = self.play_spot(id, button, one, spot, &PictureCard::inside(style), cx);
         let line = small(style).child(self.spot_line(one, one.name.clone()));
         self.card_frame(
             &key,
@@ -299,6 +300,11 @@ impl Launcher {
             style,
             cx,
         )
+    }
+
+    /// What a tab shows, coming in when the tab's gone to. The header stays.
+    pub(super) fn comes(&self, inside: impl IntoElement, style: &Style) -> AnyElement {
+        motion::crossfade("tab-comes", self.tab, style.main, inside).into_any_element()
     }
 
     /// One of the tabs' pages: who plays at the start of its header, the tabs
@@ -519,6 +525,9 @@ impl Launcher {
         let tall = f32::from(window.viewport_size().height) * 0.42;
         let level = if page.is_some() { 2 } else { 1 };
         let words = hero_words(level, name.clone(), line, phone);
+        let light = cx.global::<Style>().picture_light();
+        let light = page.is_some().then(|| whole_light(id, light, HERO_RADIUS));
+        let (lit, over) = light.unzip();
         // nothing-custom: block, a picture with a name on it.
         div()
             .id(id)
@@ -529,9 +538,11 @@ impl Launcher {
             .overflow_hidden()
             .child(shown)
             .child(hero_shade(HERO_RADIUS))
+            .children(lit)
             .children(page.map(|page| self.opener("open-hero", name, page, HERO_RADIUS, cx)))
             .child(words)
             .child(hero_action(phone).block_mouse_except_scroll().child(action))
+            .children(over)
     }
 
     fn bar(&self, id: &'static str, fraction: f32, style: &Style) -> Div {
@@ -611,7 +622,8 @@ impl Launcher {
             let button = Button::new(name.clone())
                 .size(ButtonSize::Small)
                 .label("Try again");
-            self.button(name, button, style, cx, move |launcher, _, cx| {
+            let style = PictureCard::inside(style);
+            self.button(name, button, &style, cx, move |launcher, _, cx| {
                 launcher.get_ready(&id, cx);
             })
             .into_any_element()
