@@ -261,13 +261,11 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
     tried.choose("Play");
     let place = Place::World("New world".into());
-    // Its page and its button say so once the game shows itself.
     assert!(tried.has(|launcher| {
         launcher
             .game
             .as_ref()
             .is_some_and(|game| game.place == place)
-            && !launcher.plays_at(&id, &place)
     }));
 }
 
@@ -676,52 +674,55 @@ fn cancel_leaves_the_game_open(cx: &mut TestAppContext) {
     tried.choose("Open Minecraft");
     tried.hear(game_picture());
     let launcher = tried.launcher.clone();
-    tried.window.update(|window, cx| {
-        launcher.update(cx, |launcher, cx| launcher.show_launcher(window, cx));
-    });
-    tried.press("ctrl-q");
+    tried
+        .window
+        .update(|_, cx| launcher.update(cx, |launcher, cx| launcher.quit(cx)));
     assert!(tried.has(|launcher| launcher.open == Some(Open::Leave)));
     tried.choose("Cancel");
     assert!(tried.has(|launcher| launcher.open.is_none() && launcher.game.is_some()));
 }
 
-/// The large picture is the game as it was left, with a way back in there and
-/// on the other tabs, and Close.
+/// There's no game behind the launcher: leaving it closes it, and it stays
+/// till it has.
 #[skaera::test]
-fn a_game_thats_open_says_so_everywhere(cx: &mut TestAppContext) {
+fn a_game_closes_as_its_left(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
-    tried.hear(News::Ready(id.clone(), Ok(())));
+    tried.hear(News::Ready(id, Ok(())));
     tried.choose("Open Minecraft");
     tried.hear(game_picture());
-    let News::Game(Event::Picture(picture)) = game_picture() else {
-        unreachable!();
-    };
-    tried.hear(News::Game(Event::Left(Some(picture))));
     let launcher = tried.launcher.clone();
-    let leave = |tried: &mut Tried| {
-        tried.window.update(|window, cx| {
-            launcher.update(cx, |launcher, cx| launcher.show_launcher(window, cx));
-        });
-        tried.window.run_until_parked();
-    };
-    let shown = |launcher: &Launcher| launcher.game.as_ref().unwrap().is_shown();
-    leave(&mut tried);
-    let page = Page::Installation(id);
-    assert!(tried.has(|launcher| launcher.left_at(&page).is_some() && !shown(launcher)));
-    tried.choose("Go back in");
-    assert!(tried.has(shown));
-    leave(&mut tried);
-    tried.press("ctrl-2");
-    let name = tried.has(|launcher| launcher.open_name()).unwrap();
-    tried.choose(&name);
-    assert!(tried.has(shown));
-    leave(&mut tried);
-    tried.press("ctrl-1");
-    tried.choose("Close");
-    assert!(tried.has(Launcher::is_closing));
+    tried
+        .window
+        .update(|_, cx| launcher.update(cx, |launcher, _| launcher.exit()));
+    assert!(tried.has(|launcher| {
+        let game = launcher.game.as_ref().unwrap();
+        launcher.is_closing() && game.is_shown()
+    }));
     tried.hear(News::Ended(Ok(true)));
-    assert!(tried.has(|launcher| launcher.left_at(&page).is_none()));
+    assert!(tried.has(|launcher| launcher.game.is_none() && launcher.open.is_none()));
+}
+
+/// One that's cancelled takes a moment to stop. What's pressed by then opens
+/// next, with nothing asked.
+#[skaera::test]
+fn another_opens_once_the_cancelled_one_has_stopped(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Open Minecraft");
+    tried.choose("Cancel");
+    tried.choose("Open Minecraft");
+    assert!(tried.has(|launcher| {
+        launcher.open.is_none() && !launcher.game.as_ref().unwrap().is_shown()
+    }));
+    tried.hear(News::Ended(Ok(false)));
+    assert!(tried.has(|launcher| {
+        launcher
+            .game
+            .as_ref()
+            .is_some_and(super::game::Game::is_shown)
+    }));
 }
 
 /// The world's own time is read only once it's backed up, and until then its

@@ -1,9 +1,7 @@
 //! What opens from a card grows out of its picture, and goes back into it:
 //! where those pictures are, and what they look like.
 
-use super::home::{
-    close_button, hero_action, hero_actions, hero_button, hero_shade, hero_words, open_tag, picture,
-};
+use super::home::{behind, hero_action, hero_button, hero_shade, hero_words, in_front};
 use super::{HERO_RADIUS, Launcher, Page};
 use crate::blocks;
 use frogspawn_core::launch::Place;
@@ -84,6 +82,12 @@ impl Places {
         held.0.mark()
     }
 
+    /// The spot of the picture on the page `on` that opens `page`.
+    pub(super) fn opening(&self, on: Option<Page>, page: Page) -> Option<PictureSpot> {
+        let open = self.open.borrow();
+        open.get(&(on, page)).map(|(spot, _)| spot.clone())
+    }
+
     /// Marks the picture at the top of `page`.
     pub(super) fn tops(&self, page: Page) -> impl IntoElement + use<> {
         self.top_of(&page).mark()
@@ -124,21 +128,18 @@ impl Launcher {
         let held = (on.cloned(), page.clone());
         let (spot, looks) = self.places.open.borrow().get(&held)?.clone();
         let hero = looks.within == Within::Hero;
-        let card = GrowEnd::new(&spot, self.looks(page, looks.wide, looks.size, hero)?)
+        let card = GrowEnd::new(&spot, self.looks(page, looks.wide, looks.size)?)
             .corners(px(looks.corners));
+        let card = self.with_block(card, page, hero);
         let card = match hero {
-            true => self
-                .named(card, page, phone, style)?
-                .lit(style.picture_light()),
+            true => self.named(card, page, phone, style)?,
             false => card.on(style.inset),
         };
         // A world's own page has its name in the header instead.
         let named = matches!(page, Page::Installation(_));
-        let top = GrowEnd::new(
-            &self.places.top_of(page),
-            self.looks(page, true, 96., named)?,
-        )
-        .corners(px(HERO_RADIUS));
+        let top = GrowEnd::new(&self.places.top_of(page), self.looks(page, true, 96.)?)
+            .corners(px(HERO_RADIUS));
+        let top = self.with_block(top, page, named);
         let page = match named {
             true => self.named(top, page, phone, style)?,
             false => top,
@@ -200,13 +201,7 @@ impl Launcher {
     }
 
     /// The picture there and what's on it, to fade out over the game's own.
-    pub(super) fn origin_looks(
-        &self,
-        origin: &Origin,
-        lit: bool,
-        phone: bool,
-        style: &Style,
-    ) -> Option<Div> {
+    pub(super) fn origin_looks(&self, origin: &Origin, phone: bool, style: &Style) -> Option<Div> {
         let looks = origin.looks;
         let hero = looks.within == Within::Hero;
         let words = hero.then(|| self.words_on(&origin.page, phone, style));
@@ -215,47 +210,56 @@ impl Launcher {
             div()
                 .absolute()
                 .inset_0()
-                .child(self.looks(&origin.page, looks.wide, looks.size, hero)?)
-                .children((lit && hero).then(|| {
-                    // nothing-custom: block, the light it had as it was pressed.
-                    div().absolute().inset_0().bg(style.picture_light())
+                .child(self.looks(&origin.page, looks.wide, looks.size)?)
+                .children(self.block_of(&origin.page, hero))
+                .children(hero.then(|| hero_shade(0.)))
+                .children(origin.spot.light().map(|(light, part, _)| {
+                    // nothing-custom: block, the light on it as it is by now.
+                    let light = div().absolute().inset_0().bg(light);
+                    light.opacity(part)
                 }))
-                .children((hero && self.goes_back_in(&origin.page)).then(|| open_tag(style)))
                 .children(words)
                 .children(play.flatten()),
         )
     }
 
-    /// The picture of what `page` is about, shaded where there's a name on it.
-    fn looks(&self, page: &Page, wide: bool, size: f32, named: bool) -> Option<AnyElement> {
+    /// The picture of what `page` is about, an installation's without its
+    /// block.
+    fn looks(&self, page: &Page, wide: bool, size: f32) -> Option<AnyElement> {
         let shown = match page {
-            Page::Installation(id) => {
-                let size = if named { blocks::LARGE } else { blocks::CARD };
-                picture(self.one(id)?, wide, 0., size)
-            }
+            Page::Installation(id) => behind(self.one(id)?, wide, 0.),
             _ => self.spot(page)?.1.picture(wide, size, 0.),
         };
-        let left = self.left_at(page).filter(|_| named);
-        let shown = div()
-            .size_full()
-            .child(shown)
-            .children(left.map(|left| left.view()));
-        let shown = shown.children(named.then(|| hero_shade(0.)));
-        Some(shown.into_any_element())
+        Some(div().size_full().child(shown).into_any_element())
     }
 
-    /// `end` with the name and the button on it: only how they look, with
+    /// The block in that, for a card or `large`.
+    fn block_of(&self, page: &Page, large: bool) -> Option<Div> {
+        let Page::Installation(id) = page else {
+            return None;
+        };
+        let size = if large { blocks::LARGE } else { blocks::CARD };
+        let block = in_front(self.one(id)?, size)?;
+        // As it is in its picture.
+        let room = div().absolute().inset_0().flex();
+        Some(room.items_center().justify_center().child(block))
+    }
+
+    fn with_block(&self, end: GrowEnd, page: &Page, large: bool) -> GrowEnd {
+        match self.block_of(page, large) {
+            Some(block) => end.shared(block),
+            None => end,
+        }
+    }
+
+    /// `end` with its shade, and the name and the button on it: only how they look, with
     /// nothing to press.
     fn named(&self, end: GrowEnd, page: &Page, phone: bool, style: &Style) -> Option<GrowEnd> {
         let (words, play) = self.words_on(page, phone, style)?;
-        let end = end.over(Corner::BottomLeft, words);
+        let end = end.shade(hero_shade(0.)).over(Corner::BottomLeft, words);
         let corner = match phone {
             true => Corner::BottomLeft,
             false => Corner::BottomRight,
-        };
-        let end = match self.goes_back_in(page) {
-            true => end.over(Corner::TopLeft, open_tag(style)),
-            false => end,
         };
         Some(match play {
             Some(play) => end.over(corner, play),
@@ -275,16 +279,12 @@ impl Launcher {
             _ => {
                 let (one, spot) = self.spot(page)?;
                 let play = hero_button("grows").icon("play");
-                let play = play.label(self.spot_words(&one, &spot));
+                let play = play.label("Play");
                 let line = self.spot_hero_line(&one, &spot);
                 (spot.name().to_owned(), line, Some(play))
             }
         };
-        let open = self.goes_back_in(page);
-        let play = play.map(|play| {
-            let close = open.then(|| close_button("grows-close", self.is_closing()).build(style));
-            hero_action(phone).child(hero_actions(close, play.build(style)))
-        });
-        Some((hero_words(2, name, line, open, phone), play))
+        let play = play.map(|play| hero_action(phone).child(play.build(style)));
+        Some((hero_words(2, name, line, phone), play))
     }
 }

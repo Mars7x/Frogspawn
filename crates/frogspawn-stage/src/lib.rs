@@ -51,9 +51,6 @@ pub enum Event {
         hidden: bool,
         locked: bool,
     },
-    /// The picture there was as it let go of the pointer, before whatever menu
-    /// it did so for. It stays as it is until there's another, or none.
-    Left(Option<Picture>),
     /// Whether it wants the whole screen.
     Fill(bool),
     /// Whether it has stopped answering, for a good while.

@@ -1,7 +1,6 @@
 //! The page to play from: the last played installation large at the top, the
 //! others as cards under it.
 
-use super::game::Still;
 use super::grow::{Looks, Within};
 use super::worlds::Spot;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
@@ -18,8 +17,7 @@ use skaera::widgets::press::whole_light;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, PictureCard,
-    ProgressBar, StatusIndicator, StatusPage, Style, Tag, ViewSwitcher, ViewSwitcherBar,
-    ViewSwitcherItem,
+    ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
@@ -261,11 +259,7 @@ impl Launcher {
 
     /// The line on the world or server last played.
     pub(super) fn spot_hero_line(&self, one: &Installation, spot: &Spot) -> AnyElement {
-        let words = match self.plays_at(&one.id, &spot.place()) {
-            true => one.name.clone(),
-            false => format!("{}, {}", one.name, spot.played(one)),
-        };
-        self.spot_line(one, words)
+        self.spot_line(one, format!("{}, {}", one.name, spot.played(one)))
     }
 
     /// The world or server last played, large.
@@ -300,9 +294,8 @@ impl Launcher {
                 false => shown,
             }
         };
-        let land = (self.left_at(&spot.page(one)), drawn);
         let name = format!("land-{}-{}", one.id, spot.key());
-        let shown = Self::land(name, land, art, style, window, cx);
+        let shown = Self::land(name, drawn, art, style, window, cx);
         let looks = Looks {
             size: 112.,
             corners: HERO_RADIUS,
@@ -317,39 +310,29 @@ impl Launcher {
             words,
             action,
             Some(spot.page(one)),
-            self.is_open(&spot.page(one)),
             phone,
-            style,
             window,
             cx,
         )
     }
 
-    /// The large picture: the game as it was left while it's open, or `art`.
-    /// Either fades in over the one before: a world is drawn anew once it's
-    /// been played.
+    /// The large picture of a world, or whatever `art` is. One that's drawn
+    /// anew, as a world is once it's been played, fades in over the last.
     fn land(
         id: String,
-        land: (Option<Still>, Option<Drawn>),
+        drawn: Option<Drawn>,
         art: impl Fn(Option<Drawn>) -> Div,
         style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let tall = Self::hero_tall(window);
-        let shown = |(left, drawn): (Option<Still>, Option<Drawn>)| {
-            let shown = div().relative().w_full().h(px(tall));
-            match left {
-                Some(left) => shown
-                    .rounded(px(HERO_RADIUS))
-                    .overflow_hidden()
-                    .child(left.view()),
-                None => shown.child(art(drawn)),
-            }
-        };
-        let swap = Swap::new(SharedString::from(id), land.clone(), window, cx);
+        let shown = |drawn| div().relative().w_full().h(px(tall)).child(art(drawn));
+        let swap = Swap::new(SharedString::from(id), drawn.clone(), window, cx);
         let old = swap.was().map(|was| shown(was).into_any_element());
-        swap.draw(shown(land), old, style.main).absolute().inset_0()
+        swap.draw(shown(drawn), old, style.main)
+            .absolute()
+            .inset_0()
     }
 
     fn spot_card(
@@ -436,21 +419,6 @@ impl Launcher {
         if let Some(downloads) = self.downloads_button(style, window, cx) {
             header = header.end(downloads);
         }
-        // On the page to play from, the game itself is there to go back to.
-        if let Some(name) = self.open_name().filter(|_| self.tab != Tab::Play) {
-            let button = Button::new("back-in").size(ButtonSize::Small);
-            let button = button
-                .indicator(style.success)
-                .label(if foot { "Open now".to_owned() } else { name })
-                .tooltip("Go back in");
-            let back = self.button("back-in", button, style, cx, |launcher, window, cx| {
-                let game = launcher.game.as_ref();
-                if let Some((id, place)) = game.map(|game| (game.id.clone(), game.place.clone())) {
-                    launcher.play_at(&id, place, window, cx);
-                }
-            });
-            header = header.end(back);
-        }
         page.header(header.end(self.main_menu(style, window, cx)))
     }
 
@@ -506,14 +474,6 @@ impl Launcher {
         }
     }
 
-    /// What the button that plays `one` says.
-    fn play_words(&self, one: &Installation) -> &'static str {
-        match self.open_game().is_some_and(|game| game.id == one.id) {
-            true => "Go back in",
-            false => "Open Minecraft",
-        }
-    }
-
     /// The line on `one`, large: what's happening to it.
     pub(super) fn hero_line(&self, one: &Installation) -> AnyElement {
         let line: SharedString = if self.getting.contains_key(&one.id) {
@@ -530,7 +490,7 @@ impl Launcher {
     pub(super) fn hero_play(&self, name: &'static str, one: &Installation) -> Button {
         match self.stopped.contains_key(&one.id) {
             true => hero_button(name).label("Try again"),
-            false => hero_button(name).icon("play").label(self.play_words(one)),
+            false => hero_button(name).icon("play").label("Open Minecraft"),
         }
     }
 
@@ -573,10 +533,7 @@ impl Launcher {
             }
         };
         let own = Page::Installation(one.id.clone());
-        let land = (self.left_at(&own), None);
-        let art = |_| picture(one, true, HERO_RADIUS, blocks::LARGE);
-        let name = format!("land-{}-{opens}", one.id);
-        let shown = Self::land(name, land, art, style, window, cx);
+        let shown = picture(one, true, HERO_RADIUS, blocks::LARGE);
         let shown = match opens {
             true => {
                 let looks = Looks {
@@ -597,9 +554,7 @@ impl Launcher {
             self.hero_line(one),
             action,
             page,
-            self.open_game().is_some_and(|game| game.id == one.id),
             phone,
-            style,
             window,
             cx,
         )
@@ -616,24 +571,17 @@ impl Launcher {
         line: AnyElement,
         action: AnyElement,
         page: Option<Page>,
-        open: bool,
         phone: bool,
-        style: &Style,
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let level = if page.is_some() { 2 } else { 1 };
-        let words = hero_words(level, name.clone(), line, open, phone);
-        let close = open.then(|| {
-            let name = format!("{id}-close");
-            let button = close_button(name.clone(), self.is_closing());
-            self.button(name, button, style, cx, |launcher, _, _| {
-                launcher.close_from_here();
-            })
-        });
-        let action = hero_actions(close, action);
+        let words = hero_words(level, name.clone(), line, phone);
         let light = cx.global::<Style>().picture_light();
-        let light = page.is_some().then(|| whole_light(id, light, HERO_RADIUS));
+        let light = page.clone().map(|page| {
+            let spot = self.places.opening(None, page);
+            whole_light(id, light, HERO_RADIUS, spot)
+        });
         let (lit, over) = light.unzip();
         // nothing-custom: block, a picture with a name on it.
         div()
@@ -648,7 +596,6 @@ impl Launcher {
             .children(lit)
             .children(page.map(|page| self.opener("open-hero", name, page, HERO_RADIUS, cx)))
             .child(words)
-            .children(open.then(|| open_tag(style)))
             .child(hero_action(phone).block_mouse_except_scroll().child(action))
             .children(over)
     }
@@ -713,10 +660,6 @@ impl Launcher {
                         .label(format!("Download of {}", one.name))
                         .build(style),
                 ),
-            None if self.plays(&id) => {
-                let open = StatusIndicator::new(format!("open-{id}"), "Open now");
-                div().flex().child(open.colour(style.success).build(style))
-            }
             None => small(style)
                 .truncate()
                 .child(match self.stopped.contains_key(&id) {
@@ -807,32 +750,6 @@ pub(super) fn hero_button(name: &'static str) -> Button {
     Button::new(name).primary().pill().size(ButtonSize::Large)
 }
 
-/// What closes the game that's open, beside the button that goes back in.
-pub(super) fn close_button(name: impl Into<SharedString>, closing: bool) -> Button {
-    Button::new(name)
-        .glass()
-        .pill()
-        .size(ButtonSize::Large)
-        .label(if closing { "Closing" } else { "Close" })
-        .disabled(closing)
-}
-
-/// The two of them.
-pub(super) fn hero_actions(close: Option<impl IntoElement>, play: impl IntoElement) -> Div {
-    div().flex().gap(px(space::S)).children(close).child(play)
-}
-
-/// Says on a large picture that its game is open.
-pub(super) fn open_tag(style: &Style) -> Div {
-    let tag = Tag::new("Open now").id("open-now");
-    let tag = tag.indicator(style.success).over_picture(black());
-    div()
-        .absolute()
-        .top(px(space::L))
-        .left(px(space::L))
-        .child(tag.build(style))
-}
-
 /// Where it is.
 pub(super) fn hero_action(phone: bool) -> Div {
     let action = div().absolute().bottom(px(24.));
@@ -857,19 +774,9 @@ pub(super) fn hero_shade(corners: f32) -> Div {
 }
 
 /// The name on a large picture, and the line under it.
-pub(super) fn hero_words(
-    level: usize,
-    name: String,
-    line: AnyElement,
-    open: bool,
-    phone: bool,
-) -> Div {
-    // Clear of the buttons beside them.
-    let clear = match (phone, open) {
-        (true, _) => 24.,
-        (_, true) => 310.,
-        _ => 210.,
-    };
+pub(super) fn hero_words(level: usize, name: String, line: AnyElement, phone: bool) -> Div {
+    // Clear of the button beside them.
+    let clear = if phone { 24. } else { 210. };
     div()
         .absolute()
         .left(px(24.))
@@ -919,6 +826,16 @@ pub(super) fn small(style: &Style) -> Div {
 
 /// The block of `one`, with sparks and petals around it, filling what it's in.
 pub(super) fn picture(one: &Installation, wide: bool, corners: f32, size: u32) -> Div {
+    behind(one, wide, corners).children(in_front(one, size))
+}
+
+/// The block in it.
+pub(super) fn in_front(one: &Installation, size: u32) -> Option<Img> {
+    shown(block(&one.block), size)
+}
+
+/// What's behind that.
+pub(super) fn behind(one: &Installation, wide: bool, corners: f32) -> Div {
     let block = block(&one.block);
     let behind = img(block.behind(&one.id, wide))
         .absolute()
@@ -926,9 +843,7 @@ pub(super) fn picture(one: &Installation, wide: bool, corners: f32, size: u32) -
         .size_full()
         .rounded(px(corners))
         .object_fit(ObjectFit::Cover);
-    on_colour(block, corners)
-        .child(behind)
-        .children(shown(block, size))
+    on_colour(block, corners).child(behind)
 }
 
 /// The block called `id` on its own colour, where there are many of them, or

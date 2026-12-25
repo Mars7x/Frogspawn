@@ -150,8 +150,6 @@ enum Open {
     Newer(Box<Sent>),
     /// Some of its mods won't work, asked before it's played.
     Trouble(String, Place),
-    /// Another game is open: this one's to be played instead.
-    Instead(String, Place),
     /// A screenshot, large.
     Screenshot(PathBuf),
     Shortcuts,
@@ -535,12 +533,6 @@ impl Launcher {
 
     fn one(&self, id: &str) -> Option<&Installation> {
         self.all.iter().find(|one| one.id == id)
-    }
-
-    /// Whether the game that's open went to `place` in `id`.
-    fn plays_at(&self, id: &str, place: &Place) -> bool {
-        let game = self.open_game();
-        game.is_some_and(|game| game.id == id && game.place == *place)
     }
 
     /// The game that's open, once it shows itself: until then the page it was

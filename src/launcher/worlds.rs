@@ -5,6 +5,7 @@ use super::grow::{Looks, Within};
 use super::home::{bold_title, clock, day_of};
 use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
 use crate::blocks::{self, block};
+use crate::enlarged;
 use crate::holds::{Change, HeldServer, HeldWorld, View};
 use crate::work::Ask;
 use frogspawn_core::installation::Installation;
@@ -16,11 +17,12 @@ use skaera::widgets::{
     ActionRow, Button, ButtonSize, NavigationPage, PreferencesGroup, StatusPage, Style, Toast,
 };
 use skaera::{
-    AnyElement, ClipboardItem, Context, Div, FileType, FontWeight, ObjectFit, PathPromptOptions,
-    Window, div, img, prelude::*, px, rgb, white,
+    AnyElement, ClipboardItem, Context, Div, FileType, FontWeight, Img, ObjectFit,
+    PathPromptOptions, Window, div, img, prelude::*, px, rgb, white,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// One to play straight from the launcher.
 #[derive(Clone)]
@@ -111,6 +113,29 @@ impl Spot {
     }
 }
 
+/// A world's or a server's picture, as large as the window.
+pub(super) fn full_picture(spot: &Spot, corners: f32) -> Div {
+    let Spot::World(HeldWorld {
+        drawn: Some(drawn), ..
+    }) = spot
+    else {
+        return spot.picture(true, 112., corners);
+    };
+    let fill = move |shown: Img| {
+        let shown = shown.size_full().rounded(px(corners));
+        shown.object_fit(ObjectFit::Cover)
+    };
+    let wide = drawn.wide.clone();
+    let Some(large) = enlarged::name(&wide) else {
+        return spot.picture(true, 112., corners);
+    };
+    // It takes a moment to enlarge: it's as on the page till then.
+    let till = move || fill(img(wide.clone())).into_any_element();
+    let large = fill(img(large)).with_loading(till);
+    let large = large.loading_after(Duration::ZERO);
+    div().absolute().inset_0().child(large)
+}
+
 /// A small picture, `size` across, on a plain colour of its own. Without one,
 /// a symbol on `tint`.
 fn scene(view: Option<&View>, symbol: &'static str, tint: u32, size: f32, corners: f32) -> Div {
@@ -174,14 +199,6 @@ impl Launcher {
         all
     }
 
-    /// What the button that plays `spot` says.
-    pub(super) fn spot_words(&self, one: &Installation, spot: &Spot) -> &'static str {
-        match self.plays_at(&one.id, &spot.place()) {
-            true => "Go back in",
-            false => "Play",
-        }
-    }
-
     /// Its installation's block and name, and when it was played.
     pub(super) fn spot_line(&self, one: &Installation, words: String) -> AnyElement {
         div()
@@ -213,7 +230,7 @@ impl Launcher {
         let (of, place) = (one.id.clone(), spot.place());
         self.button(
             id,
-            button.label(self.spot_words(one, spot)),
+            button.label("Play"),
             style,
             cx,
             move |launcher, window, cx| launcher.play_at(&of, place.clone(), window, cx),

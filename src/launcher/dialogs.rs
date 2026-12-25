@@ -344,19 +344,6 @@ impl Launcher {
                 cx,
                 |launcher, _, cx| launcher.leave(cx),
             ),
-            Open::Instead(id, place) => {
-                let other = self.game.as_ref().and_then(|game| self.one(&game.id));
-                let other = other.map(|one| one.name.clone()).unwrap_or_default();
-                self.question(
-                    "instead",
-                    format!("Close “{other}”?"),
-                    "Only one game can be open at a time. It saves your world as it closes.",
-                    ("instead", "Close it", ResponseAppearance::Suggested),
-                    phase,
-                    cx,
-                    move |launcher, _, _| launcher.play_instead(&id, place.clone()),
-                )
-            }
             Open::Screenshot(path) => self.screenshot_dialog(&path, phase, style, window, cx),
             Open::Shortcuts => ShortcutsDialog::new("shortcuts")
                 .sections([ShortcutsSection::new("Launcher")

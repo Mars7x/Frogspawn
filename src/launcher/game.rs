@@ -1,9 +1,10 @@
 //! The game in the window. Its block grows out of the page to fill the window
 //! as it starts, and its own picture takes over from there. At the top edge a
-//! bar comes down to go back to the launcher, with the game still open.
+//! bar comes down to close it, which goes back to the launcher.
 
 use super::grow::Origin;
 use super::home::picture;
+use super::worlds::full_picture;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
 use crate::blocks;
 use crate::holds::Change;
@@ -57,8 +58,6 @@ pub(super) struct Game {
     /// When its display opened: from then on it's starting.
     since: Option<Instant>,
     picture: Option<Rc<RefCell<Picture>>>,
-    /// How it looked as it was left for one of its menus.
-    left: Option<Still>,
     /// Whether it shows no pointer, or holds it to look around.
     hidden: bool,
     locked: bool,
@@ -87,41 +86,6 @@ pub(super) struct Game {
     filled: bool,
     /// What's to happen once it's closed.
     then: Then,
-}
-
-/// One of the game's pictures, which stays as it is.
-#[derive(Clone)]
-pub(super) struct Still(Picture);
-
-impl PartialEq for Still {
-    fn eq(&self, other: &Still) -> bool {
-        self.0.number == other.0.number
-    }
-}
-
-impl Still {
-    /// It, filling what it's in and cropped to that.
-    pub fn view(&self) -> impl IntoElement + use<> {
-        let picture = self.0.clone();
-        // nothing-custom: game, a picture the game drew.
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                let (wide, tall) = (picture.buffer.width as f32, picture.buffer.height as f32);
-                let (across, down) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                let scale = (across / wide.max(1.)).max(down / tall.max(1.));
-                let whole = skaera::size(px(wide * scale), px(tall * scale));
-                let half = skaera::point(whole.width / 2., whole.height / 2.);
-                let whole = Bounds::new(bounds.center() - half, whole);
-                let picture = picture.clone();
-                window.paint_live(move |shapes| {
-                    shapes.paint_dma_buf(whole, frame(&picture.buffer), true);
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
-    }
 }
 
 /// `buffer` as the window draws it.
@@ -187,14 +151,13 @@ impl Game {
 }
 
 impl Launcher {
-    /// Opens `id` at its own first screen, or shows it if it's open.
+    /// Opens `id` at its own first screen.
     pub(super) fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.game.as_ref().filter(|game| game.id == id);
-        let place = open.map_or(Place::Title, |game| game.place.clone());
-        self.play_at(id, place, window, cx);
+        self.play_at(id, Place::Title, window, cx);
     }
 
-    /// Opens `id` at `place`, or shows it if it went there.
+    /// Opens `id` at `place`: once one that was cancelled has stopped, if
+    /// that's still to.
     pub(super) fn play_at(
         &mut self,
         id: &str,
@@ -203,15 +166,10 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let animate = motion::animate(cx);
-        if let Some(game) = &mut self.game {
-            if game.id != id || game.place != place {
-                self.show_dialog(Open::Instead(id.to_owned(), place), window, cx);
-                return;
+        if let Some(game) = &self.game {
+            if !game.shown {
+                self.close_game(Then::Play(id.to_owned(), place));
             }
-            game.shown = true;
-            game.grown.set(true, animate);
-            window.focus(&game.focus);
-            self.tell_focus(window);
             return;
         }
         let Some(one) = self.one(id).cloned() else {
@@ -279,7 +237,6 @@ impl Launcher {
             stage: None,
             since: None,
             picture: None,
-            left: None,
             hidden: false,
             locked: false,
             holds: false,
@@ -430,7 +387,6 @@ impl Launcher {
                 game.locked = locked;
                 game.bar &= !locked;
             }
-            Event::Left(left) => game.left = left.map(Still),
             Event::Fill(on) => {
                 if game.shown && window.is_fullscreen() != on {
                     window.toggle_fullscreen();
@@ -461,9 +417,7 @@ impl Launcher {
         let Some(mut game) = self.game.take() else {
             return;
         };
-        if matches!(self.open, Some(Open::Leave | Open::Frozen | Open::Uses(_)))
-            || matches!(self.open, Some(Open::Instead(..)))
-        {
+        if matches!(self.open, Some(Open::Leave | Open::Frozen | Open::Uses(_))) {
             self.close_dialog();
         }
         if game.filled && window.is_fullscreen() && !matches!(game.then, Then::Play(..)) {
@@ -509,20 +463,8 @@ impl Launcher {
         }
     }
 
-    /// Whether `page` is about where the game that's open went.
-    pub(super) fn is_open(&self, page: &Page) -> bool {
-        self.open_game()
-            .is_some_and(|game| match (page, &game.place) {
-                (Page::Installation(id), Place::Title) => *id == game.id,
-                (Page::World(id, at), Place::World(place))
-                | (Page::Server(id, at), Place::Server(place)) => *id == game.id && at == place,
-                _ => false,
-            })
-    }
-
-    /// The name of where the game that's open went.
-    pub(super) fn open_name(&self) -> Option<String> {
-        let game = self.open_game()?;
+    /// The name of where `game` went.
+    fn name_of(&self, game: &Game) -> Option<String> {
         Some(match &game.place {
             Place::Title => self.one(&game.id)?.name.clone(),
             place => {
@@ -538,28 +480,14 @@ impl Launcher {
         })
     }
 
-    /// Whether `page` is where to go back into the game that's open from.
-    pub(super) fn goes_back_in(&self, page: &Page) -> bool {
-        match page {
-            Page::Installation(id) => self.open_game().is_some_and(|game| game.id == *id),
-            _ => self.is_open(page),
-        }
-    }
-
-    /// How the game `page` is about looked as it was left, if it's open.
-    pub(super) fn left_at(&self, page: &Page) -> Option<Still> {
-        let game = self.open_game().filter(|_| self.is_open(page))?;
-        game.left.clone()
-    }
-
     /// Whether it has been asked to close.
     pub(super) fn is_closing(&self) -> bool {
         let game = self.game.as_ref();
         game.is_some_and(|game| game.then != Then::Nothing)
     }
 
-    /// Closes the game, from a page of the launcher.
-    pub(super) fn close_from_here(&mut self) {
+    /// Closes the game, which saves its world, and goes back to the launcher.
+    pub(super) fn exit(&mut self) {
         self.close_game(Then::Stay);
     }
 
@@ -596,10 +524,6 @@ impl Launcher {
             Some(_) => self.close_game(Then::Quit),
             None => cx.quit(),
         }
-    }
-
-    pub(super) fn play_instead(&mut self, id: &str, place: Place) {
-        self.close_game(Then::Play(id.to_owned(), place));
     }
 
     pub(super) fn show_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -647,7 +571,9 @@ impl Launcher {
         self.gone.take_if(home);
         let animate = motion::animate(cx);
         if let Some(game) = self.game.as_mut().or(self.gone.as_mut()) {
-            game.down.set(game.bar, animate);
+            // It stays while it closes, to say so.
+            let closes = game.then != Then::Nothing && game.shown;
+            game.down.set(game.bar || closes, animate);
             if let Some(came) = game.came {
                 if !animate || motion::elapsed(came).as_secs_f32() >= FINISH {
                     game.came = None;
@@ -677,12 +603,9 @@ impl Launcher {
         let phone = breakpoints::available_width(window) < 550.;
         // Gone once the block has taken over, and back as it goes back.
         let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
-        let left = from.filter(|_| left > 0.).and_then(|origin| {
-            Some(
-                self.origin_looks(origin, game.shown, phone, style)?
-                    .opacity(left),
-            )
-        });
+        let left = from
+            .filter(|_| left > 0.)
+            .and_then(|origin| Some(self.origin_looks(origin, phone, style)?.opacity(left)));
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
             let playing = self.playing(game, shown, corners, window, cx);
@@ -692,20 +615,36 @@ impl Launcher {
         let across = f32::from(room.width.min(room.height)) * window.scale_factor();
         let size = blocks::size_for(across);
         let starting = (game.is_starting() || first < 1.).then(|| {
-            let behind = picture(one, true, corners, size);
+            // The picture that was pressed, all the way.
+            let id = game.id.clone();
+            let page = match game.place.clone() {
+                Place::Title => None,
+                Place::World(folder) => Some(Page::World(id, folder)),
+                Place::Server(address) => Some(Page::Server(id, address)),
+            };
+            let behind = match page.and_then(|page| self.spot(&page)) {
+                Some((_, spot)) => full_picture(&spot, corners),
+                None => picture(one, true, corners, size),
+            };
             self.starting(game, behind, corners, come, style, cx)
         });
         let bar = (down > 0.).then(|| {
+            // As it was until it's gone.
+            let closing = game.then != Then::Nothing;
             let back = self.button(
-                "show-launcher",
-                Button::new("show-launcher")
+                "exit",
+                Button::new("exit")
                     .size(ButtonSize::Small)
-                    .label("Show launcher"),
+                    .label(match closing {
+                        true => "Closing",
+                        false => "Exit to launcher",
+                    })
+                    .disabled(closing),
                 style,
                 cx,
-                Self::show_launcher,
+                |launcher, _, _| launcher.exit(),
             );
-            let name = self.open_name().unwrap_or(name);
+            let name = self.name_of(game).unwrap_or(name);
             let full = window.is_fullscreen();
             let screen = self.button(
                 "full-screen",
@@ -811,7 +750,7 @@ impl Launcher {
                 },
             )
         });
-        // nothing-custom: block, the game's block as it opens, shaded to read by.
+        // nothing-custom: block, the picture it opens from, shaded to read by.
         let shade = div()
             .absolute()
             .inset_0()

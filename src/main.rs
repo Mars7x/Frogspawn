@@ -8,6 +8,7 @@
 
 mod blocks;
 mod doll;
+mod enlarged;
 mod finds;
 mod holds;
 mod launcher;
@@ -50,6 +51,9 @@ impl AssetSource for Pictures {
         }
         if path.starts_with("blocks/") {
             return Ok(Some(Cow::Owned(blocks::load(path)?)));
+        }
+        if path.starts_with(enlarged::WORLDS) {
+            return Ok(Some(Cow::Owned(enlarged::load(path)?)));
         }
         skaera::widgets::icons::Assets.load(path)
     }
