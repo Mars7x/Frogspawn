@@ -1,6 +1,6 @@
 //! An installation's own page: play it, and change what it's made of.
 
-use super::{Launcher, Open, Pane, column, page_room};
+use super::{Launcher, Open, Page, Pane, column, page_room};
 use frogspawn_core::installation::{Installation, MEMORY};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
@@ -59,6 +59,8 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = one.id.clone();
+        self.places
+            .made_again(Some(&Page::Installation(id.clone())));
         let edit = Self::act(cx, {
             let id = id.clone();
             move |launcher, window, cx| launcher.show_dialog(Open::Edit(id.clone()), window, cx)
