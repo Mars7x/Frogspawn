@@ -264,6 +264,8 @@ pub struct Launcher {
     quitting: bool,
     swipe: SwipeState,
     game: Option<Game>,
+    /// The one that's closed, on its way back into the page.
+    gone: Option<Game>,
     open: Option<Open>,
     dialog: Presence<Open>,
     /// What's typed and chosen in a dialog.
@@ -443,6 +445,7 @@ impl Launcher {
             quitting: false,
             swipe: SwipeState::default(),
             game: None,
+            gone: None,
             open: None,
             dialog: Presence::default(),
             name,
@@ -526,8 +529,14 @@ impl Launcher {
 
     /// Whether the game that's open went to `place` in `id`.
     fn plays_at(&self, id: &str, place: &Place) -> bool {
-        let game = self.game.as_ref();
+        let game = self.open_game();
         game.is_some_and(|game| game.id == id && game.place == *place)
+    }
+
+    /// The game that's open, once it shows itself: until then the page it was
+    /// opened from stays as it was, for Cancel to go back to.
+    fn open_game(&self) -> Option<&Game> {
+        self.game.as_ref().filter(|game| !game.is_starting())
     }
 
     /// Whether `id` is the game that's open.
@@ -1231,6 +1240,7 @@ impl Focusable for Launcher {
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ring.begin();
+        self.follow_origin();
         let style = cx.global::<Style>().clone();
         let floating = window::floating(window);
         window::set_inset(floating, window);
@@ -1297,6 +1307,7 @@ impl Render for Launcher {
             .text_size(text::BODY.px())
             .font_weight(FontWeight::MEDIUM)
             .on_key_down(cx.listener(Self::keys))
+            .child(self.places.room())
             .child(pages)
             .children(game)
             .children(dialog)

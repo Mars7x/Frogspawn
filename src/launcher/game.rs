@@ -2,6 +2,7 @@
 //! as it starts, and its own picture takes over from there. At the top edge a
 //! bar comes down to go back to the launcher, with the game still open.
 
+use super::grow::Origin;
 use super::home::picture;
 use super::{HERO_RADIUS, Launcher, Open, Tab};
 use crate::holds::Change;
@@ -31,7 +32,9 @@ use std::time::{Duration, Instant};
 const NEAR: f32 = 46.;
 const AWAY: f32 = 70.;
 /// How long the block takes to fill the window.
-const GROW: f32 = 0.42;
+const GROW: f32 = 0.45;
+/// How long the game's first picture takes to come in over the block.
+const FIRST: f32 = 0.45;
 /// How long a game may take to close by itself before it's stopped.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -59,6 +62,12 @@ pub(super) struct Game {
     /// Whether it's what the window shows, and how far it's come.
     shown: bool,
     grown: Track,
+    /// The picture it was opened from, where there is one, and where that was
+    /// last seen.
+    origin: Option<Origin>,
+    was: Option<Bounds<Pixels>>,
+    /// How far its first picture has come in.
+    first: Track,
     bar: bool,
     focus: FocusHandle,
     /// Where it's drawn.
@@ -103,7 +112,7 @@ impl Game {
 
     fn step(&self) -> &'static str {
         match self.since {
-            _ if self.then != Then::Nothing => "Closing",
+            _ if self.then != Then::Nothing && self.shown => "Closing",
             None if self.progress.total.load(Ordering::Relaxed) > 0 => "Getting it ready",
             None => "Checking your files",
             Some(since) if since.elapsed() < Duration::from_secs(5) => "Starting Minecraft",
@@ -186,6 +195,8 @@ impl Launcher {
             may: may.clone(),
             progress: progress.clone(),
         });
+        self.gone = None;
+        let origin = self.origin(id, &place);
         let mut grown = Track::new(GROW, GROW, 0.);
         grown.set(true, animate);
         let filled = self.settings.full && !window.is_fullscreen();
@@ -209,6 +220,9 @@ impl Launcher {
             awake: false,
             shown: true,
             grown,
+            was: origin.as_ref().and_then(|origin| self.origin_at(origin)),
+            origin,
+            first: Track::new(FIRST, FIRST, 0.),
             bar: false,
             focus: cx.focus_handle(),
             area: Rc::default(),
@@ -330,6 +344,7 @@ impl Launcher {
                     .replace(Rc::new(RefCell::new(picture)))
                     .is_none();
                 if first {
+                    game.first.set(true, motion::animate(cx));
                     let id = game.id.clone();
                     let place = game.place.clone();
                     self.change(&id, cx, |one| {
@@ -374,7 +389,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(game) = self.game.take() else {
+        let Some(mut game) = self.game.take() else {
             return;
         };
         if matches!(self.open, Some(Open::Leave | Open::Frozen | Open::Uses(_)))
@@ -400,14 +415,23 @@ impl Launcher {
             Some(one) => self.look_at(&one.id),
             None => {}
         }
-        match game.then {
+        let (id, place) = (game.id.clone(), game.place.clone());
+        let (began, last) = (game.began, game.last);
+        let then = std::mem::replace(&mut game.then, Then::Stay);
+        if !matches!(then, Then::Quit | Then::Play(..)) && motion::animate(cx) {
+            // Back into the page it came out of.
+            (game.shown, game.bar) = (false, false);
+            game.grown.set(false, true);
+            self.gone = Some(game);
+        }
+        match then {
             Then::Quit if backs_up => self.quitting = true,
             Then::Quit => cx.quit(),
             Then::Play(next, place) => self.play_at(&next, place, window, cx),
             Then::Stay => {}
             Then::Nothing => match ended {
                 Ok(true) => {}
-                Ok(false) => self.look_into(game.id, game.place, game.began, game.last),
+                Ok(false) => self.look_into(id, place, began, last),
                 Err(why) => self.fail("Minecraft didn’t open", why, cx),
             },
         }
@@ -468,6 +492,19 @@ impl Launcher {
         self.tell_focus(window);
     }
 
+    /// Remembers where the picture it came from is, before the page is drawn
+    /// again.
+    pub(super) fn follow_origin(&mut self) {
+        let game = self.game.as_ref().or(self.gone.as_ref());
+        let origin = game.and_then(|game| game.origin.as_ref());
+        let Some(at) = origin.and_then(|origin| self.origin_at(origin)) else {
+            return;
+        };
+        if let Some(game) = self.game.as_mut().or(self.gone.as_mut()) {
+            game.was = Some(at);
+        }
+    }
+
     /// The game over everything, while it's shown or on its way.
     pub(super) fn game_view(
         &mut self,
@@ -476,29 +513,40 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let game = self.game.as_ref()?;
+        let home = |game: &mut Game| game.grown.sample() == (0., false);
+        self.gone.take_if(home);
+        let game = self.game.as_ref().or(self.gone.as_ref())?;
         let (come, moving) = game.grown.sample();
         if come == 0. && !moving {
             return None;
         }
-        if moving {
+        let (first, coming) = game.first.sample();
+        if moving || coming {
             motion::next_frame(window);
         }
         let one = self.one(&game.id)?;
         let name = one.name.clone();
         let eased = ease_in_out(come);
-        let corners = if floating {
-            HERO_RADIUS
-        } else {
-            HERO_RADIUS * (1. - eased)
-        };
-        // Out of the page's picture, a little in from the window's edges.
-        let edge = |whole: f32| px(whole * (1. - eased));
-        let playing = game.picture.clone().filter(|_| !game.is_starting());
-        let inside = match playing {
-            Some(shown) => self.playing(game, shown, corners, window, cx),
-            None => self.starting(game, one, corners, style, cx),
-        };
+        let from = game.origin.as_ref();
+        let small = from.map_or(HERO_RADIUS, |origin| origin.corners());
+        let large = if floating { HERO_RADIUS } else { 0. };
+        let corners = small + (large - small) * eased;
+        let phone = breakpoints::available_width(window) < 550.;
+        // Gone once the block has taken over, and back as it goes back.
+        let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
+        let left = from.filter(|_| left > 0.).and_then(|origin| {
+            Some(
+                self.origin_looks(origin, game.shown, phone, style)?
+                    .opacity(left),
+            )
+        });
+        let playing = game.picture.clone().map(|shown| {
+            let first = ease_in_out(first);
+            let playing = self.playing(game, shown, corners, window, cx);
+            div().absolute().inset_0().opacity(first).child(playing)
+        });
+        let starting = (game.is_starting() || first < 1.)
+            .then(|| self.starting(game, one, corners, come, style, cx));
         let bar = game.bar.then(|| {
             let back = self.button(
                 "show-launcher",
@@ -543,19 +591,33 @@ impl Launcher {
                         .end(screen),
                 )
         });
+        let view = div().id("game").absolute();
+        let view = match (game.was, self.room()) {
+            // Out of the picture that opened it, which it lies on exactly.
+            (Some(was), Some(room)) => {
+                let far = |small: Pixels, large: Pixels| small + (large - small) * eased;
+                view.left(far(was.left(), px(0.)))
+                    .top(far(was.top(), px(0.)))
+                    .w(far(was.size.width, room.size.width))
+                    .h(far(was.size.height, room.size.height))
+            }
+            // From nothing that's seen: a little in from the window's edges.
+            _ => {
+                let edge = |whole: f32| px(whole * (1. - eased));
+                view.top(edge(56.))
+                    .left(edge(28.))
+                    .right(edge(28.))
+                    .bottom(edge(220.))
+                    .opacity(motion::stage(come, 0., 0.3))
+            }
+        };
         Some(
-            div()
-                .id("game")
-                .absolute()
-                .top(edge(56.))
-                .left(edge(28.))
-                .right(edge(28.))
-                .bottom(edge(220.))
-                .overflow_hidden()
+            view.overflow_hidden()
                 .rounded(px(corners))
-                .opacity(motion::stage(come, 0., 0.3))
                 .occlude()
-                .child(inside)
+                .children(starting)
+                .children(playing)
+                .children(left)
                 .children(bar)
                 .into_any_element(),
         )
@@ -567,6 +629,7 @@ impl Launcher {
         game: &Game,
         one: &Installation,
         corners: f32,
+        come: f32,
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -578,10 +641,12 @@ impl Launcher {
                 0.6 + 0.35 * (1. - (-waited / 6.).exp())
             }
         };
-        let cancel = (game.then == Then::Nothing).then(|| {
+        // It stays as it was on its way back.
+        let cancel = (game.then == Then::Nothing || !game.shown).then(|| {
             self.button(
                 "cancel-start",
                 Button::new("cancel-start")
+                    .glass()
                     .size(ButtonSize::Large)
                     .label("Cancel"),
                 style,
@@ -604,8 +669,9 @@ impl Launcher {
             ));
         div()
             .id("starting")
-            .track_focus(&game.focus)
-            .size_full()
+            .when(game.is_starting(), |view| view.track_focus(&game.focus))
+            .absolute()
+            .inset_0()
             .child(picture(one, true, corners))
             .child(shade)
             .child(
@@ -614,6 +680,7 @@ impl Launcher {
                     .left(px(24.))
                     .right(px(24.))
                     .bottom(px(24.))
+                    .opacity(motion::stage(come, 0.5, 1.).clamp(0., 1.))
                     .flex()
                     .items_end()
                     .gap(px(space::XL))
@@ -772,6 +839,9 @@ impl Launcher {
             ))
             .on_any_mouse_down(cx.listener(
                 move |launcher, event: &skaera::MouseDownEvent, window, _| {
+                    if launcher.game.is_none() {
+                        return;
+                    }
                     window.focus(&focus);
                     launcher.tell_focus(window);
                     down.send(at(event.position));

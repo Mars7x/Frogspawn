@@ -131,7 +131,7 @@ impl Launcher {
         // What was played last: a world or server, or an installation from its
         // own first screen. With a game open, that.
         let mut spots = self.spots();
-        let open = self.game.as_ref().map(|game| (&game.id, &game.place));
+        let open = self.open_game().map(|game| (&game.id, &game.place));
         let last = match open {
             Some((id, place)) => spots
                 .iter()
@@ -415,7 +415,7 @@ impl Launcher {
 
     /// What the button that plays `one` says.
     fn play_words(&self, one: &Installation) -> &'static str {
-        match self.plays(&one.id) {
+        match self.open_game().is_some_and(|game| game.id == one.id) {
             true => "Go back in",
             false => "Open Minecraft",
         }

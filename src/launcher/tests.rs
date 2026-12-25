@@ -261,7 +261,14 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
     tried.choose("Play");
     let place = Place::World("New world".into());
-    assert!(tried.has(|launcher| launcher.plays_at(&id, &place)));
+    // Its page and its button say so once the game shows itself.
+    assert!(tried.has(|launcher| {
+        launcher
+            .game
+            .as_ref()
+            .is_some_and(|game| game.place == place)
+            && !launcher.plays_at(&id, &place)
+    }));
 }
 
 #[skaera::test]
@@ -654,6 +661,32 @@ fn a_game_holds_the_pointer_to_look_around(cx: &mut TestAppContext) {
     assert!(tried.window.pointer_lock().0);
     tried.hear(News::Ended(Ok(true)));
     assert!(!tried.window.pointer_lock().0 && !tried.window.keeps_screen_on());
+}
+
+#[skaera::test]
+fn a_cancelled_game_goes_back_into_what_it_came_out_of(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    tried.choose("Open Minecraft");
+    // Out of the large picture, and the page stays as it was behind it.
+    assert!(tried.has(|launcher| {
+        let game = launcher.game.as_ref().unwrap();
+        game.is_shown() && launcher.room().is_some() && launcher.open_game().is_none()
+    }));
+    let origin = |launcher: &Launcher| launcher.origin(&id, &Place::Title).is_some();
+    assert!(tried.has(origin));
+    tried.window.update(|_, cx| cx.set_animations_enabled(true));
+    tried.choose("Cancel");
+    tried.hear(News::Ended(Ok(true)));
+    // Closed at once, and seen a while longer.
+    assert!(tried.has(|launcher| launcher.game.is_none() && launcher.gone.is_some()));
+    tried
+        .window
+        .update(|_, cx| cx.set_animations_enabled(false));
+    // Another begins afresh.
+    tried.choose("Open Minecraft");
+    assert!(tried.has(|launcher| launcher.game.is_some() && launcher.gone.is_none()));
 }
 
 #[skaera::test]
