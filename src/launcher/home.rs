@@ -747,7 +747,7 @@ impl Launcher {
 
 /// The button on a large picture.
 pub(super) fn hero_button(name: &'static str) -> Button {
-    Button::new(name).primary().pill().size(ButtonSize::Large)
+    Button::new(name).white().pill().size(ButtonSize::Large)
 }
 
 /// Where it is.
@@ -768,8 +768,8 @@ pub(super) fn hero_shade(corners: f32) -> Div {
         .rounded(px(corners))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(black().opacity(0.), 0.35),
-            linear_color_stop(black().opacity(0.62), 1.),
+            linear_color_stop(black().opacity(0.), 0.3),
+            linear_color_stop(black().opacity(0.86), 1.),
         ))
 }
 
