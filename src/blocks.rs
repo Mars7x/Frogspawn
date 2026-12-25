@@ -2,6 +2,7 @@
 //! version has been downloaded (`real.rs`), and till then our drawings of
 //! some, in `data/blocks`: none of the game's art is shipped.
 
+mod behind;
 mod real;
 
 use frogspawn_core::installation::Installation;
@@ -15,8 +16,8 @@ pub struct Block {
     pub name: &'static str,
     /// What the game calls it.
     game: &'static str,
-    /// The colour behind it.
-    pub tint: u32,
+    /// What colour it stands on: brighter than this is.
+    tint: u32,
     /// Its place among those given to new installations.
     order: Option<usize>,
 }
@@ -100,6 +101,17 @@ impl Block {
         }
     }
 
+    /// The name of what's behind it, where it stands for the installation
+    /// called `of`.
+    pub fn behind(&self, of: &str, wide: bool) -> String {
+        behind::name(self.tint, of, wide)
+    }
+
+    /// The colour behind it.
+    pub fn colour(&self) -> u32 {
+        behind::bright(self.tint)
+    }
+
     fn drawing(&self) -> String {
         format!("blocks/{}.webp", self.id)
     }
@@ -107,6 +119,9 @@ impl Block {
 
 /// The picture called that.
 pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
+    if let Some(rest) = path.strip_prefix("blocks/behind/") {
+        return behind::load(rest).ok_or_else(|| std::io::ErrorKind::NotFound.into());
+    }
     let real = path.strip_prefix("blocks/real/").and_then(|rest| {
         let (size, id) = rest.split_once('/')?;
         REAL.get()?.draw(id, size.parse().ok()?)

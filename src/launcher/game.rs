@@ -7,7 +7,7 @@ use super::{HERO_RADIUS, Launcher, Open, Tab};
 use crate::holds::Change;
 use crate::work::{Ask, News};
 use frogspawn_core::fetch::Progress;
-use frogspawn_core::installation::{self, now};
+use frogspawn_core::installation::{self, Installation, now};
 use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
@@ -485,7 +485,7 @@ impl Launcher {
             motion::next_frame(window);
         }
         let one = self.one(&game.id)?;
-        let (name, block) = (one.name.clone(), one.block.clone());
+        let name = one.name.clone();
         let eased = ease_in_out(come);
         let corners = if floating {
             HERO_RADIUS
@@ -497,7 +497,7 @@ impl Launcher {
         let playing = game.picture.clone().filter(|_| !game.is_starting());
         let inside = match playing {
             Some(shown) => self.playing(game, shown, corners, window, cx),
-            None => self.starting(game, &block, corners, style, cx),
+            None => self.starting(game, one, corners, style, cx),
         };
         let bar = game.bar.then(|| {
             let back = self.button(
@@ -565,7 +565,7 @@ impl Launcher {
     fn starting(
         &self,
         game: &Game,
-        block: &str,
+        one: &Installation,
         corners: f32,
         style: &Style,
         cx: &Context<Self>,
@@ -606,7 +606,7 @@ impl Launcher {
             .id("starting")
             .track_focus(&game.focus)
             .size_full()
-            .child(picture(block, corners))
+            .child(picture(one, true, corners))
             .child(shade)
             .child(
                 div()

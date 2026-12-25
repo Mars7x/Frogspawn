@@ -3,7 +3,7 @@
 
 use super::worlds::Spot;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
-use crate::blocks::block;
+use crate::blocks::{Block, block};
 use frogspawn_core::installation::Installation;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
@@ -15,7 +15,7 @@ use skaera::widgets::{
     ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
-    AnyElement, Context, Div, ElementId, FontWeight, ObjectFit, Role, SharedString, Stateful,
+    AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
     Window, black, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, white,
 };
 
@@ -457,7 +457,7 @@ impl Launcher {
         self.hero_frame(
             if opens { "hero-last" } else { "hero-this" },
             one.name.clone(),
-            picture(&one.block, HERO_RADIUS),
+            picture(one, true, HERO_RADIUS),
             div().truncate().child(line).into_any_element(),
             action,
             page,
@@ -626,7 +626,7 @@ impl Launcher {
         self.card_frame(
             &id,
             one.name.clone(),
-            picture(&one.block, 0.),
+            picture(one, false, 0.),
             line,
             retry,
             Page::Installation(id.clone()),
@@ -700,32 +700,42 @@ pub(super) fn small(style: &Style) -> Div {
         .text_color(style.muted)
 }
 
-/// The block called `id` on its own colour, filling what it's in.
-pub(super) fn picture(id: &str, corners: f32) -> Div {
-    sized_picture(id, corners, false)
+/// The block of `one`, with sparks and petals around it, filling what it's in.
+pub(super) fn picture(one: &Installation, wide: bool, corners: f32) -> Div {
+    let block = block(&one.block);
+    let behind = img(block.behind(&one.id, wide))
+        .absolute()
+        .inset_0()
+        .size_full()
+        .rounded(px(corners))
+        .object_fit(ObjectFit::Cover);
+    on_colour(block, corners)
+        .child(behind)
+        .children(shown(block, false))
 }
 
-/// The same, where there are many of them, or little room.
+/// The block called `id` on its own colour, where there are many of them, or
+/// little room.
 pub(super) fn small_picture(id: &str, corners: f32) -> Div {
-    sized_picture(id, corners, true)
+    let block = block(id);
+    on_colour(block, corners).children(shown(block, true))
 }
 
-fn sized_picture(id: &str, corners: f32, small: bool) -> Div {
-    let block = block(id);
+fn on_colour(block: &Block, corners: f32) -> Div {
     // nothing-custom: block, a picture of a block on its colour.
     div()
         .absolute()
         .inset_0()
         .rounded(px(corners))
-        .bg(rgb(block.tint))
+        .bg(rgb(block.colour()))
         .flex()
         .items_center()
         .justify_center()
-        .children(
-            block
-                .picture(small)
-                .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
-        )
+}
+
+fn shown(block: &Block, small: bool) -> Option<Img> {
+    let picture = block.picture(small)?;
+    Some(img(picture).size_full().object_fit(ObjectFit::Contain))
 }
 
 fn moment(seconds: u64) -> Timestamp {
