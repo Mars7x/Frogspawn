@@ -128,7 +128,7 @@ impl Launcher {
         let held = (on.cloned(), page.clone());
         let (spot, looks) = self.places.open.borrow().get(&held)?.clone();
         let hero = looks.within == Within::Hero;
-        let card = GrowEnd::new(&spot, self.looks(page, looks.wide, looks.size)?)
+        let card = GrowEnd::new(&spot, self.looks(page, looks.wide, looks.size, 0.)?)
             .corners(px(looks.corners));
         let card = self.with_block(card, page, hero);
         let card = match hero {
@@ -137,7 +137,7 @@ impl Launcher {
         };
         // A world's own page has its name in the header instead.
         let named = matches!(page, Page::Installation(_));
-        let top = GrowEnd::new(&self.places.top_of(page), self.looks(page, true, 96.)?)
+        let top = GrowEnd::new(&self.places.top_of(page), self.looks(page, true, 96., 0.)?)
             .corners(px(HERO_RADIUS));
         let top = self.with_block(top, page, named);
         let page = match named {
@@ -201,7 +201,13 @@ impl Launcher {
     }
 
     /// The picture there and what's on it, to fade out over the game's own.
-    pub(super) fn origin_looks(&self, origin: &Origin, phone: bool, style: &Style) -> Option<Div> {
+    pub(super) fn origin_looks(
+        &self,
+        origin: &Origin,
+        corners: f32,
+        phone: bool,
+        style: &Style,
+    ) -> Option<Div> {
         let looks = origin.looks;
         let hero = looks.within == Within::Hero;
         let words = hero.then(|| self.words_on(&origin.page, phone, style));
@@ -210,12 +216,12 @@ impl Launcher {
             div()
                 .absolute()
                 .inset_0()
-                .child(self.looks(&origin.page, looks.wide, looks.size)?)
+                .child(self.looks(&origin.page, looks.wide, looks.size, corners)?)
                 .children(self.block_of(&origin.page, hero))
-                .children(hero.then(|| hero_shade(0.)))
+                .children(hero.then(|| hero_shade(corners)))
                 .children(origin.spot.light().map(|(light, part, _)| {
                     // nothing-custom: block, the light on it as it is by now.
-                    let light = div().absolute().inset_0().bg(light);
+                    let light = div().absolute().inset_0().rounded(px(corners)).bg(light);
                     light.opacity(part)
                 }))
                 .children(words)
@@ -225,10 +231,10 @@ impl Launcher {
 
     /// The picture of what `page` is about, an installation's without its
     /// block.
-    fn looks(&self, page: &Page, wide: bool, size: f32) -> Option<AnyElement> {
+    fn looks(&self, page: &Page, wide: bool, size: f32, corners: f32) -> Option<AnyElement> {
         let shown = match page {
-            Page::Installation(id) => behind(self.one(id)?, wide, 0.),
-            _ => self.spot(page)?.1.picture(wide, size, 0.),
+            Page::Installation(id) => behind(self.one(id)?, wide, corners),
+            _ => self.spot(page)?.1.picture(wide, size, corners),
         };
         Some(div().size_full().child(shown).into_any_element())
     }

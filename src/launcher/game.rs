@@ -15,6 +15,7 @@ use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Buffer, Event, Input, Picture, Stage};
+use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::progress::FINISH;
@@ -23,7 +24,7 @@ use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
 use skaera::{
     AnyElement, Bounds, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, KeyDownEvent,
     KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta,
-    Window, black, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, white,
+    Window, black, canvas, div, prelude::*, px, white,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -603,9 +604,12 @@ impl Launcher {
         let phone = breakpoints::available_width(window) < 550.;
         // Gone once the block has taken over, and back as it goes back.
         let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
-        let left = from
-            .filter(|_| left > 0.)
-            .and_then(|origin| Some(self.origin_looks(origin, phone, style)?.opacity(left)));
+        let left = from.filter(|_| left > 0.).and_then(|origin| {
+            Some(
+                self.origin_looks(origin, corners, phone, style)?
+                    .opacity(left),
+            )
+        });
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
             let playing = self.playing(game, shown, corners, window, cx);
@@ -704,13 +708,16 @@ impl Launcher {
             }
         };
         Some(
-            view.overflow_hidden()
-                .rounded(px(corners))
+            view.rounded(px(corners))
                 .occlude()
                 .children(starting)
                 .children(playing)
                 .children(left)
-                .children(bar)
+                .children(bar.map(|bar| {
+                    // The rest have their own corners.
+                    let top = div().absolute().inset_0().overflow_hidden();
+                    top.rounded(px(corners)).child(bar)
+                }))
                 .into_any_element(),
         )
     }
@@ -750,23 +757,13 @@ impl Launcher {
                 },
             )
         });
-        // nothing-custom: block, the picture it opens from, shaded to read by.
-        let shade = div()
-            .absolute()
-            .inset_0()
-            .rounded(px(corners))
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(black().opacity(0.), 0.35),
-                linear_color_stop(black().opacity(0.62), 1.),
-            ));
         div()
             .id("starting")
             .when(game.is_starting(), |view| view.track_focus(&game.focus))
             .absolute()
             .inset_0()
             .child(behind)
-            .child(shade)
+            .child(picture_shade(corners, 0.35, 0.62))
             .child(
                 div()
                     .absolute()

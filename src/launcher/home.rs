@@ -11,6 +11,7 @@ use frogspawn_core::launch::Place;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Swap};
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
 use skaera::widgets::press::whole_light;
@@ -21,7 +22,7 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
-    Window, black, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, white,
+    Window, div, img, prelude::*, px, rgb, white,
 };
 use std::time::Duration;
 
@@ -590,7 +591,6 @@ impl Launcher {
             .w_full()
             .h(px(Self::hero_tall(window)))
             .rounded(px(HERO_RADIUS))
-            .overflow_hidden()
             .child(shown)
             .child(hero_shade(HERO_RADIUS))
             .children(lit)
@@ -760,17 +760,8 @@ pub(super) fn hero_action(phone: bool) -> Div {
 }
 
 /// The shade under the name on a large picture, to read it by.
-pub(super) fn hero_shade(corners: f32) -> Div {
-    // nothing-custom: block, shade over a picture.
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(corners))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(black().opacity(0.), 0.3),
-            linear_color_stop(black().opacity(0.86), 1.),
-        ))
+pub(super) fn hero_shade(corners: f32) -> impl IntoElement {
+    picture_shade(corners, 0.3, 0.86)
 }
 
 /// The name on a large picture, and the line under it.
