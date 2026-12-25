@@ -704,7 +704,12 @@ impl View {
 
     /// Where a point is in the picture.
     fn place(&self, at: Point) -> [f32; 2] {
-        let [x, y, z] = self.hangs.map_or(at, |joint| joint.place(at));
+        let [x, y, z] = self.hangs.map_or(at, |joint| {
+            let [x, y, z] = joint.place(at);
+            // Swung hard, a cape's top would come up into the head, and be
+            // drawn over it. It stays under where the two meet.
+            [x, y.min(joint.at[1]), z]
+        });
         let [x, y, z] = self.turn([x, y - 16., z]);
         let near = AWAY / (AWAY - z);
         [
@@ -971,6 +976,32 @@ mod tests {
         assert!(drawn(PI) > 1000);
         // Its edges only, past the body.
         assert!(drawn(0.) < drawn(PI) / 4);
+    }
+
+    #[test]
+    fn its_cape_never_shows_through_its_neck() {
+        let cape = RgbaImage::from_pixel(64, 32, Rgba([255, 0, 255, 255]));
+        let dressed = Dressed::new(&skin(), false, Some(&cape));
+        let seen = |[red, green, blue, _]: [u8; 4]| red > 60 && blue > 60 && green == 0;
+        for (roll, pitch) in [-0.3, 0., 0.3]
+            .into_iter()
+            .flat_map(|roll| (-10..=8).map(move |at| (roll, at as f32 / 20.)))
+        {
+            let pose = Pose {
+                yaw: 0.,
+                pitch,
+                lift: 0.65,
+                roll,
+                tall: 21.,
+                wide: 13.5,
+            };
+            let drawn = dressed.draw(pose, 270, 420);
+            // As wide as its neck, from the top of its head to its feet.
+            for (x, y) in (100..170).flat_map(|x| (0..330).map(move |y| (x, y))) {
+                let at = drawn.get_pixel(x, y).0;
+                assert!(!seen(at), "at {x}, {y}, leant {roll}, from {pitch}");
+            }
+        }
     }
 
     #[test]
