@@ -34,6 +34,11 @@ impl Store {
         self.root.join("previews")
     }
 
+    /// What was worked out from the game's own files ([`known`](crate::known)).
+    pub fn known(&self) -> PathBuf {
+        self.root.join("known")
+    }
+
     /// Where what's still being made is, out of what a game or an installer
     /// can only read.
     pub fn making(&self) -> PathBuf {

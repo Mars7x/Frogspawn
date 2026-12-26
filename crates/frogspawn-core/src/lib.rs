@@ -27,6 +27,7 @@ pub mod crash;
 pub mod fetch;
 pub mod installation;
 pub mod java;
+pub mod known;
 pub mod land;
 pub mod launch;
 pub mod loader;

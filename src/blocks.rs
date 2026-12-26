@@ -25,11 +25,12 @@ pub struct Block {
     order: Option<usize>,
 }
 
+const LIST: &str = include_str!("../data/blocks/list.tsv");
+
 /// Every block there's a drawing of, by lines of its id, name, tint, place and
 /// name in the game.
 static BLOCKS: LazyLock<Vec<Block>> = LazyLock::new(|| {
-    include_str!("../data/blocks/list.tsv")
-        .lines()
+    LIST.lines()
         .filter_map(|line| {
             let mut parts = line.split('\t');
             Some(Block {
@@ -49,12 +50,17 @@ static REAL: OnceLock<Real> = OnceLock::new();
 /// is seen to turn into another.
 static LOOKED: OnceLock<()> = OnceLock::new();
 
-/// Looks for the game's own, which takes a moment.
+/// Looks for the game's own, which takes a moment. Whoever else asks meanwhile
+/// waits for them, rather than reading them too.
 pub fn look(store: &Store) {
+    static LOOKING: Mutex<()> = Mutex::new(());
+    let _one = LOOKING.lock().unwrap_or_else(PoisonError::into_inner);
+    let began = Instant::now();
     if REAL.get().is_none() {
         match real::read(store) {
             Ok(Some(real)) => {
                 let _ = REAL.set(real);
+                log::debug!("The game’s blocks read in {:?}", began.elapsed());
             }
             Ok(None) => {}
             Err(error) => log::info!("The game’s blocks aren’t here: {error}"),

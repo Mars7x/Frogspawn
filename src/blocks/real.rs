@@ -1,18 +1,21 @@
 //! The game's own blocks, drawn from a version that's been downloaded: its
 //! models and textures are read out of its jar, and never shipped.
 
-use super::{BLOCKS, Block, behind};
+use super::{BLOCKS, Block, LIST, behind};
 use frogspawn_core::fetch::Fetcher;
+use frogspawn_core::known;
 use frogspawn_core::loader::{Jar, open, part};
 use frogspawn_core::prepare::newest_client;
-use frogspawn_core::store::Store;
+use frogspawn_core::store::{Store, write};
 use frogspawn_core::{Error, Result};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ImageFormat, Rgba, RgbaImage};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const GAME: &str = "assets/minecraft/";
@@ -49,11 +52,35 @@ enum Shape {
 
 pub struct Real {
     pub blocks: Vec<Block>,
-    shapes: HashMap<&'static str, Shape>,
+    /// Where each is among those.
+    places: HashMap<&'static str, usize>,
     /// What the game calls its mobs, by id.
     mobs: HashMap<String, String>,
-    /// For what's drawn only once it's wanted.
-    files: Mutex<Files>,
+    /// Its jar, opened once there's something to draw that hasn't been.
+    jar: PathBuf,
+    files: Mutex<Option<Files>>,
+    /// Where all that's drawn is kept.
+    drawn: PathBuf,
+}
+
+/// What there is to say of a jar without opening it.
+#[derive(Serialize, Deserialize)]
+struct Listed {
+    blocks: Vec<One>,
+    mobs: HashMap<String, String>,
+}
+
+/// A block: its id, its name, what the game calls it, its colour and its
+/// place among those given out.
+type One = (String, String, String, u32, Option<usize>);
+
+/// Another number has every list made and every block drawn anew: for when
+/// that changes. So does another list of our own.
+fn form() -> u64 {
+    const FORM: u64 = 1;
+    let mut hasher = DefaultHasher::new();
+    (FORM, LIST).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The game's blocks, as they look now: out of the newest version that's here,
@@ -68,25 +95,57 @@ pub fn read(store: &Store) -> Result<Option<Real>> {
         return Ok(None);
     }
     // A newer version has more of them.
-    let count = |jar: &Jar| {
-        let names = jar.file_names();
-        names.filter(|name| name.starts_with(ITEMS)).count()
+    let count = |path: &Path| {
+        known::from(store, path, ("items", 1), || {
+            let jar = open(path)?;
+            let names = jar.file_names();
+            Ok(names.filter(|name| name.starts_with(ITEMS)).count())
+        })
     };
-    let jars = here.iter().filter_map(|jar| open(jar).ok());
-    let counted = jars.map(|jar| (count(&jar), jar));
+    let counted = here
+        .into_iter()
+        .filter_map(|jar| Some((count(&jar).ok()?, jar)));
     let jar = match counted.max_by_key(|(count, _)| *count) {
         Some((1.., jar)) => jar,
-        _ => open(&newest_client(&Fetcher::default(), store)?)?,
+        _ => newest_client(&Fetcher::default(), store)?,
     };
-    from_jar(jar)
+    from_jar(store, jar)
 }
 
-fn from_jar(jar: Jar) -> Result<Option<Real>> {
-    let mut files = Files {
+fn from_jar(store: &Store, jar: PathBuf) -> Result<Option<Real>> {
+    let listed = known::from(store, &jar, ("blocks", form()), || list(&jar))?;
+    let drawn = store.known().join("drawn");
+    let own = format!("{:016x}", known::mark(&jar, form())?);
+    // Those of another version, or as they were drawn before.
+    for old in std::fs::read_dir(&drawn).into_iter().flatten().flatten() {
+        if old.file_name() != *own {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+    // They're there as long as Frogspawn is open.
+    let blocks = listed.blocks.into_iter();
+    let blocks = blocks.map(|(id, name, game, tint, order)| Block {
+        id: String::leak(id),
+        name: String::leak(name),
+        game: String::leak(game),
+        tint,
+        order,
+    });
+    let blocks: Vec<Block> = blocks.collect();
+    let places = blocks.iter().enumerate().map(|(at, one)| (one.id, at));
+    let real = Real {
+        places: places.collect(),
+        blocks,
+        mobs: listed.mobs,
         jar,
-        models: HashMap::new(),
-        textures: HashMap::new(),
+        files: Mutex::new(None),
+        drawn: drawn.join(own),
     };
+    Ok((!real.blocks.is_empty()).then_some(real))
+}
+
+fn list(jar: &Path) -> Result<Listed> {
+    let mut files = Files::of(jar)?;
     let words = files.json(&format!("{GAME}lang/en_us.json"));
     let words = words.ok_or_else(|| Error::Damaged("The game has no words".to_owned()))?;
     let mut named: Vec<(String, &str)> = words
@@ -113,7 +172,6 @@ fn from_jar(jar: Jar) -> Result<Option<Real>> {
     });
     let mobs = mobs.collect();
     let mut blocks = Vec::new();
-    let mut shapes = HashMap::new();
     let mut seen = HashSet::new();
     for (name, id) in named {
         if seen.contains(&name) {
@@ -124,31 +182,17 @@ fn from_jar(jar: Jar) -> Result<Option<Real>> {
         };
         seen.insert(name.clone());
         let ours = place(id).map(|at| &BLOCKS[at]);
-        // They're there as long as Frogspawn is open.
-        let game: &'static str = String::leak(id.to_owned());
-        let id: &'static str = match ours {
-            Some(ours) => ours.id,
+        let called = match ours {
+            Some(ours) => ours.id.to_owned(),
             // Ours has the name of another of theirs: snow, for one.
-            None if BLOCKS.iter().any(|block| block.id == id) => String::leak(format!("{id}-")),
-            None => game,
+            None if BLOCKS.iter().any(|block| block.id == id) => format!("{id}-"),
+            None => id.to_owned(),
         };
-        blocks.push(Block {
-            id,
-            name: String::leak(name),
-            game,
-            tint: ours.map_or_else(|| shape.colour(), |ours| ours.tint),
-            order: ours.and_then(|ours| ours.order),
-        });
-        shapes.insert(id, shape);
+        let tint = ours.map_or_else(|| shape.colour(), |ours| ours.tint);
+        let order = ours.and_then(|ours| ours.order);
+        blocks.push((called, name, id.to_owned(), tint, order));
     }
-    files.models.clear();
-    let real = Real {
-        blocks,
-        shapes,
-        mobs,
-        files: Mutex::new(files),
-    };
-    Ok((!real.blocks.is_empty()).then_some(real))
+    Ok(Listed { blocks, mobs })
 }
 
 /// A block's name, as Frogspawn writes names: "White wool".
@@ -216,6 +260,14 @@ fn point(value: &Value) -> Option<Point> {
 }
 
 impl Files {
+    fn of(jar: &Path) -> Result<Files> {
+        Ok(Files {
+            jar: open(jar)?,
+            models: HashMap::new(),
+            textures: HashMap::new(),
+        })
+    }
+
     fn json(&mut self, path: &str) -> Option<Value> {
         serde_json::from_slice(&part(&mut self.jar, path).ok()?).ok()
     }
@@ -911,12 +963,49 @@ fn flat(layers: &[(Arc<RgbaImage>, [f32; 3])], size: u32) -> RgbaImage {
 
 impl Real {
     pub fn has(&self, id: &str) -> bool {
-        self.shapes.contains_key(id)
+        self.places.contains_key(id)
     }
 
     /// The picture of the block called `id`, `size` across.
     pub fn draw(&self, id: &str, size: u32) -> Option<Vec<u8>> {
-        packed(&self.shapes.get(id)?.draw(size))
+        let block = self.blocks.get(*self.places.get(id)?)?;
+        self.kept(&format!("block/{}", block.game), size, || {
+            let shape = self.files(|files| files.shape(block.game))?;
+            packed(&shape.draw(size))
+        })
+    }
+
+    /// Uses the jar, which only one can at a time.
+    fn files<T>(&self, what: impl FnOnce(&mut Files) -> Option<T>) -> Option<T> {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if files.is_none() {
+            let opened = Files::of(&self.jar);
+            let unread = |error: &Error| log::warn!("The game’s blocks can’t be read: {error}");
+            *files = opened.inspect_err(unread).ok();
+        }
+        what(files.as_mut()?)
+    }
+
+    /// A picture as it was drawn before, or as `draw` does now.
+    fn kept(
+        &self,
+        name: &str,
+        size: u32,
+        draw: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
+        // The names are the jar's, and could be of any place.
+        let mut hasher = DefaultHasher::new();
+        name.hash(&mut hasher);
+        let file = format!("{size}-{:016x}.png", hasher.finish());
+        let place = self.drawn.join(file);
+        if let Ok(bytes) = std::fs::read(&place) {
+            return Some(bytes);
+        }
+        let bytes = draw()?;
+        if let Err(error) = write(&place, &bytes) {
+            log::warn!("A block’s picture isn’t kept: {error}");
+        }
+        Some(bytes)
     }
 
     /// What the game calls the mob `id`.
@@ -927,28 +1016,29 @@ impl Real {
     /// Another of the game's pictures: a mob's egg (`egg/zombie`), a block
     /// nobody has as one (`model/cactus`) or a texture (`item/feather`).
     pub fn icon(&self, name: &str, size: u32) -> Option<Vec<u8>> {
-        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         let (kind, id) = name.split_once('/')?;
-        let shape = match kind {
+        self.kept(name, size, || match kind {
             "egg" => {
-                let egg = files.texture(&format!("item/{id}_spawn_egg"));
-                // Not every mob has one, nor every version one for each.
-                let one = egg.or_else(|| files.texture("item/bone"))?;
-                drop(files);
-                return packed(&whole(&[(one, [1.; 3])], size));
+                let one = self.files(|files| {
+                    let egg = files.texture(&format!("item/{id}_spawn_egg"));
+                    // Not every mob has one, nor every version one for each.
+                    egg.or_else(|| files.texture("item/bone"))
+                })?;
+                packed(&whole(&[(one, [1.; 3])], size))
             }
-            "model" => files.placed(id)?,
+            "model" => {
+                let shape = self.files(|files| files.placed(id))?;
+                packed(&shape.draw(size))
+            }
             _ => {
-                let layers: Option<Vec<_>> = tinted(name)
-                    .iter()
-                    .map(|(name, colour)| Some((files.texture(name)?, *colour)))
-                    .collect();
-                drop(files);
-                return packed(&whole(&layers?, size));
+                let layers: Vec<_> = self.files(|files| {
+                    let of = tinted(name).into_iter();
+                    of.map(|(name, colour)| Some((files.texture(name)?, colour)))
+                        .collect()
+                })?;
+                packed(&whole(&layers, size))
             }
-        };
-        drop(files);
-        packed(&shape.draw(size))
+        })
     }
 }
 

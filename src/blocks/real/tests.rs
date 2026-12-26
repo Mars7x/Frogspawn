@@ -2,7 +2,7 @@ use super::*;
 use std::io::Write;
 
 /// A jar with one block of each sort, all in one colour.
-fn jar(folder: &std::path::Path) -> Jar {
+fn jar(folder: &Path) -> PathBuf {
     let mut paint = Cursor::new(Vec::new());
     let red = RgbaImage::from_pixel(16, 32, Rgba([200, 40, 40, 255]));
     red.write_to(&mut paint, ImageFormat::Png).unwrap();
@@ -45,13 +45,14 @@ fn jar(folder: &std::path::Path) -> Jar {
         jar.write_all(&bytes).unwrap();
     }
     jar.finish().unwrap();
-    open(&path).unwrap()
+    path
 }
 
 #[test]
 fn blocks_are_read_and_drawn() {
     let folder = tempfile::tempdir().unwrap();
-    let real = from_jar(jar(folder.path())).unwrap().unwrap();
+    let (store, jar) = (Store::new(folder.path()), jar(folder.path()));
+    let real = from_jar(&store, jar.clone()).unwrap().unwrap();
     let mut names: Vec<_> = real.blocks.iter().map(|one| (one.id, one.name)).collect();
     // Without the one that's twice there, and those with nothing to draw. Those
     // there are drawings of come first, and keep their names here.
@@ -74,7 +75,8 @@ fn blocks_are_read_and_drawn() {
     assert_eq!((top[3], red(1, 1)[3]), (255, 0));
     // A large one, drawn in strips, is the same.
     let began = std::time::Instant::now();
-    let large = real.shapes["red-wool"].draw(1840);
+    let large = image::load_from_memory(&real.draw("red-wool", 1840).unwrap());
+    let large = large.unwrap().into_rgba8();
     println!("drawn in {:?}", began.elapsed());
     for (x, y) in [(50, 20), (30, 60), (70, 60), (50, 90), (1, 1)] {
         let there = large.get_pixel(x * 184 / 10 + 9, y * 184 / 10 + 9).0;
@@ -83,6 +85,14 @@ fn blocks_are_read_and_drawn() {
     // What's flat isn't shaded.
     assert_eq!(draw("odd_door").get_pixel(50, 50).0, [200, 40, 40, 255]);
     assert!(real.draw("gone", 100).is_none());
+
+    // The next time, the jar isn't opened for any of that.
+    let again = from_jar(&store, jar.clone()).unwrap().unwrap();
+    assert_eq!(again.blocks.len(), real.blocks.len());
+    assert_eq!(again.draw("red-wool", 100), real.draw("red-wool", 100));
+    assert!(again.files.lock().unwrap().is_none());
+    assert!(again.draw("red-wool", 40).is_some());
+    assert!(again.files.lock().unwrap().is_some());
 }
 
 /// All of them on one picture, to look at: with the version's jar in `BLOCKS_OF`
@@ -92,7 +102,8 @@ fn blocks_are_read_and_drawn() {
 fn all_on_one_picture() {
     let jar = std::env::var_os("BLOCKS_OF").unwrap();
     let start = std::time::Instant::now();
-    let real = from_jar(open(std::path::Path::new(&jar)).unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let real = from_jar(&Store::new(folder.path()), jar.into());
     let real = real.unwrap().unwrap();
     eprintln!(
         "{} blocks, read in {:?}",
@@ -104,7 +115,7 @@ fn all_on_one_picture() {
     let mut all = RgbaImage::new(size * across as u32, size * down);
     let start = std::time::Instant::now();
     for (at, block) in real.blocks.iter().enumerate() {
-        let own = real.shapes[block.id].colour();
+        let own = block.tint;
         eprintln!("{}\t{own:06x}", block.id);
         let shades = behind::shades(own).map(|shade| shade.to_be_bytes());
         let (x, y) = ((at % across) as u32 * size, (at / across) as u32 * size);
@@ -115,7 +126,8 @@ fn all_on_one_picture() {
             Rgba([mix(1), mix(2), mix(3), 255])
         });
         image::imageops::overlay(&mut all, &behind, x.into(), y.into());
-        let picture = real.shapes[block.id].draw((size - 4) * 3 / 4);
+        let picture = real.draw(block.id, (size - 4) * 3 / 4).unwrap();
+        let picture = image::load_from_memory(&picture).unwrap();
         let (x, y) = (x + (size - 4) / 8, y + (size - 4) / 8);
         image::imageops::overlay(&mut all, &picture, x.into(), y.into());
     }
@@ -129,7 +141,8 @@ fn all_on_one_picture() {
 #[ignore = "only for looking at"]
 fn icons_on_one_picture() {
     let jar = std::env::var_os("BLOCKS_OF").unwrap();
-    let real = from_jar(open(std::path::Path::new(&jar)).unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let real = from_jar(&Store::new(folder.path()), jar.into());
     let real = real.unwrap().unwrap();
     let mut names: Vec<String> = crate::launcher::icons();
     let mut mobs: Vec<&String> = real.mobs.keys().collect();

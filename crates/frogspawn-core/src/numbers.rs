@@ -5,7 +5,9 @@
 //! changed twice. All it writes can be anything, so what makes no sense counts
 //! as nothing.
 
+use crate::Result;
 use crate::installation::Installation;
+use crate::known;
 use crate::loader::{open, part};
 use crate::nbt::{self, Value};
 use crate::store::{Store, write};
@@ -64,7 +66,7 @@ pub struct Death {
 }
 
 /// What a version has, from its jar.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct Known {
     blocks: HashSet<String>,
     advancements: HashSet<String>,
@@ -79,9 +81,16 @@ fn known(store: &Store, version: &str) -> Arc<Known> {
     if let Some(known) = all.get(&path) {
         return known.clone();
     }
-    let Ok(jar) = open(&path) else {
+    let Ok(known) = known::from(store, &path, ("version", 1), || names_in(&path)) else {
         return Arc::default();
     };
+    let known = Arc::new(known);
+    all.insert(path, known.clone());
+    known
+}
+
+fn names_in(path: &Path) -> Result<Known> {
+    let jar = open(path)?;
     let mut known = Known::default();
     for name in jar.file_names() {
         let Some(name) = name.strip_suffix(".json") else {
@@ -103,9 +112,7 @@ fn known(store: &Store, version: &str) -> Arc<Known> {
             }
         }
     }
-    let known = Arc::new(known);
-    all.insert(path, known.clone());
-    known
+    Ok(known)
 }
 
 /// A name without whose it is. None for one that's a mod's.

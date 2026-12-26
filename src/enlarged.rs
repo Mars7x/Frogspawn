@@ -1,6 +1,10 @@
-//! A world's picture as large as a window. It's drawn for the top of a page,
-//! and all of squares: each is made twice as large, so that their edges stay
-//! as sharp as they are there.
+//! The pictures drawn of worlds, among the app's assets: Frogspawn made them,
+//! out of any game's reach, so they need no process of their own to be read in,
+//! which would have them come in after the window.
+//!
+//! One's as large as a window too. It's drawn for the top of a page, and all of
+//! squares: each is made twice as large, so that their edges stay as sharp as
+//! they are there.
 
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::imageops::FilterType;
@@ -10,6 +14,14 @@ use std::sync::{Mutex, PoisonError};
 
 /// What such pictures are called among the app's assets, before the file.
 pub const WORLDS: &str = "worlds/";
+
+/// And as they're drawn.
+pub const DRAWN: &str = "drawn/";
+
+/// The name of the one in `file`, as it's drawn.
+pub fn as_drawn(file: &Path) -> Option<String> {
+    Some(format!("{DRAWN}{}", file.to_str()?))
+}
 
 /// The name of the one in `file`, enlarged.
 pub fn name(file: &Path) -> Option<String> {
@@ -21,6 +33,9 @@ static LAST: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
 
 /// The picture called that.
 pub fn load(name: &str) -> Result<Vec<u8>> {
+    if let Some(file) = name.strip_prefix(DRAWN) {
+        return std::fs::read(file);
+    }
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, bytes)) = last.as_ref().filter(|(of, _)| of == name) {
         return Ok(bytes.clone());
@@ -55,5 +70,7 @@ mod tests {
             assert_eq!(dot, small.get_pixel(x / 2, y / 2));
         }
         assert!(load("worlds/nowhere.png").is_err());
+        let drawn = load(&as_drawn(&file).unwrap()).unwrap();
+        assert_eq!(drawn, std::fs::read(&file).unwrap());
     }
 }

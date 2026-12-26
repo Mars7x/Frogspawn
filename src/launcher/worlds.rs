@@ -91,10 +91,10 @@ impl Spot {
         if let Spot::World(HeldWorld {
             drawn: Some(drawn), ..
         }) = self
+            && let Some(picture) = enlarged::as_drawn(if large { &drawn.wide } else { &drawn.card })
         {
-            let picture = if large { &drawn.wide } else { &drawn.card };
             return div().absolute().inset_0().child(
-                img(picture.clone())
+                img(picture)
                     .size_full()
                     .rounded(px(corners))
                     .object_fit(ObjectFit::Cover),
@@ -120,8 +120,8 @@ pub(super) fn full_picture(spot: &Spot, corners: f32) -> Div {
         let shown = shown.size_full().rounded(px(corners));
         shown.object_fit(ObjectFit::Cover)
     };
-    let wide = drawn.wide.clone();
-    let Some(large) = enlarged::name(&wide) else {
+    let names = enlarged::name(&drawn.wide).zip(enlarged::as_drawn(&drawn.wide));
+    let Some((large, wide)) = names else {
         return spot.picture(true, 112., corners);
     };
     // It takes a moment to enlarge: it's as on the page till then.

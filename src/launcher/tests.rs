@@ -55,8 +55,9 @@ fn open_in(folder: tempfile::TempDir, cx: &mut TestAppContext) -> Tried<'_> {
     let (asks, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
     let of = store.clone();
-    let (launcher, window) =
-        cx.add_window_view(|window, cx| Launcher::new(of, asks, news, window, cx));
+    let (launcher, window) = cx.add_window_view(|window, cx| {
+        Launcher::new(of, asks, news, Some(AllHolds::new()), window, cx)
+    });
     window.simulate_resize(size(px(1100.), px(800.)));
     window.run_until_parked();
     Tried {

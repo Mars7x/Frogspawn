@@ -240,6 +240,18 @@ pub fn new_for(store: &Store, all: &[Installation], version: &str) -> Result<Ins
     installation::create(store, &name, free(all), version)
 }
 
+/// What's in all of these, read at the same time.
+pub fn all(store: &Store, all: Vec<Installation>) -> AllHolds {
+    std::thread::scope(|scope| {
+        let read = |one: Installation| scope.spawn(move || (one.id.clone(), look(store, &one)));
+        let reading: Vec<_> = all.into_iter().map(read).collect();
+        reading
+            .into_iter()
+            .filter_map(|one| one.join().ok())
+            .collect()
+    })
+}
+
 /// What `one` holds now.
 pub fn look(store: &Store, one: &Installation) -> Holds {
     let views = store.previews().join(&one.id).join("views");

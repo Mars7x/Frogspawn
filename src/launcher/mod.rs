@@ -25,6 +25,7 @@ mod waits;
 mod worlds;
 
 use crate::blocks::free;
+use crate::enlarged;
 use crate::finds::{About, Newer, Reach, Sent, Task};
 use crate::holds::{AllHolds, Change, Done, Undo, View, new_for};
 use crate::screenshots::Screenshot;
@@ -213,6 +214,8 @@ pub struct Launcher {
     /// The pictures that pages grow out of.
     places: Places,
     holds: AllHolds,
+    /// Whether those are read, which the first page comes with.
+    read: bool,
     /// How often those have been heard of: what waits for a picture gives way
     /// to what's newer.
     held: HashMap<String, u64>,
@@ -312,6 +315,7 @@ impl Launcher {
         store: Store,
         asks: Sender<Ask>,
         news: Receiver<News>,
+        holds: Option<AllHolds>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -420,6 +424,7 @@ impl Launcher {
             places: Places::default(),
             heard: 0,
             holds: AllHolds::new(),
+            read: false,
             held: HashMap::new(),
             jobs: Vec::new(),
             arrived: Vec::new(),
@@ -507,7 +512,9 @@ impl Launcher {
         })
         .detach();
         launcher.ask(Ask::Versions);
-        launcher.ask(Ask::Look(launcher.all.clone()));
+        if let Some(holds) = holds {
+            launcher.hear(News::Holds(holds), window, cx);
+        }
         launcher.ask(Ask::Looks);
         for one in &launcher.all {
             launcher.look_whether_ready(&one.id);
@@ -769,6 +776,7 @@ impl Launcher {
     /// What's held from now on. A world whose picture is another by now keeps
     /// the one it had until the new one can be drawn: there'd be none between.
     fn hold_all(&mut self, holds: AllHolds, window: &mut Window, cx: &mut Context<Self>) {
+        self.read = true;
         for id in holds.keys() {
             *self.held.entry(id.clone()).or_default() += 1;
         }
@@ -784,9 +792,9 @@ impl Launcher {
             });
             let coming: Vec<_> = new
                 .flatten()
-                .map(|picture| {
-                    let picture = Resource::Path(picture.as_path().into());
-                    cx.fetch_asset::<ImgResourceLoader>(&picture).0
+                .filter_map(|picture| {
+                    let picture = Resource::Embedded(enlarged::as_drawn(picture)?.into());
+                    Some(cx.fetch_asset::<ImgResourceLoader>(&picture).0)
                 })
                 .collect();
             if coming.is_empty() {

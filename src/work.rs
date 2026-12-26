@@ -30,6 +30,7 @@ use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// The pack to make an installation from.
 #[derive(Clone, Debug)]
@@ -178,9 +179,10 @@ pub enum News {
 }
 
 /// Takes what's asked, each on a thread of its own.
-pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>) {
+pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
+    let first = First::read(&store, &tell);
     away("work", move || {
         let mut next = None;
         while let Some(ask) = next.take().or_else(|| asked.recv_blocking().ok()) {
@@ -205,7 +207,38 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>) {
             }
         }
     });
-    (ask, news)
+    (ask, news, first)
+}
+
+/// What the first page shows, read while the GPU starts, so that it's all
+/// there as the window opens.
+pub struct First(std::sync::mpsc::Receiver<AllHolds>);
+
+impl First {
+    fn read(store: &Store, tell: &Sender<News>) -> First {
+        // Handed over by hand: whoever has it knows whether it was taken.
+        let (hand, holds) = std::sync::mpsc::sync_channel(0);
+        let (store_of, tell) = (store.clone(), tell.clone());
+        away("first", move || {
+            let began = Instant::now();
+            let all = installation::list(&store_of).unwrap_or_default();
+            let holds = holds::all(&store_of, all);
+            log::debug!("What’s in them read in {:?}", began.elapsed());
+            // Too late for the first page: it's told as any other.
+            if let Err(late) = hand.send(holds) {
+                let _ = tell.try_send(News::Holds(late.0));
+            }
+        });
+        let store = store.clone();
+        away("blocks", move || crate::blocks::look(&store));
+        First(holds)
+    }
+
+    /// What's in the installations, if it's read. The window doesn't wait: it's
+    /// told later if not.
+    pub fn take(self) -> Option<AllHolds> {
+        self.0.try_recv().ok()
+    }
 }
 
 /// Waits till all that was to be kept is, before the app goes.
@@ -313,10 +346,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::Shown(Kind::Cape, shown.map_err(|why| why.to_string()))
         }
         Ask::Screenshots => News::Screenshots(screenshots::list(store)),
-        Ask::Look(all) => {
-            let held = |one: Installation| (one.id.clone(), holds::look(store, &one));
-            News::Holds(all.into_iter().map(held).collect())
-        }
+        Ask::Look(all) => News::Holds(holds::all(store, all)),
         Ask::Change(one, change, keep) => {
             // Both, where a world went from one to the other.
             let mut touched = vec![one.clone()];
@@ -631,7 +661,7 @@ mod tests {
     #[test]
     fn what_was_last_kept_is_there_at_the_end() {
         let folder = tempfile::tempdir().unwrap();
-        let (asks, news) = start(Store::new(folder.path()));
+        let (asks, news, _first) = start(Store::new(folder.path()));
         let (one, other) = (folder.path().join("one"), folder.path().join("other"));
         for at in 0..100u8 {
             asks.try_send(Ask::Keep(one.clone(), vec![at])).unwrap();
@@ -645,5 +675,21 @@ mod tests {
             .unwrap();
         finish(&asks);
         assert!(matches!(news.try_recv(), Ok(News::NotKept(_))));
+    }
+
+    /// Too late for the first page, it's told as news. Never both or neither.
+    #[test]
+    fn whats_there_first_is_handed_over_or_told() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "One", "hill", "1.20.1").unwrap();
+        let (_asks, _news, first) = start(store.clone());
+        assert!(first.0.recv().unwrap().contains_key(&one.id));
+        let (_asks, news, first) = start(store);
+        if first.take().is_none() {
+            let told = news.recv_blocking();
+            assert!(matches!(told, Ok(News::Holds(holds)) if holds.contains_key(&one.id)));
+        }
+        assert!(news.try_recv().is_err());
     }
 }

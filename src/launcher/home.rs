@@ -111,6 +111,10 @@ impl Launcher {
                 ),
             );
         };
+        // Another world would be the large one till they're read.
+        if !self.read {
+            return page;
+        }
         let (side, width) = page_room(room, WIDEST);
         let phone = room < 550.;
         let same = self.same(style);
@@ -884,15 +888,22 @@ pub(super) fn on_colour(block: &Block, corners: f32) -> Div {
 }
 
 fn shown(block: &'static Block, size: u32) -> Option<Img> {
-    let fill = |picture: String| img(picture).size_full().object_fit(ObjectFit::Contain);
-    let shown = fill(block.picture(size)?);
-    // A large one takes a moment to draw: a smaller one is there till then.
+    let picture = img(block.picture(size)?);
+    let shown = picture.size_full().object_fit(ObjectFit::Contain);
+    // A large one takes a moment to draw: a smaller one is there till then, the
+    // smallest as it's on the first page.
     let smaller = match size {
-        blocks::SMALL | blocks::CARD => return Some(shown),
-        blocks::LARGE => block.picture(blocks::CARD)?,
-        _ => block.picture(blocks::LARGE)?,
+        blocks::SMALL => return Some(shown),
+        blocks::CARD => blocks::SMALL,
+        blocks::LARGE => blocks::CARD,
+        _ => blocks::LARGE,
     };
-    let till = move || fill(smaller.clone()).into_any_element();
+    let till = move || {
+        div()
+            .size_full()
+            .children(self::shown(block, smaller))
+            .into_any_element()
+    };
     Some(shown.with_loading(till).loading_after(Duration::ZERO))
 }
 

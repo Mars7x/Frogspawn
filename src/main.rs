@@ -52,7 +52,7 @@ impl AssetSource for Pictures {
         if path.starts_with("blocks/") {
             return Ok(Some(Cow::Owned(blocks::load(path)?)));
         }
-        if path.starts_with(enlarged::WORLDS) {
+        if path.starts_with(enlarged::WORLDS) || path.starts_with(enlarged::DRAWN) {
             return Ok(Some(Cow::Owned(enlarged::load(path)?)));
         }
         skaera::widgets::icons::Assets.load(path)
@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Asked for first, to be answered while the GPU starts.
     let desktop = skaera::widgets::Desktop::request();
     let store = Store::new(folder().ok_or("There’s no home folder to keep games in")?);
-    let (asks, news) = work::start(store.clone());
+    let (asks, news, first) = work::start(store.clone());
     let last = asks.clone();
     Application::new()
         .with_assets(Pictures)
@@ -92,8 +92,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app_id: Some(APP_ID.into()),
                 ..Default::default()
             };
+            let holds = first.take();
             let opened = cx.open_window(options, |window, cx| {
-                cx.new(|cx| Launcher::new(store, asks, news, window, cx))
+                cx.new(|cx| Launcher::new(store, asks, news, holds, window, cx))
             });
             if let Err(error) = opened {
                 log::error!("Couldn’t open a window: {error:?}");

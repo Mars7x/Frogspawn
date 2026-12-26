@@ -24,9 +24,23 @@ All are in the app's data folder.
   `game/` has its worlds and settings, and `log.txt` is what the game last said.
   `deaths.json` is how its hardcore worlds ended.
 - `settings.json` is for the whole launcher.
+- `known/` is what was worked out from the game's own files: the blocks and
+  advancements each version has, and the pictures drawn of its blocks. All of it can be
+  deleted, and is made again.
 
 Every download is checked against the sum its publisher gives, and comes only from
 the hosts listed in `fetch.rs`.
+
+## Opening
+
+The window comes with all its first page shows, and waits for nothing. What's in the
+installations is read on other threads while the GPU starts, in about 3 ms. Opening one
+of the game's jars takes 30 to 70 ms, so none is: what was in it is in `known/`. If
+something isn't read in time, as the first time a version is there, the page comes in
+once it is.
+
+Pictures from elsewhere are read in a process of their own, which takes a moment to
+start. Those Frogspawn drew itself, of worlds and blocks, are read as the app's own.
 
 ## Sending one to a friend
 
