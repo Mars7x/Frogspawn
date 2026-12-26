@@ -106,6 +106,7 @@ pub(super) fn lit(block: &'static Block, size: u32, style: &Style) -> Div {
         .size(relative(2.1))
         .bg(radial_light(
             Hsla::from(rgb(block.shine(style.light))).opacity(0.42),
+            style.inset,
         ));
     let lit = div().absolute().debug_selector(|| "block".into());
     lit.child(light).children(shown(block, size))

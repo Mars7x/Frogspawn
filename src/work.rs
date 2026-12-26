@@ -89,8 +89,6 @@ pub enum Ask {
     ShowCape(Member, Option<String>),
     /// Pictures from there, by address.
     Pictures(Vec<String>),
-    /// The same, but large.
-    Shots(Vec<String>),
     /// A change to an installation's mods, keeping so many backups of its
     /// worlds first. The number is its download's.
     Task(u64, Installation, Task, usize, Arc<Progress>),
@@ -156,7 +154,6 @@ pub enum News {
     /// Whether everyone sees it now.
     Shown(Kind, Result<(), String>),
     Picture(String, Option<View>),
-    Shot(String, Option<PathBuf>),
     /// A change to mods is over.
     Tasked(u64, Result<Outcome, Stopped>),
     /// A mod pack is known, and its installation made: its files are next.
@@ -390,12 +387,6 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         Ask::Pictures(urls) => {
             finds::pictures(store, urls, &|url, view| {
                 let _ = tell.try_send(News::Picture(url, view));
-            });
-            return;
-        }
-        Ask::Shots(urls) => {
-            finds::shots(store, urls, &|url, shot| {
-                let _ = tell.try_send(News::Shot(url, shot));
             });
             return;
         }

@@ -38,8 +38,8 @@ pub struct Drawn {
 }
 
 /// How large those are, in points. They're drawn twice as fine.
-const WIDE: (usize, usize) = (1040, 316);
-const CARD: (usize, usize) = (288, 162);
+pub const WIDE: (usize, usize) = (1040, 316);
+pub const CARD: (usize, usize) = (288, 162);
 /// Another number has every world drawn anew: for when the drawing changes.
 const DRAWING: u32 = 1;
 
@@ -394,38 +394,6 @@ fn tint(picture: &image::RgbaImage) -> u32 {
     let scale = f32::min(105. / light.max(1.), 1.);
     let [r, g, b] = mean.map(|part| (part * scale) as u8);
     u32::from_be_bytes([0, r, g, b])
-}
-
-/// A large picture as a file of its own, cut to 16 by 9 and at most 960 across.
-pub fn shot_of(bytes: &[u8], folder: &Path) -> Result<PathBuf> {
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    let path = folder.join(format!("{:016x}-wide.jpg", hasher.finish()));
-    if path.exists() {
-        return Ok(path);
-    }
-    let bad = |error: image::ImageError| Error::Damaged(error.to_string());
-    let bytes = std::io::Cursor::new(bytes);
-    let mut reader = image::ImageReader::new(bytes).with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    reader.limits(limits);
-    let picture = reader.decode().map_err(bad)?;
-    let wide = picture
-        .width()
-        .min(picture.height() * 16 / 9)
-        .clamp(16, 960);
-    let picture = picture.resize_to_fill(wide, wide * 9 / 16, FilterType::Triangle);
-    let mut small = Vec::new();
-    picture
-        .into_rgb8()
-        .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
-            &mut small, 85,
-        ))
-        .map_err(bad)?;
-    write(&path, &small)?;
-    Ok(path)
 }
 
 #[cfg(test)]

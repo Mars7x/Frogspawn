@@ -1,7 +1,7 @@
 //! Modrinth, away from the window: looking for things, their pictures, and
 //! putting them in, updating them and moving to another version.
 
-use crate::holds::{View, shot_of, view_of};
+use crate::holds::{View, view_of};
 use crate::play;
 use frogspawn_core::fetch::{Fetcher, Progress};
 use frogspawn_core::installation::{self, Installation};
@@ -82,24 +82,6 @@ pub fn pictures(store: &Store, urls: Vec<String>, tell: &(dyn Fn(String, Option<
                     }
                     tell(url, view.ok());
                 }
-            });
-        }
-    });
-}
-
-/// Fetches large pictures, each as a file no larger than it's shown.
-pub fn shots(store: &Store, urls: Vec<String>, tell: &(dyn Fn(String, Option<PathBuf>) + Sync)) {
-    let folder = store.previews().join("modrinth");
-    std::thread::scope(|scope| {
-        for url in urls {
-            let folder = &folder;
-            scope.spawn(move || {
-                let bytes = Fetcher::default().text(&url);
-                let shot = bytes.and_then(|bytes| shot_of(&bytes, folder));
-                if let Err(error) = &shot {
-                    log::info!("{url} isn’t shown: {error}");
-                }
-                tell(url, shot.ok());
             });
         }
     });

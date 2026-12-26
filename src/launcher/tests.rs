@@ -276,6 +276,15 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
     let gone = Page::World(id.clone(), "Gone".into());
     assert!(tried.has(|launcher| launcher.grows(None, &gone, false, &style).is_none()));
     assert!(tried.offers("Play"), "from its page");
+    // Its installation is over it, and goes back to it.
+    tried.choose("Installation");
+    let of = Page::Installation(id.clone());
+    assert_eq!(
+        tried.has(|launcher| launcher.pages.clone()),
+        [page.clone(), of]
+    );
+    tried.press("escape");
+    assert_eq!(tried.has(|launcher| launcher.pages.clone()), [page]);
     tried.press("escape");
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
     assert!(tried.offers("Launch"), "its installation, from its card");

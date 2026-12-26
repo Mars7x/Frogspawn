@@ -229,7 +229,6 @@ pub struct Launcher {
     words: Entity<TextInput>,
     /// Pictures from Modrinth, by address: nothing till they're here.
     pictures: HashMap<String, Option<View>>,
-    shots_of_projects: HashMap<String, Option<PathBuf>>,
     abouts: HashMap<String, Option<Result<About, String>>>,
     /// What's newer for each installation, once it's known.
     newer: HashMap<String, Option<Newer>>,
@@ -433,7 +432,6 @@ impl Launcher {
             finds: Finds::default(),
             words,
             pictures: HashMap::new(),
-            shots_of_projects: HashMap::new(),
             abouts: HashMap::new(),
             newer: HashMap::new(),
             reach: None,
@@ -663,9 +661,6 @@ impl Launcher {
             News::Picture(url, view) => {
                 self.pictures.insert(url, view);
             }
-            News::Shot(url, shot) => {
-                self.shots_of_projects.insert(url, shot);
-            }
             News::Tasked(number, outcome) => self.tasked(number, outcome, window, cx),
             News::Made(number, one) => self.made(number, one, window),
             News::Newer(id, Ok(newer)) => {
@@ -840,8 +835,6 @@ impl Launcher {
                     self.look_for_newer(&id.clone());
                 }
                 self.page_scroll.to_top();
-                // From one of its own worlds it's the page before, not after.
-                self.pages.clear();
             }
             Page::Browse(_) | Page::Packs => {}
             _ => self.spot_scroll.to_top(),
@@ -858,10 +851,16 @@ impl Launcher {
         }
     }
 
+    /// Back from `page`, which is no more: it isn't under another either.
+    fn back_for_good(&mut self, page: &Page, window: &mut Window) {
+        self.back(window);
+        self.pages.retain(|one| one != page);
+    }
+
     /// Back to the page to play from.
     fn go_home(&mut self, window: &mut Window) {
-        self.pages.truncate(1);
         self.back(window);
+        self.pages.clear();
     }
 
     /// Says something was deleted, and how to take that back.

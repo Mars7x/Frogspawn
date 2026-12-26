@@ -241,7 +241,8 @@ impl Launcher {
         first: bool,
     ) -> GrowEnd {
         let Page::Installation(id) = page else {
-            return end;
+            let whole = self.spot(page).and_then(|(_, spot)| spot.whole(looks.wide));
+            return whole.into_iter().fold(end, GrowEnd::whole);
         };
         let Some(one) = self.one(id) else {
             return end;

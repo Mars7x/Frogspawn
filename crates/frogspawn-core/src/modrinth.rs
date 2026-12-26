@@ -50,9 +50,6 @@ pub struct Hit {
     #[serde(default)]
     pub downloads: u64,
     pub icon_url: Option<String>,
-    pub featured_gallery: Option<String>,
-    #[serde(default)]
-    pub gallery: Vec<String>,
     /// The versions of the game it's for, oldest first.
     #[serde(default)]
     pub versions: Vec<String>,
@@ -74,18 +71,9 @@ pub struct Project {
     pub downloads: u64,
     pub icon_url: Option<String>,
     #[serde(default)]
-    pub gallery: Vec<Picture>,
-    #[serde(default)]
     pub game_versions: Vec<String>,
     #[serde(default)]
     pub loaders: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Picture {
-    pub url: String,
-    #[serde(default)]
-    pub featured: bool,
 }
 
 /// One version of a mod, or of something else.

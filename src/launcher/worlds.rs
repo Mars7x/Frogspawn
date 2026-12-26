@@ -6,7 +6,7 @@ use super::home::{bold_title, clock, day_of};
 use super::{Launcher, Open, Page, column, page_room};
 use crate::blocks::{self, block};
 use crate::enlarged;
-use crate::holds::{Change, HeldServer, HeldWorld, View};
+use crate::holds::{self, Change, HeldServer, HeldWorld, View};
 use crate::work::Ask;
 use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
@@ -18,7 +18,7 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, ClipboardItem, Context, Div, FileType, FontWeight, Img, ObjectFit,
-    PathPromptOptions, Window, div, img, prelude::*, px, rgb, white,
+    PathPromptOptions, Pixels, Size, Window, div, img, prelude::*, px, rgb, size, white,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -83,6 +83,15 @@ impl Spot {
             _ if fresh => "not played yet".to_owned(),
             at => format!("played {}", day_of(at)),
         }
+    }
+
+    /// The shape of its picture before it's cropped, if it's drawn.
+    pub fn whole(&self, large: bool) -> Option<Size<Pixels>> {
+        let Spot::World(HeldWorld { drawn: Some(_), .. }) = self else {
+            return None;
+        };
+        let (wide, tall) = if large { holds::WIDE } else { holds::CARD };
+        Some(size(px(wide as f32), px(tall as f32)))
     }
 
     /// Its picture, filling what it's in: a world as it's drawn, large or as
@@ -513,7 +522,8 @@ impl Launcher {
         let (of, world) = (one.clone(), world.clone());
         let delete = self.deleting("delete-world", "Delete this world", style, cx, {
             move |launcher, window, _| {
-                launcher.back(window);
+                let page = Page::World(of.id.clone(), world.clone());
+                launcher.back_for_good(&page, window);
                 launcher.alter(&of, Change::DeleteWorld(world.clone()));
             }
         });
@@ -561,7 +571,8 @@ impl Launcher {
                 style,
                 cx,
                 move |launcher, window, _| {
-                    launcher.back(window);
+                    let page = Page::Server(of.id.clone(), server.address.clone());
+                    launcher.back_for_good(&page, window);
                     launcher.alter(&of, Change::RemoveServer(server.clone()));
                 },
             ));

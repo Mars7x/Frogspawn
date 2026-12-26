@@ -1231,7 +1231,6 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> NavigationPage {
         let (side, width) = page_room(room, 640.);
-        let phone = room < 550.;
         if !key.starts_with("file:") && !self.abouts.contains_key(key) {
             self.abouts.insert(key.to_owned(), None);
             self.ask(Ask::About(key.to_owned()));
@@ -1239,7 +1238,7 @@ impl Launcher {
         let same = self.same(style);
         let (one, which) = (of.cloned(), key.to_owned());
         let inside = Self::still(cx, "project-still", same, move |launcher, style, _, cx| {
-            launcher.project_inside(one.as_ref(), &which, width, phone, style, cx)
+            launcher.project_inside(one.as_ref(), &which, style, cx)
         });
         let name = self.project_name(of, key);
         NavigationPage::new(format!("project-{key}"), name)
@@ -1282,8 +1281,6 @@ impl Launcher {
         &self,
         of: Option<&Installation>,
         key: &str,
-        width: f32,
-        phone: bool,
         style: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1296,9 +1293,6 @@ impl Launcher {
             .or(hit.as_ref().map(|hit| hit.description.clone()));
         let parts = self.project_parts(of, key, there.as_ref(), about.as_ref(), style, cx);
         let failed = matches!(self.abouts.get(key), Some(Some(Err(_))));
-        let pictures = about
-            .as_ref()
-            .map(|about| self.gallery(about, width, phone));
         let action = self.project_action(of, key, &name, there.as_ref(), about.as_ref(), style, cx);
         let url = about
             .as_ref()
@@ -1332,7 +1326,6 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::XL))
-            .children(pictures.flatten())
             .child(head)
             .children(failed.then(|| {
                 div()
@@ -1342,35 +1335,6 @@ impl Launcher {
             }))
             .children(parts)
             .into_any_element()
-    }
-
-    /// Its first pictures.
-    fn gallery(&self, about: &About, width: f32, phone: bool) -> Option<Div> {
-        let shown: Vec<_> = gallery_of(about)
-            .into_iter()
-            .take(if phone { 1 } else { 2 })
-            .filter_map(|url| self.shots_of_projects.get(&url)?.clone())
-            .collect();
-        if shown.is_empty() {
-            return None;
-        }
-        let count = shown.len() as f32;
-        let wide = ((width - GAP * (count - 1.)) / count).min(460.);
-        let tall = wide * 9. / 16.;
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(GAP))
-                .children(shown.into_iter().map(|path| {
-                    div().w(px(wide)).h(px(tall)).flex_none().child(
-                        img(path)
-                            .size_full()
-                            .rounded(px(radius::ROW))
-                            .object_fit(ObjectFit::Cover),
-                    )
-                })),
-        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1530,15 +1494,6 @@ impl Launcher {
 
     pub(super) fn heard_about(&mut self, key: String, about: Result<About, String>) {
         if let Ok(about) = &about {
-            let mut shots = gallery_of(about);
-            shots.truncate(2);
-            shots.retain(|url| !self.shots_of_projects.contains_key(url));
-            for url in &shots {
-                self.shots_of_projects.insert(url.clone(), None);
-            }
-            if !shots.is_empty() {
-                self.ask(Ask::Shots(shots));
-            }
             self.want_pictures(about.project.icon_url.clone());
         }
         self.abouts.insert(key, Some(about));
@@ -1562,17 +1517,6 @@ impl Launcher {
             self.begin(&one, name, task, cx);
         }
     }
-}
-
-/// The addresses of its pictures, the one it's known by first.
-fn gallery_of(about: &About) -> Vec<String> {
-    let all = &about.project.gallery;
-    let (first, rest): (Vec<_>, Vec<_>) = all.iter().partition(|picture| picture.featured);
-    first
-        .into_iter()
-        .chain(rest)
-        .map(|picture| picture.url.clone())
-        .collect()
 }
 
 /// "Iris Shaders needs this", "Iris Shaders and 2 others need this".
