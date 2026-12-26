@@ -249,7 +249,7 @@ pub fn delete(store: &Store, installation: &Installation) -> Result<PathBuf> {
 pub fn undelete(store: &Store, installation: &Installation, place: &Path) -> Result<()> {
     let to = installation.folder(store);
     if to.exists() {
-        return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
+        return Err(Error::Here);
     }
     std::fs::rename(place.join("installation"), to)?;
     move_if_there(

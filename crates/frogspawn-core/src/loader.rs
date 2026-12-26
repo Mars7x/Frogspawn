@@ -14,7 +14,7 @@ use crate::{Error, Result, java};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 const FABRIC: &str = "https://meta.fabricmc.net/v2/versions";
@@ -544,6 +544,18 @@ pub type Jar = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
 
 pub fn open(path: &Path) -> Result<Jar> {
     opened(std::fs::File::open(path)?)
+}
+
+/// The same, of a file somebody chose, which can be anything: `not` is what's
+/// wrong if it isn't packed at all.
+pub fn chosen(path: &Path, not: Error) -> Result<Jar> {
+    let mut file = std::fs::File::open(path)?;
+    let mut start = [0; 2];
+    if file.read_exact(&mut start).is_err() || start != *b"PK" {
+        return Err(not);
+    }
+    file.rewind()?;
+    opened(file)
 }
 
 /// The same, of a file that's open.

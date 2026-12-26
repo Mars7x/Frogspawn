@@ -4,7 +4,7 @@
 use crate::fetch::{Check, Fetcher, File, Progress};
 use crate::guard;
 use crate::installation::{self, Installation};
-use crate::loader::{Kind, Loader, open, part};
+use crate::loader::{Kind, Loader, chosen, open, part};
 use crate::looks;
 use crate::modrinth::{self, Release, Sort, best};
 use crate::mods::{self, Added, New, Next};
@@ -157,7 +157,7 @@ pub fn read_file(file: &Path) -> Result<Pack> {
 }
 
 fn read_from(file: Kept) -> Result<Pack> {
-    let mut zip = open(file.path())?;
+    let mut zip = chosen(file.path(), Error::NotAPack)?;
     let bytes = part(&mut zip, "modrinth.index.json").map_err(|_| Error::NotAPack)?;
     let mark = part(&mut zip, MARK).ok();
     let mark = mark.and_then(|bytes| serde_json::from_slice::<Mark>(&bytes).ok());

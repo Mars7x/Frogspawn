@@ -88,6 +88,8 @@ pub enum Error {
     NoLoader,
     #[error("It isn’t ready for {0} yet")]
     NotFor(String),
+    #[error("It’s there already")]
+    Here,
     #[error("It isn’t a mod, a resource pack or a shader")]
     NotAMod,
     #[error("There’s no world in it")]

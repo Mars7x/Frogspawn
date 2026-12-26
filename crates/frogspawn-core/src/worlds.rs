@@ -5,7 +5,7 @@
 //! folder, where the game can't reach them.
 
 use crate::installation::{Installation, now};
-use crate::loader::{open, part};
+use crate::loader::{chosen, open, part};
 use crate::nbt::{self, Value};
 use crate::store::{Store, inside, move_if_there, write};
 use crate::{Error, Result, numbers};
@@ -395,7 +395,7 @@ pub fn undelete(store: &Store, one: &Installation, world: &str, place: &Path) ->
     let saves = saves(store, one);
     let to = saves.join(inside(world)?);
     if !folder(&saves) || std::fs::symlink_metadata(&to).is_ok() {
-        return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
+        return Err(Error::Here);
     }
     std::fs::rename(place.join("world"), to)?;
     move_if_there(&place.join("backups"), &kept(store, one, world)?)?;
@@ -688,7 +688,7 @@ pub(crate) fn fits<R: Read + std::io::Seek>(zip: &zip::ZipArchive<R>, to: &Path)
 /// Unpacks the world in `file` as `to/world`: the folder in it that holds a
 /// `level.dat`, wherever that is. Nothing lands outside, and links stay out.
 fn unpack(file: &Path, to: &Path) -> Result<()> {
-    let mut zip = zip::ZipArchive::new(File::open(file)?).map_err(packing)?;
+    let mut zip = chosen(file, Error::NotAWorld)?;
     let top = zip
         .file_names()
         .filter_map(|name| name.strip_suffix("level.dat"))
@@ -836,6 +836,23 @@ mod tests {
         let store = Store::new(folder.path());
         let one = install(&store, "One", "hill", "26.4.1").unwrap();
         (folder, store, one)
+    }
+
+    #[test]
+    fn what_no_world_is_in_says_so() {
+        let (folder, store, one) = some();
+        let file = folder.path().join("cat.zip");
+        for bytes in [&b"\x89PNG and more"[..], b"", b"P"] {
+            std::fs::write(&file, bytes).unwrap();
+            let wrong = add_file(&store, &one, &file);
+            assert!(matches!(wrong, Err(Error::NotAWorld)), "{wrong:?}");
+            let wrong = crate::mods::add_file(&store, &one, &file);
+            assert!(matches!(wrong, Err(Error::NotAMod)), "{wrong:?}");
+        }
+        // One that's packed, and was cut short, is damaged.
+        std::fs::write(&file, b"PK\x03\x04").unwrap();
+        let wrong = add_file(&store, &one, &file);
+        assert!(matches!(wrong, Err(Error::Damaged(_))), "{wrong:?}");
     }
 
     /// Large files are packed side by side, and come back as they were.

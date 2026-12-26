@@ -5,7 +5,7 @@
 use crate::fetch::{Check, Fetcher, File, Progress};
 use crate::guard;
 use crate::installation::{self, Installation, now};
-use crate::loader::{Kind, Loader, Offered, open, opened, part};
+use crate::loader::{Kind, Loader, Offered, chosen, opened, part};
 use crate::looks::{self, one_at_a_time};
 use crate::modrinth::{self, Release, Sort, best};
 use crate::store::{Store, inside, write};
@@ -1200,7 +1200,7 @@ pub fn put_back(store: &Store, one: &Installation, removed: &Removed) -> Result<
 pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String> {
     let name = file.file_name().map(|name| name.to_string_lossy());
     let name = plain(&name.unwrap_or_default())?;
-    let mut inner = open(file)?;
+    let mut inner = chosen(file, Error::NotAMod)?;
     let has = |inner: &mut _, name: &str| part(inner, name).is_ok();
     let sort = if name.to_ascii_lowercase().ends_with(".jar") {
         Sort::Mod
@@ -1215,7 +1215,7 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
     let game = one.game_folder(store);
     let place = guard::to_be(&game, &to)?;
     if std::fs::symlink_metadata(&place).is_ok() {
-        return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
+        return Err(Error::Here);
     }
     guard::put(&game, &to, &mut std::fs::File::open(file)?)?;
     if sort != Sort::Mod {
