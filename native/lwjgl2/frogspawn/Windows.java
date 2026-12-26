@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
@@ -91,7 +92,8 @@ public final class Windows extends SunToolkit {
         public synchronized void setContents(Transferable of, ClipboardOwner owner) {
             super.setContents(of, owner);
             try {
-                if (board != null && of != null) board.copied((String) of.getTransferData(DataFlavor.stringFlavor));
+                Object text = of == null ? null : of.getTransferData(DataFlavor.stringFlavor);
+                if (board != null && text != null) board.copied((String) text);
             } catch (UnsupportedFlavorException | IOException noText) {
                 // A picture, say: it's only the game's.
             }
@@ -273,9 +275,37 @@ public final class Windows extends SunToolkit {
     /** Java's own asks itself without end. */
     public boolean areExtraMouseButtonsEnabled() { return true; }
 
+    // Links and folders, which the desktop opens.
+
+    public boolean isDesktopSupported() { return true; }
+
+    protected DesktopPeer createDesktopPeer(Desktop of) {
+        return new DesktopPeer() {
+            public boolean isSupported(Desktop.Action what) {
+                return what == Desktop.Action.BROWSE || what == Desktop.Action.OPEN;
+            }
+
+            public void browse(URI link) throws IOException { show(link.toString()); }
+            public void open(File file) throws IOException { show(file.toURI().toString()); }
+            public void mail(URI link) throws IOException { show(link.toString()); }
+            public void edit(File file) throws IOException { throw new IOException("Can't edit"); }
+            public void print(File file) throws IOException { throw new IOException("Can't print"); }
+            public void mail() throws IOException { throw new IOException("Can't mail"); }
+        };
+    }
+
+    /** Has the desktop open a link: it asks which program to, where it likes. */
+    public static void show(String link) throws IOException {
+        if (link.startsWith("-")) throw new IOException("Not a link");
+        ProcessBuilder opens = new ProcessBuilder("xdg-open", link).inheritIO();
+        // Those are the game's.
+        opens.environment().remove("LD_PRELOAD");
+        opens.environment().remove("LD_LIBRARY_PATH");
+        opens.start();
+    }
+
     // What there isn't.
 
-    public boolean isDesktopSupported() { return false; }
     public boolean isTraySupported() { return false; }
     public boolean isModalityTypeSupported(Dialog.ModalityType kind) { return false; }
     public boolean isModalExclusionTypeSupported(Dialog.ModalExclusionType kind) { return false; }
@@ -286,7 +316,6 @@ public final class Windows extends SunToolkit {
         throw new InvalidDnDOperationException();
     }
 
-    protected DesktopPeer createDesktopPeer(Desktop of) { throw new HeadlessException(); }
     public TrayIconPeer createTrayIcon(TrayIcon of) { throw new HeadlessException(); }
     public SystemTrayPeer createSystemTray(SystemTray of) { throw new HeadlessException(); }
 

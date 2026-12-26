@@ -84,6 +84,9 @@ fn from_java(text: &CStr) -> Cow<'_, CStr> {
 
 /// Lends Java's `text` to `with`.
 pub unsafe fn read<T>(env: Env, text: Object, with: impl FnOnce(&CStr) -> T) -> T {
+    if text.is_null() {
+        return with(c"");
+    }
     unsafe {
         let chars =
             function!(env, 169, fn(Object, *mut u8) -> *const c_char)(env, text, null_mut());

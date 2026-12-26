@@ -48,6 +48,8 @@ final class LinuxDisplay implements DisplayImplementation {
     private static final int SIZED = 1, FOCUSED = 2, CLOSED = 3, KEY = 4, LETTER = 5, MOVED = 6, BUTTON = 7,
             SCROLLED = 8, ENTERED = 9;
     private static final int RELEASED = 0, REPEATED = 2, HELD_CONTROL = 2;
+    /** What GLFW says for one step of a wheel. */
+    private static final double STEP = 1.5;
     /** How many times a new size is told: a game that's still loading isn't listening. */
     private static final int TOLD = 90;
 
@@ -334,13 +336,7 @@ final class LinuxDisplay implements DisplayImplementation {
                 }
                 break;
             case SCROLLED:
-                restWheel += Double.longBitsToDouble(b) * 120;
-                int steps = (int) restWheel;
-                restWheel -= steps;
-                if (steps != 0) {
-                    wheel += steps;
-                    clicked(-1, 0, steps, now);
-                }
+                scrolled(Double.longBitsToDouble(b) / STEP * 120, now);
                 break;
             case ENTERED:
                 inside = a != 0;
@@ -353,7 +349,8 @@ final class LinuxDisplay implements DisplayImplementation {
 
     private void key(int code, int action, boolean control, long now) {
         typed();
-        if (code == 0) return;
+        // As the window is left, all of them are let go at once, and then each again.
+        if (code == 0 || action == RELEASED && down[code] == 0) return;
         down[code] = (byte) (action == RELEASED ? 0 : 1);
         if (action == RELEASED) {
             put(code, 0, 0, now, false);
@@ -510,6 +507,18 @@ final class LinuxDisplay implements DisplayImplementation {
     private void clicked(int button, int state, int steps, long now) {
         went();
         mouse(button, state, grabbed ? 0 : x, grabbed ? 0 : y, steps, now);
+    }
+
+    /** Only whole steps, one at a time: games go to the next place for each, however far it says it went. */
+    private void scrolled(double by, long now) {
+        if (by * restWheel < 0) restWheel = 0;
+        restWheel += by;
+        int step = restWheel < 0 ? -120 : 120;
+        while (Math.abs(restWheel) > 119.5) {
+            restWheel -= step;
+            wheel += step;
+            clicked(-1, 0, step, now);
+        }
     }
 
     private void mouse(int button, int state, int a, int b, int steps, long now) {

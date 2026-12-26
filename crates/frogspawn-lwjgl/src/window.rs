@@ -54,6 +54,8 @@ const VISIBLE: c_int = 0x20004;
 const DEPTH_BITS: c_int = 0x21005;
 const STENCIL_BITS: c_int = 0x21006;
 const CURSOR: c_int = 0x33001;
+/// Tells of Num Lock too, with the keys that are held.
+const LOCKS_TOO: c_int = 0x33004;
 const CURSOR_NORMAL: c_int = 0x34001;
 const CURSOR_HELD: c_int = 0x34003;
 
@@ -89,7 +91,7 @@ extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int
             true => c"",
             false => unsafe { CStr::from_ptr(name) },
         };
-        let is = by_layout(number, &name.to_string_lossy());
+        let is = on_pad(by_layout(number, &name.to_string_lossy()), held);
         if action != 0 {
             pressed.insert(number, is);
         }
@@ -115,6 +117,23 @@ fn by_layout(number: c_int, name: &str) -> c_int {
     let place = |(first, row): (c_int, &str)| Some(first + row.find(name)? as c_int);
     match name.len() {
         1 => ROWS.into_iter().find_map(place).unwrap_or(number),
+        _ => number,
+    }
+}
+
+/// The number pad's keys are Home, the arrows and the like while Num Lock is
+/// off, or Shift is held while it's on.
+fn on_pad(number: c_int, held: c_int) -> c_int {
+    const SHIFT: c_int = 1;
+    const NUM_LOCK: c_int = 0x20;
+    if (held & NUM_LOCK != 0) != (held & SHIFT != 0) {
+        return number;
+    }
+    match number {
+        71..=73 => number + 31,
+        75 => 105,
+        77 => 106,
+        79..=83 => number + 28,
         _ => number,
     }
 }
@@ -197,6 +216,7 @@ pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nWindow(
             c"glfwSetCursorEnterCallback" entered(c_int);
         };
         listen(window);
+        glfw!(c"glfwSetInputMode", fn(Window, c_int, c_int))(window, LOCKS_TOO, 1);
         // The size it was really given.
         glfw!(c"glfwPollEvents", fn())();
         window as i64
@@ -509,7 +529,21 @@ pub unsafe extern "system" fn Java_org_lwjgl_BufferUtils_getBufferAddress(
 
 #[cfg(test)]
 mod tests {
-    use super::by_layout;
+    use super::{by_layout, on_pad};
+
+    #[test]
+    fn the_number_pad_goes_by_num_lock() {
+        let pad = [71, 72, 73, 75, 77, 79, 80, 81, 82, 83];
+        // Home, up, page up, left, right, end, down, page down, insert, delete.
+        let others = [102, 103, 104, 105, 106, 107, 108, 109, 110, 111];
+        for (key, other) in pad.into_iter().zip(others) {
+            assert_eq!(
+                [0, 1, 0x20, 0x21].map(|held| on_pad(key, held)),
+                [other, key, key, other]
+            );
+        }
+        assert_eq!([74, 76, 78, 30].map(|key| on_pad(key, 0)), [74, 76, 78, 30]);
+    }
 
     #[test]
     fn letters_go_by_the_layout() {

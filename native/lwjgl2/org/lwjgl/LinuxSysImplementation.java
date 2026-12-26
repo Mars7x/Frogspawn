@@ -1,7 +1,9 @@
 package org.lwjgl;
 
+import frogspawn.Windows;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
+import java.io.IOException;
 
 /** What LWJGL asks of the system, without X11. */
 final class LinuxSysImplementation extends DefaultSysImplementation {
@@ -22,7 +24,12 @@ final class LinuxSysImplementation extends DefaultSysImplementation {
     }
 
     public boolean openURL(String url) {
-        return false;
+        try {
+            Windows.show(url);
+            return true;
+        } catch (IOException noWay) {
+            return false;
+        }
     }
 
     public String getClipboard() {
