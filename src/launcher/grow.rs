@@ -66,6 +66,11 @@ pub(super) struct Origin {
 }
 
 impl Origin {
+    /// Whether it's an installation's block, rather than a picture.
+    pub fn is_block(&self) -> bool {
+        matches!(self.page, Page::Installation(_))
+    }
+
     pub(super) fn now_looks(&mut self, looks: Looks) {
         self.looks = looks;
     }

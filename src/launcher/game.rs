@@ -817,9 +817,6 @@ impl Launcher {
         let corners = small + (large - small) * eased;
         // Gone once the block has taken over, and back as it goes back.
         let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
-        let left = from
-            .filter(|_| left > 0.)
-            .and_then(|origin| Some(self.origin_looks(origin, corners, style)?.opacity(left)));
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
             let playing = self.playing(game, shown, corners, window, cx);
@@ -828,7 +825,34 @@ impl Launcher {
         let room = window.viewport_size();
         let across = f32::from(room.width.min(room.height)) * window.scale_factor();
         let size = blocks::size_for(across);
-        let starting = (game.is_starting() || first < 1.).then(|| {
+        let block_there = || {
+            let room = self.room().map_or(room, |room| room.size);
+            let from = from.and_then(|origin| Some(origin.stand()?.at(game.was?.size)));
+            let from = from.unwrap_or_else(|| in_middle(room));
+            // As lit as its card is.
+            let light = game.origin.as_ref().map(Self::origin_light);
+            let lit = light.map_or(style.inset, |light| style.inset.blend(light));
+            // nothing-custom: block, what's behind it as it fills the window.
+            block_on_way(
+                block(&one.block),
+                (size, style),
+                (from, in_middle(room)),
+                eased,
+            )
+            .rounded(px(corners))
+            .bg(lit.blend(Hsla::from(rgb(GROUND)).opacity(eased)))
+        };
+        let starts = game.is_starting() || first < 1.;
+        let left = from.filter(|_| left > 0.).and_then(|origin| {
+            let looks = self.origin_looks(origin, corners, style)?;
+            // The block is there already on the way in. On the way back it
+            // takes over from the game's picture.
+            let back = !starts && origin.is_block();
+            let block = back.then(|| div().absolute().inset_0().child(block_there()));
+            let whole = div().absolute().inset_0().opacity(left);
+            Some(whole.children(block).child(looks))
+        });
+        let starting = starts.then(|| {
             // The picture that was pressed, all the way.
             let id = game.id.clone();
             let page = match game.place.clone() {
@@ -842,23 +866,7 @@ impl Launcher {
                     .size_full()
                     .debug_selector(|| "starting-picture".into())
                     .child(full_picture(&spot, corners)),
-                None => {
-                    let room = self.room().map_or(room, |room| room.size);
-                    let from = from.and_then(|origin| Some(origin.stand()?.at(game.was?.size)));
-                    let from = from.unwrap_or_else(|| in_middle(room));
-                    // As lit as its card is.
-                    let light = game.origin.as_ref().map(Self::origin_light);
-                    let lit = light.map_or(style.inset, |light| style.inset.blend(light));
-                    // nothing-custom: block, what's behind it as it fills the window.
-                    block_on_way(
-                        block(&one.block),
-                        (size, style),
-                        (from, in_middle(room)),
-                        eased,
-                    )
-                    .rounded(px(corners))
-                    .bg(lit.blend(Hsla::from(rgb(GROUND)).opacity(eased)))
-                }
+                None => block_there(),
             };
             let shade = div().absolute().inset_0().opacity(match spot {
                 true => 1.,
