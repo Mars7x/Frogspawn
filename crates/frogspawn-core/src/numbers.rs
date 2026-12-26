@@ -812,6 +812,10 @@ mod tests {
         let place = worlds::delete(&store, &one, "Lake").unwrap();
         assert!(deaths(&store, &one).is_empty());
         worlds::undelete(&store, &one, "Lake", &place).unwrap();
-        assert_eq!(deaths(&store, &one).remove("Lake"), Some(lava));
+        assert_eq!(deaths(&store, &one).get("Lake"), Some(&lava));
+        let two = crate::installation::create(&store, "Two", "hill", "26.4.1").unwrap();
+        worlds::move_to(&store, &one, "Lake", &two, 5).unwrap();
+        assert!(deaths(&store, &one).is_empty());
+        assert_eq!(deaths(&store, &two).remove("Lake"), Some(lava));
     }
 }

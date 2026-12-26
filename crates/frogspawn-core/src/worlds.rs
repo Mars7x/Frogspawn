@@ -590,6 +590,9 @@ pub fn move_to(
         std::fs::rename(to.join(&free), from)?;
         return Err(error);
     }
+    if let Some(death) = numbers::forget_death(store, one, world) {
+        numbers::remember_death(store, other, &free, death);
+    }
     Ok(free)
 }
 

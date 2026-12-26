@@ -193,7 +193,11 @@ public final class Windows extends SunToolkit {
             if (part instanceof JFileChooser) {
                 JFileChooser chooser = (JFileChooser) part;
                 File level = new File(System.getProperty("user.dir"), "level.mine");
-                if (chooser.getDialogType() != JFileChooser.SAVE_DIALOG && !level.exists()) return;
+                if (chooser.getDialogType() != JFileChooser.SAVE_DIALOG && !level.exists()) {
+                    // Nothing was saved yet: it isn't to wait for an answer.
+                    chooser.cancelSelection();
+                    return;
+                }
                 chooser.setSelectedFile(level);
                 chooser.approveSelection();
             } else if (part instanceof Container) {
