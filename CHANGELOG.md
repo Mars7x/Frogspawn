@@ -17,12 +17,18 @@ What changed in Frogspawn, newest first.
   till you let it.
 - Libraries with a known hole that could let someone take over the game are replaced as a
   version is downloaded.
+- What you played last leads the page, with a world's numbers beside it: how long you've
+  played, how far you've gone, how a hardcore life ended.
+- Copying, moving and backing up a large world say they're under way, and closing the window
+  waits for them.
 - Screenshots from every installation, on a page of their own.
 - Every cape Minecraft has had, to wear where only you see it. New ones come by themselves.
 - Sign in with Microsoft, in your browser. Only an account that owns Minecraft: Java
   Edition can play.
 - Mods, modpacks, shaders and texture packs from Modrinth, with Fabric, Quilt and
   NeoForge.
+- Resource packs and shaders have a tab of their own: drag the packs into order, and choose
+  the shader that's used.
 - Downloads, in the header while there are any: how far each has got, stop one, or try it
   again.
 - Settings: light or dark, full screen, backups, a speed limit, and what takes up space.

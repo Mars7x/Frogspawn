@@ -9,8 +9,6 @@ use crate::blocks::{self, Block, block};
 use crate::holds::{Drawn, HeldWorld};
 use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
-use frogspawn_core::modrinth::Sort;
-use frogspawn_core::mods::Added;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use skaera::widgets::motion::{self, Swap};
 use skaera::widgets::navigation::PictureSpot;
@@ -555,24 +553,14 @@ impl Launcher {
             .build(style, window, cx)
     }
 
-    /// "Fabric", "Fabric and 12 mods": what `id` has besides the game.
-    fn mods_in(&self, id: &str) -> Option<String> {
-        let loader = self.one(id)?.loader.as_ref()?.kind.name();
-        let on = |added: &&Added| added.on && added.sort == Sort::Mod;
-        Some(match self.holds_of(id).mods.iter().filter(on).count() {
-            0 => loader.to_owned(),
-            1 => format!("{loader} and 1 mod"),
-            mods => format!("{loader} and {mods} mods"),
-        })
-    }
-
-    /// Its version, its mods and when it was played.
-    fn about(&self, one: &Installation) -> String {
-        let mods = self.mods_in(&one.id);
-        let mods = mods.map_or(String::new(), |mods| format!(", {mods}"));
+    /// Its version, what runs its mods and when it was played. How many mods
+    /// there are is on their tab.
+    fn about(one: &Installation) -> String {
+        let loader = one.loader.as_ref().map(|loader| loader.kind.name());
+        let loader = loader.map_or(String::new(), |name| format!(", {name}"));
         match one.played {
-            Some(at) => format!("Version {}{mods}, played {}", one.version, day_of(at)),
-            None => format!("Version {}{mods}, not played yet", one.version),
+            Some(at) => format!("Version {}{loader}, played {}", one.version, day_of(at)),
+            None => format!("Version {}{loader}, not played yet", one.version),
         }
     }
 
@@ -585,7 +573,7 @@ impl Launcher {
             format!("Download stopped. {why}").into()
         } else {
             match one.played {
-                _ if !first => self.about(one).into(),
+                _ if !first => Self::about(one).into(),
                 Some(at) => format!("Played {}", day_of(at)).into(),
                 None => "Not played yet".into(),
             }
