@@ -825,6 +825,8 @@ impl Launcher {
                 }
             }
             News::UnderWay(id, words) => {
+                // Its game says so itself, as it waits to begin.
+                let words = words.filter(|_| !self.plays(&id));
                 let toast = words.map(|words| Toast::new(words).stays().closes(false));
                 let was = self.under_way.remove(&id);
                 let now = self.toasts.update(cx, |toasts, cx| {

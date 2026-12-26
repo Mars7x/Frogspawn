@@ -254,6 +254,11 @@ impl Launcher {
             progress: progress.clone(),
         });
         self.gone = None;
+        // What it waits for is on its own screen.
+        if let Some(toast) = self.under_way.remove(id) {
+            self.toasts
+                .update(cx, |toasts, cx| toasts.dismiss(toast, cx));
+        }
         let phone = breakpoints::available_width(window) < 550.;
         let origin = self.origin(id, &place, phone);
         let mut grown = Track::new(GROW, GROW, 0.);
