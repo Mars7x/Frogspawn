@@ -215,7 +215,10 @@ mod tests {
     fn every_block_has_its_picture() {
         assert!(BLOCKS.len() > 160);
         for block in BLOCKS.iter() {
-            assert!(data().join(block.drawing()).exists(), "{}", block.id);
+            let drawing = std::fs::read(data().join(block.drawing())).unwrap();
+            let drawing = image::load_from_memory(&drawing).unwrap();
+            assert_eq!(drawing.width(), CARD, "{}", block.id);
+            assert_eq!(drawing.to_rgba8()[(0, 0)][3], 0, "{}", block.id);
         }
     }
 
