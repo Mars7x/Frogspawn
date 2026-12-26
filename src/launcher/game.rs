@@ -954,13 +954,12 @@ impl Launcher {
                 }
             })
             .on_modifiers_changed(move |event: &ModifiersChangedEvent, _, _| {
-                let on = event.modifiers;
+                let masks = event.masks;
                 held.send(Input::Modifiers {
-                    held: u32::from(on.shift)
-                        | u32::from(on.control) << 2
-                        | u32::from(on.alt) << 3
-                        | u32::from(on.platform) << 6,
-                    locked: u32::from(event.capslock.on) << 1,
+                    held: masks.held,
+                    latched: masks.latched,
+                    locked: masks.locked,
+                    layout: masks.layout,
                 });
             })
             .on_mouse_move(cx.listener(

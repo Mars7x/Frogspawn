@@ -106,7 +106,24 @@ fn shown(text: &str) -> String {
         false => lines.len().saturating_sub(LINES),
     };
     let some = lines[from..].iter().take(LINES);
-    some.copied().collect::<Vec<_>>().join("\n")
+    let some: Vec<String> = some.map(|line| without_pass(line)).collect();
+    some.join("\n")
+}
+
+/// `line` without the pass Minecraft's servers know a player by, which older
+/// versions write down. A report may be sent to anyone.
+fn without_pass(line: &str) -> String {
+    let inside = |letter: char| letter.is_ascii_alphanumeric() || "-_.".contains(letter);
+    let mut plain = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("eyJ") {
+        let (before, after) = rest.split_at(at);
+        let end = after.find(|letter| !inside(letter)).unwrap_or(after.len());
+        plain.push_str(before);
+        plain.push_str(if end > 40 { "(hidden)" } else { &after[..end] });
+        rest = &after[end..];
+    }
+    plain + rest
 }
 
 /// A mod, with the ids it goes by.
@@ -247,6 +264,16 @@ mod tests {
             zip.write_all(text.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_report_has_no_pass() {
+        let pass = format!("eyJ{}.eyJ{}.x-_1", "a".repeat(40), "b".repeat(200));
+        let line = format!("Session ID is token:{pass}:0f0f, in eyJar.jar");
+        assert_eq!(
+            shown(&line),
+            "Session ID is token:(hidden):0f0f, in eyJar.jar"
+        );
     }
 
     #[test]

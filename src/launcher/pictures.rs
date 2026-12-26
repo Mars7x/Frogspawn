@@ -8,7 +8,7 @@ use skaera::widgets::motion::Phase;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     Button, ButtonSize, Dialog, GridLayout, GridView, Item, NavigationPage, SelectionMode, Spinner,
-    StatusPage, Style, Toast, Windowing,
+    StatusPage, Style, Windowing,
 };
 use skaera::{
     AnyElement, ClipboardItem, Context, FontWeight, Image, ImageFormat, ObjectFit, Window, div,
@@ -245,23 +245,22 @@ impl Launcher {
             .size(ButtonSize::Icon)
             .icon("edit-copy")
             .label("Copy");
-        let copy =
-            self.button(
-                "copy-shot",
-                copy,
-                style,
-                cx,
-                move |launcher, _, cx| match std::fs::read(&copied) {
+        let copy = self.button("copy-shot", copy, style, cx, move |_, _, cx| {
+            let copied = copied.clone();
+            let read = cx.background_spawn(async move { std::fs::read(copied) });
+            cx.spawn(async move |launcher, cx| {
+                let read = read.await;
+                launcher.update(cx, |launcher, cx| match read {
                     Ok(bytes) => {
                         let image = Image::from_bytes(ImageFormat::Png, bytes);
                         cx.write_to_clipboard(ClipboardItem::new_image(&image));
-                        launcher
-                            .toasts
-                            .update(cx, |toasts, cx| toasts.push(Toast::new("Copied"), cx));
+                        launcher.say("Copied", cx);
                     }
                     Err(error) => launcher.fail("It couldn’t be copied", error, cx),
-                },
-            );
+                })
+            })
+            .detach();
+        });
         let room = window.viewport_size();
         let wide = (f32::from(room.width) - 96.).clamp(280., 1000.);
         let tall = (wide * 9. / 16.).min(f32::from(room.height) - 190.);

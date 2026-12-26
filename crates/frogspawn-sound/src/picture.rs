@@ -50,7 +50,7 @@ impl Picture<'_> {
     /// Puts it into `frames`, as large as fills them, its middle if it's of
     /// another shape. Anything it says it has and doesn't is black.
     pub fn put(&self, frames: &Frames) {
-        if self.width < 2 || self.height < 2 {
+        if self.width < 2 || self.height < 2 || !frames.wants() {
             return;
         }
         if self.kind == Kind::Jpeg {

@@ -562,6 +562,9 @@ impl Launcher {
             let on = self.version.as_ref() == Some(version);
             let words = match *version == one.version {
                 true => "Now".to_owned(),
+                false if on && kind.is_some() && matches!(self.reach, Some(Err(_))) => {
+                    "Can’t be checked without internet".to_owned()
+                }
                 false => self.fit_words(id, version, kind),
             };
             let picked = version.clone();

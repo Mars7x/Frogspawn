@@ -24,8 +24,13 @@ pub enum Input {
     Focus(bool),
     /// A key by its Linux number.
     Key(u32, bool),
-    /// Modifiers held, and those locked, as XKB's masks.
-    Modifiers { held: u32, locked: u32 },
+    /// Modifiers as XKB's masks, and which of the keyboard's layouts is used.
+    Modifiers {
+        held: u32,
+        latched: u32,
+        locked: u32,
+        layout: u32,
+    },
     /// Where the pointer is, in pixels.
     Motion(f64, f64),
     /// How far a held pointer went, as the desktop's pointer speed has it and

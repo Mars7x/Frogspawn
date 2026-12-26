@@ -726,8 +726,12 @@ impl Launcher {
             }
             News::Found(search, results) => self.found(&search, results, cx),
             News::About(key, about) => self.heard_about(key, about),
-            News::Picture(url, view) => {
-                self.pictures.insert(url, view);
+            News::Picture(url, Some(view)) => {
+                self.pictures.insert(url, Some(view));
+            }
+            // It's asked for again the next time it's to be shown.
+            News::Picture(url, None) => {
+                self.pictures.remove(&url);
             }
             News::Tasked(number, outcome) => self.tasked(number, outcome, window, cx),
             News::Made(number, one) => self.made(number, one, window),
@@ -930,6 +934,13 @@ impl Launcher {
                 self.page_scroll.to_top();
             }
             Page::Browse(_) | Page::Packs => {}
+            Page::Project(_, key) => {
+                // Asked again, if it couldn’t be told the last time.
+                if matches!(self.abouts.get(key), Some(Some(Err(_)))) {
+                    self.abouts.remove(key);
+                }
+                self.spot_scroll.to_top();
+            }
             _ => self.spot_scroll.to_top(),
         }
         self.pages.push(page);

@@ -15,6 +15,7 @@ use frogspawn_core::prepare::Ready;
 use frogspawn_core::store::Store;
 use frogspawn_sound::{Line, May, Sense};
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -50,7 +51,11 @@ pub fn run(
     for part in ["java", "jna", "lwjgl", "netty"] {
         std::fs::create_dir_all(game.natives.join(part))?;
     }
-    let log = std::fs::File::create(one.folder(store).join("log.txt"))?;
+    // Older versions write the player's pass in it.
+    let log = one.folder(store).join("log.txt");
+    let _ = std::fs::remove_file(&log);
+    let mut make = std::fs::OpenOptions::new();
+    let log = make.write(true).create_new(true).mode(0o600).open(log)?;
     let (may, asks) = uses;
     let line = Line::open(&game.natives, SOUND, &one.name, may, asks, camera);
     if let Err(error) = &line {

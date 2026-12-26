@@ -2,7 +2,7 @@
 //! shaders, of which one is.
 
 use super::home::bold_title;
-use super::mods::key_of;
+
 use super::{Launcher, Page};
 use crate::holds::Change;
 use frogspawn_core::installation::Installation;
@@ -177,7 +177,7 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let key = key_of(added);
+        let key = self.key_among(&one.id, added);
         let url = added.from.as_ref().and_then(|from| from.icon.as_deref());
         let (mut words, mut wrong) = self.mod_words(one, added);
         let all = &self.holds_of(&one.id).mods;

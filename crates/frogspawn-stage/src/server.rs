@@ -9,7 +9,7 @@ use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_feedback_v1 as feedback,
@@ -44,6 +44,20 @@ const PATIENCE: Duration = Duration::from_millis(250);
 /// take to answer before it's taken to have frozen.
 const ASK: Duration = Duration::from_secs(4);
 const FROZEN: Duration = Duration::from_secs(20);
+/// How long it may take before it isn't told where the mouse goes any more:
+/// a world can take minutes to load, and all that would pile up.
+const BUSY: Duration = Duration::from_millis(500);
+/// How much may wait to be read by the game. Once it's full it's cut off.
+const WAITS: usize = 1 << 20;
+/// How many pictures the window may have at once: more than a game draws
+/// into by turns.
+const SHOWN: usize = 8;
+/// How many pictures the graphics card may be drawing at once, and how many
+/// files of pictures a game may have open. Each takes one of the launcher's.
+const DRAWING: usize = 64;
+const FILES: usize = 128;
+/// How often a game may go in and out of filling the screen.
+const TURNS: Duration = Duration::from_millis(250);
 
 /// A running server, to tell what the keyboard, the mouse and the window do.
 /// It closes when the last copy is dropped.
@@ -121,6 +135,7 @@ fn run(
     handle.create_global::<State, constraints::ZwpPointerConstraintsV1, _>(1, ());
     handle.create_global::<State, wp_viewporter::WpViewporter, _>(1, ());
     handle.create_global::<State, decorations::ZxdgDecorationManagerV1, _>(1, ());
+    handle.set_default_max_buffer_size(WAITS);
     handle.insert_client(game, Arc::new(Connected(state.events.clone())))?;
 
     let mut junk = [0; 64];
@@ -129,7 +144,8 @@ fn run(
         {
             let backend = display.backend();
             let connection = backend.poll_fd();
-            let picture = state.finishing.front().and_then(|waiting| waiting.fd());
+            let next = state.finishing.front().filter(|_| state.takes_more());
+            let picture = next.and_then(Waiting::fd);
             let mut wait = vec![
                 PollFd::from_borrowed_fd(connection, PollFlags::IN),
                 PollFd::new(&woken, PollFlags::IN),
@@ -157,6 +173,7 @@ fn run(
         }
         display.dispatch_clients(&mut state)?;
         state.pass_on_finished();
+        state.say_changes();
         state.go_on_undrawn();
         state.ask_whether_there();
     }
@@ -212,10 +229,24 @@ struct State {
     relatives: Vec<relative::ZwpRelativePointerV1>,
     lock: Option<locked::ZwpLockedPointerV1>,
     hidden: bool,
+    /// Whether the game's pointer is hidden and locked, as the window knows
+    /// it.
+    known: (bool, bool),
+    /// Whether it should fill the screen, not said yet, and what was said
+    /// last and when.
+    fill: Option<bool>,
+    filled: Option<(bool, Instant)>,
+    /// Where the mouse went while the game was busy.
+    missed: Option<(f64, f64)>,
+    /// The files of all pictures the game has described.
+    files: Vec<Weak<OwnedFd>>,
     focused: bool,
     entered: bool,
     at: (f64, f64),
     keys: HashSet<u32>,
+    /// The locked modifiers and the layout, which stay as they are without a
+    /// key held.
+    stays: (u32, u32),
 
     /// Pictures the graphics card is still drawing.
     finishing: VecDeque<Waiting>,
@@ -247,10 +278,16 @@ impl State {
             relatives: Vec::new(),
             lock: None,
             hidden: false,
+            known: (false, false),
+            fill: None,
+            filled: None,
+            missed: None,
+            files: Vec::new(),
             focused: false,
             entered: false,
             at: (0., 0.),
             keys: HashSet::new(),
+            stays: (0, 0),
             finishing: VecDeque::new(),
             passed: VecDeque::new(),
             callbacks: Vec::new(),
@@ -292,11 +329,46 @@ impl State {
         }
     }
 
-    fn pointer_changed(&self) {
-        self.tell(Event::Pointer {
-            hidden: self.hidden,
-            locked: self.lock.is_some(),
-        });
+    /// Tells the window what's different now, however often the game changed
+    /// it since.
+    fn say_changes(&mut self) {
+        let (hidden, locked) = (self.hidden, self.lock.is_some());
+        if self.known != (hidden, locked) {
+            self.known = (hidden, locked);
+            self.tell(Event::Pointer { hidden, locked });
+        }
+        let waits = |(_, since): (_, Instant)| since.elapsed() < TURNS;
+        if self.fill.is_none() || self.filled.is_some_and(waits) {
+            return;
+        }
+        if let Some(fill) = self.fill.take()
+            && self.filled.is_none_or(|(filled, _)| filled != fill)
+        {
+            self.filled = Some((fill, Instant::now()));
+            self.tell(Event::Fill(fill));
+        }
+    }
+
+    /// Whether a picture that's finished can go: to the window, or away for
+    /// a newer one.
+    fn takes_more(&self) -> bool {
+        self.passed.len() < SHOWN || self.finishing.len() > 1
+    }
+
+    /// Keeps a picture's file open, unless the game has too many already.
+    fn hold(&mut self, fd: OwnedFd) -> Option<Arc<OwnedFd>> {
+        self.files.retain(|file| file.strong_count() > 0);
+        if self.files.len() >= FILES {
+            return None;
+        }
+        let fd = Arc::new(fd);
+        self.files.push(Arc::downgrade(&fd));
+        Some(fd)
+    }
+
+    /// Whether the game hasn't read what it's told for a while.
+    fn is_busy(&self) -> bool {
+        self.waiting.is_some_and(|since| since.elapsed() >= BUSY)
     }
 
     fn key(&mut self, key: u32, down: bool) {
@@ -326,7 +398,7 @@ impl State {
         let serial = self.serial();
         for keyboard in &self.keyboards {
             keyboard.enter(serial, &surface, Vec::new());
-            keyboard.modifiers(serial, 0, 0, 0, 0);
+            keyboard.modifiers(serial, 0, 0, self.stays.0, self.stays.1);
         }
     }
 
@@ -379,6 +451,11 @@ impl State {
             number: self.number,
             buffer,
         });
+        if self.finishing.len() > DRAWING
+            && let Some(old) = self.finishing.pop_front()
+        {
+            old.buffer.release();
+        }
         if !self.shown {
             self.shown = true;
             self.give_keyboard();
@@ -387,7 +464,9 @@ impl State {
 
     /// Pictures the graphics card has finished go to the window.
     fn pass_on_finished(&mut self) {
-        while let Some(waiting) = self.finishing.front() {
+        while self.takes_more()
+            && let Some(waiting) = self.finishing.front()
+        {
             if let Some(fd) = waiting.fd() {
                 let mut ready = [PollFd::new(&fd, PollFlags::IN)];
                 if matches!(poll(&mut ready, Some(&Timespec::default())), Ok(0)) {
@@ -397,6 +476,11 @@ impl State {
             let Some(waiting) = self.finishing.pop_front() else {
                 break;
             };
+            // The window has enough to draw, and there's a newer one.
+            if self.passed.len() >= SHOWN {
+                waiting.buffer.release();
+                continue;
+            }
             if let Some(Some(buffer)) = waiting.buffer.data::<Option<Buffer>>() {
                 self.tell(Event::Picture(Picture {
                     number: waiting.number,
@@ -464,6 +548,9 @@ impl State {
         if std::mem::take(&mut self.frozen) {
             self.tell(Event::Frozen(false));
         }
+        if let Some((x, y)) = self.missed.take() {
+            self.input(Input::Motion(x, y));
+        }
     }
 
     fn input(&mut self, input: Input) {
@@ -474,6 +561,9 @@ impl State {
             }
         };
         match input {
+            // Keys and buttons still are.
+            Input::Motion(x, y) if self.is_busy() => self.missed = Some((x, y)),
+            Input::Turn { .. } | Input::Scroll(..) if self.is_busy() => {}
             Input::Size(width, height) => {
                 let size = (width.clamp(1, LARGEST), height.clamp(1, LARGEST));
                 if self.size != size {
@@ -492,7 +582,13 @@ impl State {
                 }
             }
             Input::Key(key, down) => self.key(key, down),
-            Input::Modifiers { held, locked } => {
+            Input::Modifiers {
+                held,
+                latched,
+                locked,
+                layout,
+            } => {
+                self.stays = (locked, layout);
                 // The launcher hears that Shift is held, not that its key was
                 // pressed. A game sneaks by the key.
                 for (key, down) in modifier_keys(held, &self.keys) {
@@ -500,7 +596,7 @@ impl State {
                 }
                 let serial = self.serial();
                 for keyboard in &self.keyboards {
-                    keyboard.modifiers(serial, held, 0, locked, 0);
+                    keyboard.modifiers(serial, held, latched, locked, layout);
                 }
             }
             Input::Motion(x, y) => {
@@ -604,16 +700,17 @@ fn picture(plane: Plane, width: i32, height: i32, code: u32, desktop: &Desktop) 
     let needed = u64::from(plane.offset) + u64::from(plane.stride) * u64::from(height);
     // Rows of tiles are padded out, so only memory laid out in plain rows
     // (modifier 0) can be held to its exact size.
+    let least = u64::from(plane.offset) + u64::from(width) * u64::from(height) * 4;
     let fits = match plane.modifier {
         0 => plane.stride >= width.checked_mul(4)? && needed <= memory,
-        _ => u64::from(width) * u64::from(height) <= memory && u64::from(plane.offset) < memory,
+        _ => least <= memory,
     };
     if !fits {
         return None;
     }
     let key = rustix::fs::fstat(&plane.fd).ok()?.st_ino;
     Some(Buffer {
-        fd: Arc::new(plane.fd),
+        fd: plane.fd,
         key,
         width,
         height,
@@ -626,7 +723,7 @@ fn picture(plane: Plane, width: i32, height: i32, code: u32, desktop: &Desktop) 
 }
 
 struct Plane {
-    fd: OwnedFd,
+    fd: Arc<OwnedFd>,
     offset: u32,
     stride: u32,
     modifier: u64,
@@ -875,7 +972,6 @@ requests!(
         match request {
             wl_pointer::Request::SetCursor { surface, .. } => {
                 state.hidden = surface.is_none();
-                state.pointer_changed();
             }
             wl_pointer::Request::Release => state.pointers.retain(|other| other != pointer),
             _ => {}
@@ -911,7 +1007,6 @@ requests!(
                 let lock = init.init(id, ());
                 lock.locked();
                 state.lock = Some(lock);
-                state.pointer_changed();
             }
             constraints::Request::ConfinePointer { id, .. } => init.init(id, ()).confined(),
             _ => {}
@@ -925,7 +1020,6 @@ requests!(
     |state, lock, request, _, _| {
         if matches!(request, locked::Request::Destroy) && state.lock.as_ref() == Some(lock) {
             state.lock = None;
-            state.pointer_changed();
         }
     }
 );
@@ -996,12 +1090,12 @@ requests!(
             // Whatever size it asks for, it has all the room there is.
             Request::SetFullscreen { .. } => {
                 state.fills = true;
-                state.tell(Event::Fill(true));
+                state.fill = Some(true);
                 state.configure();
             }
             Request::UnsetFullscreen => {
                 state.fills = false;
-                state.tell(Event::Fill(false));
+                state.fill = Some(false);
                 state.configure();
             }
             Request::SetMaximized | Request::UnsetMaximized => state.configure(),
@@ -1077,8 +1171,10 @@ requests!(
                 modifier_lo,
             } => {
                 if let Ok(mut described) = described.lock() {
-                    match plane_idx {
-                        0 => {
+                    // None is as good as one that isn't taken.
+                    let fd = state.hold(fd);
+                    match (plane_idx, fd) {
+                        (0, Some(fd)) => {
                             described.plane = Some(Plane {
                                 fd,
                                 offset,
@@ -1117,9 +1213,15 @@ requests!(
     }
 );
 
-/// Shift, Ctrl, Alt and Super by XKB's masks, with the Linux number of the
-/// left one of each.
-const MODIFIERS: [(u32, u32); 4] = [(1, 42), (1 << 2, 29), (1 << 3, 56), (1 << 6, 125)];
+/// Shift, Ctrl, Alt, Super and AltGr by XKB's masks, with the Linux number of
+/// the left one of each.
+const MODIFIERS: [(u32, u32); 5] = [
+    (1, 42),
+    (1 << 2, 29),
+    (1 << 3, 56),
+    (1 << 6, 125),
+    (1 << 7, 100),
+];
 
 /// Which of those keys to press or let go of, for `held` to be what's held.
 fn modifier_keys(held: u32, keys: &HashSet<u32>) -> Vec<(u32, bool)> {
@@ -1140,7 +1242,7 @@ mod tests {
         let fd = rustix::fs::memfd_create("test", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
         rustix::fs::ftruncate(&fd, memory as u64).unwrap();
         Plane {
-            fd,
+            fd: Arc::new(fd),
             offset: 0,
             stride,
             modifier,
@@ -1164,8 +1266,43 @@ mod tests {
         assert!(take(plane(1 << 20, 4, 0), 0, 480).is_none());
         assert!(take(plane(1 << 20, 4, 0), -1, 480).is_none());
         assert!(take(plane(16, u32::MAX, 7), 16384, 16384).is_none());
+        // Tiles take as much at the least.
+        assert!(take(plane(640 * 4 * 480, 4, 7), 640, 480).is_some());
+        assert!(take(plane(640 * 4 * 479, 4, 7), 640, 480).is_none());
         // A kind that wasn't offered.
         assert!(take(plane(640 * 4 * 480, 640 * 4, 9), 640, 480).is_none());
+    }
+
+    #[test]
+    fn only_so_many_files_are_held() {
+        let (tell, _told) = async_channel::unbounded();
+        let mut state = State::new(desktop(), (640, 480), tell);
+        let mut hold = || state.hold(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
+        let mut held: Vec<_> = (0..FILES).filter_map(|_| hold()).collect();
+        assert_eq!(held.len(), FILES);
+        assert!(hold().is_none());
+        held.pop();
+        assert!(hold().is_some());
+    }
+
+    #[test]
+    fn the_window_hears_only_of_changes() {
+        let (tell, told) = async_channel::unbounded();
+        let mut state = State::new(desktop(), (640, 480), tell);
+        let heard = |state: &mut State| {
+            state.say_changes();
+            std::iter::from_fn(|| told.try_recv().ok()).count()
+        };
+        assert_eq!(heard(&mut state), 0);
+        (state.hidden, state.fill) = (true, Some(true));
+        assert_eq!(heard(&mut state), 2);
+        state.fill = Some(true);
+        assert_eq!(heard(&mut state), 0);
+        // Out of it at once: that's said a little later.
+        state.fill = Some(false);
+        assert_eq!(heard(&mut state), 0);
+        std::thread::sleep(TURNS);
+        assert_eq!(heard(&mut state), 1);
     }
 
     #[test]
@@ -1175,6 +1312,7 @@ mod tests {
         keys.extend([42, 29]);
         assert_eq!(modifier_keys(1 | 1 << 2, &keys), []);
         assert_eq!(modifier_keys(1, &keys), [(29, false)]);
+        assert_eq!(modifier_keys(1 << 7, &HashSet::new()), [(100, true)]);
         assert_eq!(modifier_keys(0, &HashSet::from([17])), []);
     }
 }

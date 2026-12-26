@@ -98,8 +98,12 @@ pub(super) struct Finds {
 pub(super) fn key_of(added: &Added) -> String {
     match added.project() {
         Some(project) => project.to_owned(),
-        None => format!("file:{}", added.file),
+        None => by_file(added),
     }
+}
+
+fn by_file(added: &Added) -> String {
+    format!("file:{}", added.file)
 }
 
 impl Launcher {
@@ -110,7 +114,19 @@ impl Launcher {
 
     pub(super) fn has(&self, id: &str, project: &str) -> Option<&Added> {
         let mods = &self.holds_of(id).mods;
-        mods.iter().find(|added| key_of(added) == project)
+        // Another of the same project is known by its file.
+        mods.iter()
+            .find(|added| key_of(added) == project)
+            .or_else(|| mods.iter().find(|added| by_file(added) == project))
+    }
+
+    /// What one is known by among those `id` has.
+    pub(super) fn key_among(&self, id: &str, added: &Added) -> String {
+        let key = key_of(added);
+        match self.has(id, &key) {
+            Some(first) if first.file != added.file => by_file(added),
+            _ => key,
+        }
     }
 
     fn job(&self, of: Option<&str>, project: &str) -> Option<&Job> {
@@ -1075,7 +1091,10 @@ impl Launcher {
                     .into_any_element(),
             );
         }
-        match newer.map_or(0, |new| new.mods.ready.len()) {
+        // One may have been taken out since.
+        let mods = &self.holds_of(&one.id).mods;
+        let there = |(file, _): &&(String, _)| mods.iter().any(|added| added.file == *file);
+        match newer.map_or(0, |new| new.mods.ready.iter().filter(there).count()) {
             0 => {}
             count => {
                 let words = match count {
@@ -1157,7 +1176,7 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> ActionRow {
-        let key = key_of(added);
+        let key = self.key_among(&one.id, added);
         let page = Page::Project(Some(one.id.clone()), key.clone());
         let open = Self::act(cx, move |launcher, window, cx| {
             launcher.go(page.clone(), window, cx);
@@ -1226,7 +1245,7 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let (of, file) = (one.clone(), added.file.clone());
-        let id = format!("remove-{}", key_of(added));
+        let id = format!("remove-{}", self.key_among(&one.id, added));
         self.button(
             id.clone(),
             Button::new(id)

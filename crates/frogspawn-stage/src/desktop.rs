@@ -46,6 +46,10 @@ impl Desktop {
         found
             .formats
             .retain(|(code, _)| [*b"AR24", *b"XR24"].contains(&code.to_le_bytes()));
+        // Only a picture that's in one piece is taken.
+        if found.formats.iter().any(|(_, modifier)| in_one(*modifier)) {
+            found.formats.retain(|(_, modifier)| in_one(*modifier));
+        }
         Ok(found)
     }
 }
@@ -143,6 +147,20 @@ impl Dispatch<feedback::ZwpLinuxDmabufFeedbackV1, ()> for Desktop {
     }
 }
 
+/// Whether a picture that lies in memory like this is in one piece. Some of
+/// Intel's and AMD's ways keep what they saved by packing it in another. The
+/// numbers are those of Linux's `drm_fourcc.h`.
+fn in_one(modifier: u64) -> bool {
+    let kind = modifier & ((1 << 56) - 1);
+    match modifier >> 56 {
+        // Intel: all that pack, but for DG2's, Lunar Lake's and Battlemage's.
+        1 => !matches!(kind, 4..=8 | 12..=15),
+        // AMD: all that pack (DCC), till GFX12.
+        2 => kind & 0xff >= 5 || kind & (1 << 13) == 0,
+        _ => true,
+    }
+}
+
 /// A format table's rows: four letters, four bytes of nothing, a modifier.
 fn table(bytes: &[u8]) -> Vec<Format> {
     bytes
@@ -157,4 +175,19 @@ fn table(bytes: &[u8]) -> Vec<Format> {
             (u32::from_ne_bytes(code), u64::from_ne_bytes(modifier))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pictures_in_one_piece_are_offered() {
+        let intel = [1, 2, 9, 10, 16, 17].map(|kind| 1 << 56 | kind);
+        let amd = [0x1b04, 0x2005].map(|kind| 2 << 56 | kind);
+        let plain = [0, 0x00ff_ffff_ffff_ffff, 8 << 56 | 1 << 52, 3 << 56 | 0x10];
+        assert!(intel.into_iter().chain(amd).chain(plain).all(in_one));
+        let more = [1 << 56 | 4, 1 << 56 | 6, 1 << 56 | 13, 2 << 56 | 0x2b04];
+        assert!(!more.into_iter().any(in_one));
+    }
 }

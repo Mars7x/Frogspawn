@@ -68,7 +68,7 @@ pub unsafe fn address(env: Env, buffer: Object) -> isize {
 /// Fills Java's `array` of numbers from its start.
 pub unsafe fn fill(env: Env, array: Object, from: &[i64]) {
     unsafe {
-        function!(env, 214, fn(Object, i32, i32, *const i64))(
+        function!(env, 212, fn(Object, i32, i32, *const i64))(
             env,
             array,
             0,

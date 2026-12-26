@@ -116,6 +116,8 @@ impl Line {
                         continue;
                     }
                     let Ok((game, _)) = door.accept() else {
+                        // It's tried again, but not without a rest.
+                        std::thread::sleep(STEP);
                         continue;
                     };
                     if rules.open.fetch_add(1, Ordering::Relaxed) >= MOST {
@@ -223,10 +225,16 @@ fn serve(rules: &Arc<Rules>, mut game: UnixStream) -> Result<()> {
     let mut last = Instant::now();
     while !rules.over.load(Ordering::Relaxed) {
         // It says nothing more: this is it closing the sound.
-        if ready(game.as_raw_fd(), if stream.is_some() { LOOK } else { STEP }) {
+        let rests = stream.is_some() || !ring.is_running();
+        if ready(game.as_raw_fd(), if rests { LOOK } else { STEP }) {
             break;
         }
-        let may = !request.hears || rules.allows(Sense::Microphone, ring.is_running());
+        // The microphone is only open while the game records.
+        let running = ring.is_running();
+        let may = !request.hears || rules.allows(Sense::Microphone, running) && running;
+        if !may {
+            tried = None;
+        }
         if stream
             .as_ref()
             .is_some_and(|stream| !may || stream.failed())
@@ -289,13 +297,15 @@ fn show(rules: &Arc<Rules>, game: &UnixStream, view: View) -> Result<()> {
     let mut refused = false;
     let mut tried: Option<Instant> = None;
     while !rules.over.load(Ordering::Relaxed) {
-        if ready(game.as_raw_fd(), each) {
+        let running = frames.is_running();
+        if ready(game.as_raw_fd(), if running { each } else { LOOK }) {
             break;
         }
-        let running = frames.is_running();
         let may = rules.allows(Sense::Camera, running) && running;
+        // The desktop may still be asking: its answer is waited for, so it
+        // never asks twice at once.
         if !may {
-            (camera, way) = (None, None);
+            camera = None;
         }
         if camera.as_ref().is_some_and(Camera::failed) {
             camera = None;
@@ -315,6 +325,10 @@ fn show(rules: &Arc<Rules>, game: &UnixStream, view: View) -> Result<()> {
         }
         if let Some(answer) = way.as_ref().and_then(|way| way.try_recv().ok()) {
             way = None;
+            if !may {
+                refused |= answer.is_err();
+                continue;
+            }
             match answer.map(|way| Camera::open(way, frames.clone(), view.rate)) {
                 Ok(Ok(opened)) => camera = Some(opened),
                 Ok(Err(error)) => log::warn!("The camera can’t be opened: {error}"),

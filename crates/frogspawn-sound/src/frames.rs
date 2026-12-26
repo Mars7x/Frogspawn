@@ -69,6 +69,17 @@ impl Frames {
         self.number(RUNNING).load(Ordering::Acquire) != 0
     }
 
+    /// The next one that waits to be filled.
+    fn waiting(&self) -> Option<usize> {
+        let waits = |at: &usize| self.number(at * EACH).load(Ordering::Acquire) == WAITING;
+        (0..COUNT).find(waits)
+    }
+
+    /// Whether a picture would be used.
+    pub fn wants(&self) -> bool {
+        self.is_running() && self.waiting().is_some()
+    }
+
     /// Fills the next one that waits, if any does: each of its rows by `row`,
     /// as YUYV.
     pub fn put(&self, mut row: impl FnMut(usize, &mut [u8])) {
@@ -76,8 +87,7 @@ impl Frames {
         if !self.is_running() {
             return;
         }
-        let waits = |at: &usize| self.number(at * EACH).load(Ordering::Acquire) == WAITING;
-        let Some(at) = (0..COUNT).find(waits) else {
+        let Some(at) = self.waiting() else {
             return;
         };
         let start = PICTURES + at * Self::room(self.width, self.height);
@@ -126,8 +136,11 @@ mod tests {
         frames.number(EACH).store(WAITING, Ordering::Relaxed);
         frames.put_black();
         assert_eq!(state(1), WAITING);
+        assert!(!frames.wants());
         frames.number(RUNNING).store(1, Ordering::Relaxed);
+        assert!(frames.wants());
         frames.put_black();
+        assert!(!frames.wants());
         frames.put_black();
         assert_eq!([0, 1, 2, 3].map(state), [0, FULL, 0, 0]);
         // Nonsense from the game is left alone.
