@@ -15,8 +15,10 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError, mpsc};
 use zip::write::SimpleFileOptions;
 
 /// More than any world's description or list of servers takes.
@@ -588,6 +590,12 @@ fn pack(game: &Path, from: &Path, top: &str, to: &mut File) -> Result<()> {
     Ok(())
 }
 
+/// How many files are packed side by side.
+const AT_ONCE: usize = 4;
+/// Files this large are, as a world's regions: smaller ones aren't worth
+/// handing over, and larger ones take too much memory.
+const PACKED_ASIDE: std::ops::Range<u64> = 64 << 10..64 << 20;
+
 /// Puts a folder in `zip`, as [`pack`] does.
 pub(crate) fn put(
     zip: &mut zip::ZipWriter<&mut File>,
@@ -601,20 +609,69 @@ pub(crate) fn put(
         .large_file(true);
     zip.add_directory(format!("{top}/"), options)
         .map_err(packing)?;
-    crate::guard::walk(game, from, &mut |path, file| {
-        let Some(own) = path.to_str() else {
-            return Ok(());
-        };
-        let name = format!("{top}/{own}");
-        match file {
-            None => zip.add_directory(name + "/", options).map_err(packing),
-            Some(_) if path.ends_with("session.lock") => Ok(()),
-            Some(mut file) => {
+    let aside = |name: String, file: File, size: u64| -> Result<_> {
+        let mut own = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        own.start_file(name, options).map_err(packing)?;
+        std::io::copy(&mut file.take(size), &mut own)?;
+        own.finish_into_readable().map_err(packing)
+    };
+    let stopped = || Err(std::io::Error::other("Packing stopped").into());
+    let (give, files) = mpsc::channel::<(String, File, u64)>();
+    let (hand, packed) = mpsc::channel();
+    let files = Mutex::new(files);
+    std::thread::scope(|threads| {
+        for _ in 0..AT_ONCE {
+            let (files, hand) = (&files, hand.clone());
+            threads.spawn(move || {
+                loop {
+                    let next = files.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok((name, file, size)) = next else {
+                        return;
+                    };
+                    // Told even if it fails badly: it's waited for.
+                    let work = AssertUnwindSafe(|| aside(name, file, size));
+                    let done = catch_unwind(work).unwrap_or_else(|_| stopped());
+                    if hand.send(done).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(hand);
+        // Theirs, so that they end when this does, whatever comes of it.
+        let give = give;
+        let next = || packed.recv().unwrap_or_else(|_| stopped());
+        let mut away = 0;
+        crate::guard::walk(game, from, &mut |path, file| {
+            let Some(own) = path.to_str() else {
+                return Ok(());
+            };
+            let name = format!("{top}/{own}");
+            let Some(mut file) = file else {
+                return zip.add_directory(name + "/", options).map_err(packing);
+            };
+            if path.ends_with("session.lock") {
+                return Ok(());
+            }
+            let size = file.metadata()?.len();
+            if !PACKED_ASIDE.contains(&size) {
                 zip.start_file(name, options).map_err(packing)?;
                 std::io::copy(&mut file, zip)?;
-                Ok(())
+                return Ok(());
             }
+            // No more in memory than there are at work on them.
+            if away == AT_ONCE {
+                zip.merge_archive(next()?).map_err(packing)?;
+                away -= 1;
+            }
+            away += 1;
+            give.send((name, file, size))
+                .map_err(|_| std::io::Error::other("Packing stopped").into())
+        })?;
+        for _ in 0..away {
+            zip.merge_archive(next()?).map_err(packing)?;
         }
+        Ok(())
     })
 }
 
@@ -779,6 +836,30 @@ mod tests {
         let store = Store::new(folder.path());
         let one = install(&store, "One", "hill", "26.4.1").unwrap();
         (folder, store, one)
+    }
+
+    /// Large files are packed side by side, and come back as they were.
+    #[test]
+    fn a_large_world_is_packed_whole() {
+        let (folder, store, one) = some();
+        let home = world(&store, &one, "Big", 5);
+        let region = |at: u32| -> Vec<u8> {
+            let bytes =
+                (0..(70 << 10) + at * 1000).map(|byte| (byte.wrapping_mul(at + 7) >> 5) as u8);
+            bytes.collect()
+        };
+        for at in 0..30 {
+            std::fs::write(home.join(format!("region/r.{at}.0.mca")), region(at)).unwrap();
+        }
+        let made = back_up(&store, &one, "Big", "Made by you", 5).unwrap();
+        let to = folder.path().join("back");
+        std::fs::create_dir(&to).unwrap();
+        unpack(&made.path, &to).unwrap();
+        for at in 0..30 {
+            let back = std::fs::read(to.join(format!("world/region/r.{at}.0.mca"))).unwrap();
+            assert!(back == region(at), "{at}");
+        }
+        assert!(to.join("world/level.dat").exists());
     }
 
     fn world(store: &Store, one: &Installation, folder: &str, played: i64) -> PathBuf {
