@@ -808,6 +808,8 @@ impl State {
         let text = std::mem::take(text);
         self.copying = None;
         if let Some(text) = String::from_utf8(text).ok().filter(|_| whole) {
+            // GLFW only pastes what it was offered, its own text too.
+            self.offer(&text);
             self.text = Some(text.clone());
             self.tell(Event::Copied(text));
         }
@@ -819,10 +821,14 @@ impl State {
             return;
         }
         self.copy(None);
-        for board in &self.boards {
-            offer(board, &text);
-        }
+        self.offer(&text);
         self.text = Some(text);
+    }
+
+    fn offer(&self, text: &str) {
+        for board in &self.boards {
+            offer(board, text);
+        }
     }
 
     /// The game's window is gone, though the game may open another.
@@ -1186,7 +1192,7 @@ requests!(
             wl_data_device_manager::Request::GetDataDevice { id, .. } => {
                 let board = init.init(id, ());
                 if state.boards.len() < DEVICES {
-                    if let (Some(text), None) = (&state.text, &state.copied) {
+                    if let Some(text) = &state.text {
                         offer(&board, text);
                     }
                     state.boards.push(board);

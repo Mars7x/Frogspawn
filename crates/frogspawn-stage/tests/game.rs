@@ -170,6 +170,9 @@ fn a_game_copies_and_pastes() {
     let copied = playing.events.recv_blocking().unwrap();
     assert!(matches!(copied, Event::Copied(text) if text == "/tp 1 64 é"));
 
+    playing.listen();
+    assert_eq!(playing.pasted(), "/tp 1 64 é");
+
     // Its own is still what it has when that comes back.
     playing.stage.send(Input::Paste("/tp 1 64 é".to_owned()));
     playing.listen();
