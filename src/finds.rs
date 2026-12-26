@@ -194,6 +194,7 @@ pub fn run(
                 loader: wanted.loader.or(one.loader.clone()),
                 all,
                 new: wanted.new,
+                files: Vec::new(),
             };
             ready(&next.version, next.loader.as_ref())?;
             mods::apply(&fetcher, store, &mut one, next, None, progress)?;
@@ -326,6 +327,7 @@ fn replaced(one: &Installation, all: Vec<Added>, new: Vec<(String, mods::New)>) 
         loader: one.loader.clone(),
         all: all.collect(),
         new: new.into_iter().map(|(_, new)| new).collect(),
+        files: Vec::new(),
     }
 }
 

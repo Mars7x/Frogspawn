@@ -16,6 +16,8 @@ const AT_ONCE: usize = 12;
 const TRIES: u32 = 4;
 /// The most a list or a description may be, in bytes.
 const TEXT_LIMIT: u64 = 32 << 20;
+/// And the most one file may be, where it isn't known how large it is.
+const FILE_LIMIT: u64 = 2 << 30;
 
 /// How a file is known to be the right one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,6 +246,7 @@ impl Fetcher {
         let (mut sha1, mut sha256) = (Sha1::new(), Sha256::new());
         let mut sha512 = Sha512::new();
         let mut buffer = vec![0; 64 << 10];
+        let mut got = 0;
         loop {
             progress.check()?;
             let read = from.read(&mut buffer).map_err(|_| Error::Offline)?;
@@ -251,6 +254,11 @@ impl Fetcher {
                 break;
             }
             slow(read);
+            got += read as u64;
+            // More than it said it was, or than any file is.
+            if got > file.size.unwrap_or(FILE_LIMIT) {
+                return Err(Error::Damaged(file.url.clone()));
+            }
             let part = &buffer[..read];
             match check {
                 Check::Sha256(_) => sha256.update(part),

@@ -130,6 +130,29 @@ pub fn write(root: &Path, path: &Path, contents: &[u8]) -> Result<()> {
     crate::store::write(to_be(root, path)?.as_ref(), contents)
 }
 
+/// Writes all there is of `from` to a file, whole or not at all. How much that
+/// was.
+pub fn put(root: &Path, path: &Path, from: &mut impl Read) -> Result<u64> {
+    let to = to_be(root, path)?;
+    let folder = to.as_ref().parent().unwrap_or(root);
+    let mut kept = tempfile::NamedTempFile::new_in(folder)?;
+    let size = std::io::copy(from, &mut kept)?;
+    kept.persist(to.as_ref()).map_err(|error| error.error)?;
+    Ok(size)
+}
+
+/// Moves what's at `from` in one folder to `to` in another, if it's there.
+pub fn shift((from_root, from): (&Path, &Path), (to_root, to): (&Path, &Path)) -> Result<()> {
+    let from = match there(from_root, from) {
+        Err(Error::Disk(error)) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        from => from?,
+    };
+    if std::fs::symlink_metadata(&from).is_err() {
+        return Ok(());
+    }
+    Ok(std::fs::rename(from, to_be(to_root, to)?)?)
+}
+
 /// Goes through every file in the folder `path` in `root` and those in it,
 /// telling its place in that folder, and leaving out links and the like.
 /// Folders are told too, before what's in them, without a file.
@@ -204,6 +227,13 @@ mod tests {
             assert!(write(&root, &root.join(bad), b"x").is_err(), "{bad}");
             assert!(read(&root, &root.join(bad), 9).is_err(), "{bad}");
         }
+        assert!(put(&root, &root.join("config/out/b"), &mut &b"x"[..]).is_err());
+        let (own, out) = (root.join("a"), root.join("config/out/secret"));
+        assert!(shift((&root, &out), (&root, &own)).is_err());
+        std::fs::write(&own, "a").unwrap();
+        assert!(shift((&root, &own), (&root, &out)).is_err());
+        assert!(shift((&root, &root.join("none")), (&root, &out)).is_ok());
+        std::fs::remove_file(own).unwrap();
         assert!(open(&root, &root.join("link")).is_err());
         assert!(open(&root, &root.join("config")).is_err());
         assert!(!other.join("new").exists());

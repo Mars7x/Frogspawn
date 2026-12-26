@@ -71,14 +71,8 @@ fn folder(path: &Path) -> bool {
 
 /// A file's contents, unless it's a link or far too large.
 pub fn contents(path: &Path) -> Result<Vec<u8>> {
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        return Err(Error::Damaged(path.display().to_string()));
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(DESCRIPTION)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
+    let folder = path.parent().unwrap_or(Path::new("/"));
+    crate::guard::read(folder, path, DESCRIPTION)
 }
 
 fn saves(store: &Store, one: &Installation) -> PathBuf {
@@ -441,19 +435,24 @@ pub fn back_up(
     let newest = backups(store, one, world).first().map_or(0, |one| one.made);
     let made = now().max(newest + 1);
     let mut file = tempfile::NamedTempFile::new_in(&to)?;
-    pack(&from, world, file.as_file_mut())?;
+    pack(&one.game_folder(store), &from, world, file.as_file_mut())?;
     file.as_file().sync_all()?;
     let path = to.join(format!("{made} {why}.zip"));
     file.persist(&path).map_err(|error| error.error)?;
-    for old in backups(store, one, world).iter().skip(keep.max(1)) {
-        std::fs::remove_file(&old.path)?;
-    }
+    prune(store, one, world, keep)?;
     Ok(Backup {
         size: std::fs::metadata(&path)?.len(),
         path,
         made,
         why: why.to_owned(),
     })
+}
+
+fn prune(store: &Store, one: &Installation, world: &str, keep: usize) -> Result<()> {
+    for old in backups(store, one, world).iter().skip(keep.max(1)) {
+        std::fs::remove_file(&old.path)?;
+    }
+    Ok(())
 }
 
 /// Puts a world back as a backup has it, backing it up first as it is.
@@ -465,24 +464,30 @@ pub fn go_back(
     keep: usize,
 ) -> Result<()> {
     let to = home(store, one, world)?;
-    // Unpacked first: the backup made next may push this one out.
     let fresh = tempfile::Builder::new()
         .prefix(".going-back-")
         .tempdir_in(saves(store, one))?;
     unpack(&backup.path, fresh.path())?;
-    back_up(store, one, world, "Before going back", keep)?;
+    // The one gone back to may be too many, but only once it's in place.
+    back_up(store, one, world, "Before going back", usize::MAX)?;
     let old = fresh.path().join(".old");
     std::fs::rename(&to, &old)?;
     if let Err(error) = std::fs::rename(fresh.path().join("world"), &to) {
         std::fs::rename(&old, &to)?;
         return Err(error.into());
     }
-    Ok(())
+    prune(store, one, world, keep)
 }
 
 /// Saves a world as a file another launcher or player can use.
 pub fn save_as(store: &Store, one: &Installation, world: &str, to: &Path) -> Result<()> {
-    pack(&home(store, one, world)?, world, &mut File::create(to)?)
+    let from = home(store, one, world)?;
+    pack(
+        &one.game_folder(store),
+        &from,
+        world,
+        &mut File::create(to)?,
+    )
 }
 
 /// Adds the world in a file, which can come from anywhere. Its folder's name.
@@ -559,39 +564,51 @@ pub(crate) fn packing(error: zip::result::ZipError) -> Error {
 
 /// Everything in `from`, under the name `top`. Links are left out, and the
 /// lock the game holds while it plays.
-fn pack(from: &Path, top: &str, to: &mut File) -> Result<()> {
+fn pack(game: &Path, from: &Path, top: &str, to: &mut File) -> Result<()> {
     let mut zip = zip::ZipWriter::new(to);
-    put(&mut zip, from, top)?;
+    put(&mut zip, game, from, top)?;
     zip.finish().map_err(packing)?.flush()?;
     Ok(())
 }
 
 /// Puts a folder in `zip`, as [`pack`] does.
-pub(crate) fn put(zip: &mut zip::ZipWriter<&mut File>, from: &Path, top: &str) -> Result<()> {
+pub(crate) fn put(
+    zip: &mut zip::ZipWriter<&mut File>,
+    game: &Path,
+    from: &Path,
+    top: &str,
+) -> Result<()> {
     // Most of a world is packed already.
     let options = SimpleFileOptions::default()
         .compression_level(Some(1))
         .large_file(true);
-    let mut left = vec![(from.to_owned(), top.to_owned())];
-    while let Some((folder, name)) = left.pop() {
-        zip.add_directory(format!("{name}/"), options)
-            .map_err(packing)?;
-        for entry in std::fs::read_dir(folder)? {
-            let entry = entry?;
-            let Ok(own) = entry.file_name().into_string() else {
-                continue;
-            };
-            let (path, kind) = (entry.path(), entry.file_type()?);
-            let name = format!("{name}/{own}");
-            if kind.is_dir() {
-                left.push((path, name));
-            } else if kind.is_file() && own != "session.lock" {
+    zip.add_directory(format!("{top}/"), options)
+        .map_err(packing)?;
+    crate::guard::walk(game, from, &mut |path, file| {
+        let Some(own) = path.to_str() else {
+            return Ok(());
+        };
+        let name = format!("{top}/{own}");
+        match file {
+            None => zip.add_directory(name + "/", options).map_err(packing),
+            Some(_) if path.ends_with("session.lock") => Ok(()),
+            Some(mut file) => {
                 zip.start_file(name, options).map_err(packing)?;
-                std::io::copy(&mut File::open(path)?, zip)?;
+                std::io::copy(&mut file, zip)?;
+                Ok(())
             }
         }
+    })
+}
+
+/// Whether what's in `zip` fits where `to` is, with some room to spare.
+pub(crate) fn fits<R: Read + std::io::Seek>(zip: &zip::ZipArchive<R>, to: &Path) -> Result<()> {
+    let free = rustix::fs::statvfs(to).map_err(std::io::Error::from)?;
+    let free = u128::from(free.f_bavail) * u128::from(free.f_frsize);
+    match zip.decompressed_size().unwrap_or(0) + (256 << 20) > free {
+        true => Err(Error::Full),
+        false => Ok(()),
     }
-    Ok(())
 }
 
 /// Unpacks the world in `file` as `to/world`: the folder in it that holds a
@@ -605,6 +622,7 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
         .min_by_key(|top| top.len())
         .ok_or(Error::NotAWorld)?
         .to_owned();
+    fits(&zip, to)?;
     let world = to.join("world");
     std::fs::create_dir(&world)?;
     for at in 0..zip.len() {
@@ -630,7 +648,8 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
             return Err(Error::Damaged(name));
         }
     }
-    Ok(())
+    // All of it's on the disk before it takes the place of anything.
+    Ok(rustix::fs::syncfs(File::open(to)?).map_err(std::io::Error::from)?)
 }
 
 // ---- servers

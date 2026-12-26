@@ -4,7 +4,6 @@
 //! - [`installation`]: the installations and where they're kept
 //! - [`worlds`]: their worlds, the backups of those, and their servers
 //! - [`numbers`]: how long and how far those were played
-//! - [`land`]: a piece of a world, for its picture
 //! - [`nbt`]: the form the game describes those in
 //! - [`version`]: Mojang's description of each version
 //! - [`plan`]: the files a version needs on this computer, with the libraries
@@ -29,7 +28,6 @@ pub mod guard;
 pub mod installation;
 pub mod java;
 pub mod known;
-pub mod land;
 pub mod launch;
 pub mod loader;
 pub mod looks;

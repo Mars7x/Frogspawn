@@ -3,6 +3,10 @@
 
 use crate::{Error, Result};
 
+/// How much one may hold: far more than any of the game's files do. Each
+/// takes a few dozen times the room in memory that it can in the file.
+const MOST: usize = 1 << 20;
+
 /// How deep one may go: far more than the game's files do, and not so far
 /// that reading one runs out of stack.
 const DEEP: usize = 128;
@@ -78,7 +82,7 @@ impl Value {
 
 /// The map a file holds.
 pub fn read(bytes: &[u8]) -> Result<Value> {
-    let mut reader = Reader(bytes);
+    let mut reader = Reader(bytes, MOST);
     if reader.byte()? != 10 {
         return Err(damaged());
     }
@@ -98,7 +102,8 @@ fn damaged() -> Error {
     Error::Damaged("game data".to_owned())
 }
 
-struct Reader<'a>(&'a [u8]);
+/// What's left to read, and how much more it may hold.
+struct Reader<'a>(&'a [u8], usize);
 
 impl Reader<'_> {
     fn take(&mut self, count: usize) -> Result<&[u8]> {
@@ -135,6 +140,7 @@ impl Reader<'_> {
         if deep > DEEP {
             return Err(damaged());
         }
+        self.1 = self.1.checked_sub(1).ok_or_else(damaged)?;
         Ok(match kind {
             1 => Value::Byte(i8::from_be_bytes(self.array()?)),
             2 => Value::Short(i16::from_be_bytes(self.array()?)),
@@ -268,6 +274,19 @@ fn from_java(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A small file can't be made to fill the memory.
+    #[test]
+    fn holds_only_so_much() {
+        let list = |count: u32| {
+            let mut file = vec![10, 0, 0, 9, 0, 1, b'a', 1];
+            file.extend(count.to_be_bytes());
+            file.extend(vec![0; count as usize + 1]);
+            file
+        };
+        assert!(read(&list(1000)).is_ok());
+        assert!(read(&list(8 << 20)).is_err());
+    }
 
     #[test]
     fn comes_back_as_it_was() {

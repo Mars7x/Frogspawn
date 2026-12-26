@@ -816,11 +816,7 @@ fn seed(home: &Path, level: &Value) -> i64 {
 /// Opens a file of a world's. One that's really kept somewhere else, by a
 /// link, isn't the world's.
 fn open(home: &Path, path: &Path) -> Result<File> {
-    let real = path.canonicalize()?;
-    if !real.starts_with(home.canonicalize()?) || !real.is_file() {
-        return Err(crate::Error::Damaged("a link out of the world".to_owned()));
-    }
-    Ok(File::open(real)?)
+    crate::guard::open(home, path)
 }
 
 fn unzipped(home: &Path, path: &Path) -> Result<Value> {
@@ -1092,18 +1088,23 @@ impl Part {
         let bottom = i32::try_from(value.get("yPos")?.number()?)
             .ok()?
             .checked_mul(PART)?;
-        let biomes = sections.iter().filter_map(|section| {
+        // No more of anything than the game ever has: all of it's kept, for
+        // many parts at once.
+        let biomes = sections.iter().take(256).filter_map(|section| {
             let y = i32::try_from(section.get("Y")?.number()?).ok()?;
             let biomes = section.get("biomes")?;
             let Value::List(names) = biomes.get("palette")? else {
                 return None;
             };
-            let name = |it: &Value| it.get("").unwrap_or(it).text().unwrap_or("").to_owned();
+            let name = |it: &Value| {
+                let name = it.get("").unwrap_or(it).text().unwrap_or("");
+                name.chars().take(128).collect::<String>()
+            };
             let data = match biomes.get("data") {
-                Some(Value::Longs(data)) => data.clone(),
+                Some(Value::Longs(data)) => data.iter().copied().take(64).collect(),
                 _ => Vec::new(),
             };
-            Some((y, (names.iter().map(name).collect(), data)))
+            Some((y, (names.iter().take(64).map(name).collect(), data)))
         });
         // The lower of the two is the ground: one counts leaves, the other
         // water.
@@ -1138,8 +1139,8 @@ impl Part {
             return None;
         }
         let biomes = match level.get("Biomes")? {
-            Value::Bytes(all) => all.iter().map(|one| i32::from(*one)).collect(),
-            Value::Ints(all) => all.clone(),
+            Value::Bytes(all) => all.iter().take(256).map(|one| i32::from(*one)).collect(),
+            Value::Ints(all) => all.iter().copied().take(1 << 14).collect(),
             _ => return None,
         };
         let maps = level.get("Heightmaps");
@@ -1148,7 +1149,7 @@ impl Part {
             .find_map(|name| maps?.get(name));
         let ground = match (new, level.get("HeightMap")) {
             (Some(Value::Longs(data)), _) => heights(data),
-            (_, Some(Value::Ints(all))) => all.clone(),
+            (_, Some(Value::Ints(all))) => all.iter().copied().take(256).collect(),
             _ => return None,
         };
         Some(Part {
@@ -1169,7 +1170,7 @@ impl Part {
             for (_, places) in all {
                 if let Value::Longs(places) = places {
                     let place = |at: &i64| (*at as i32, (*at >> 32) as i32);
-                    reaching.extend(places.iter().map(place));
+                    reaching.extend(places.iter().take(64).map(place));
                 }
             }
         }

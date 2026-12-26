@@ -2,6 +2,7 @@
 //! someone put together, as Modrinth's `.mrpack` files say it.
 
 use crate::fetch::{Check, Fetcher, File, Progress};
+use crate::guard;
 use crate::installation::{self, Installation};
 use crate::loader::{Kind, Loader, open, part};
 use crate::looks;
@@ -11,7 +12,7 @@ use crate::store::{Store, inside};
 use crate::worlds::{self, packing, put};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -191,7 +192,7 @@ struct Mark {
     id: String,
 }
 
-fn sort_of(folder: &str) -> Option<Sort> {
+pub(crate) fn sort_of(folder: &str) -> Option<Sort> {
     match folder {
         "mods" => Some(Sort::Mod),
         "resourcepacks" => Some(Sort::Textures),
@@ -212,7 +213,13 @@ pub fn install(
     progress: &Progress,
 ) -> Result<()> {
     let game = one.game_folder(store);
+    // All of it's here before anything in the installation is changed.
+    let coming = tempfile::Builder::new()
+        .prefix("coming-")
+        .tempdir_in(one.folder(store))?;
+    let stays = theirs(&game);
     let (mut new, mut others) = (Vec::new(), Vec::new());
+    let mut files = BTreeMap::new();
     for listed in &pack.index.files {
         if listed
             .env
@@ -221,11 +228,11 @@ pub fn install(
         {
             continue;
         }
-        let path = inside(&listed.path)?;
+        let path = whole(&listed.path)?;
         let allowed = |url: &&String| HOSTS.iter().any(|host| url.starts_with(host));
         let url = listed.downloads.iter().find(allowed).cloned();
         let url = url.ok_or_else(|| Error::Unknown(format!("nowhere to get {}", listed.path)))?;
-        match place(&listed.path) {
+        match place(&path) {
             Some((sort, file)) => new.push(New {
                 url,
                 sha512: listed.hashes.sha512.clone(),
@@ -240,40 +247,75 @@ pub fn install(
                     helper: false,
                     packed: true,
                 },
+                here: None,
             }),
-            None => others.push(File {
-                url,
-                path: game.join(path),
-                check: Check::Sha512(listed.hashes.sha512.clone()),
-                size: Some(listed.file_size),
-            }),
+            None if stays(&path) => {}
+            None => {
+                let here = coming.path().join("listed").join(&path);
+                files.insert(path, here.clone());
+                others.push(File {
+                    url,
+                    path: here,
+                    check: Check::Sha512(listed.hashes.sha512.clone()),
+                    size: Some(listed.file_size),
+                });
+            }
         }
     }
     mods::name(fetcher, &mut new)?;
-    let was = mods::list(store, one);
-    // Its own settings go in first: a mod would read them as it starts.
     fetcher.all(&others, progress)?;
-    let own = unpack(pack.file.path(), &game)?;
+    files.extend(unpack(
+        pack.file.path(),
+        &coming.path().join("own"),
+        &stays,
+    )?);
+    let was = mods::list(store, one);
     // Mods that came as files of the pack's own are the pack's too.
-    let mut all = mods::list(store, one);
-    let same =
-        |a: &Added, b: &Added| a.sort == b.sort && a.from.is_some() && a.project() == b.project();
-    for added in &mut all {
-        added.packed |= own.contains(&(added.sort, added.file.clone()));
+    let mut own = Vec::new();
+    for (path, here) in &files {
+        own.extend(mods::carried(path, here)?);
     }
-    all.retain(|added| !added.packed || own.contains(&(added.sort, added.file.clone())));
-    let has = |added: &Added, all: &[Added]| {
-        all.iter()
-            .any(|one| (one.sort, &one.file) == (added.sort, &added.file))
-    };
-    new.retain(|new| !has(&new.added, &all));
+    files.retain(|_, here| !own.iter().any(|own| own.here.as_ref() == Some(here)));
+    let is = |a: &Added, b: &Added| (a.sort, &a.file) == (b.sort, &b.file);
+    for new in &mut own {
+        // What was known of the same file still is.
+        let same = was.iter().find(|was| is(was, &new.added));
+        if let Some(same) = same.filter(|same| same.size == new.added.size) {
+            new.added = Added {
+                packed: true,
+                ..same.clone()
+            };
+        }
+    }
+    let mut all = was.clone();
+    all.retain(|added| !added.packed && !own.iter().any(|own| is(&own.added, added)));
+    new.retain(|new| {
+        !all.iter()
+            .chain(own.iter().map(|own| &own.added))
+            .any(|one| is(one, &new.added))
+    });
+    new.extend(own);
     // Which of its packs and shaders are used is for its settings to say. One
     // a friend sent has only those that are.
+    let same =
+        |a: &Added, b: &Added| a.sort == b.sort && a.from.is_some() && a.project() == b.project();
+    let settings = |sort: Sort| {
+        let file = match sort {
+            Sort::Shaders => "config/iris.properties",
+            _ => "options.txt",
+        };
+        // Its own are in one place, whether listed or carried.
+        let here = files
+            .get(file)
+            .and_then(|here| here.ancestors().nth(file.split('/').count()));
+        looks::used_in(here.unwrap_or(&game), &pack.version, sort)
+    };
     for new in new.iter_mut().filter(|new| new.added.sort != Sort::Mod) {
-        let used = looks::used(store, one, new.added.sort);
-        let was = was.iter().any(|was| was.on && same(was, &new.added));
+        let was = was
+            .iter()
+            .any(|was| was.on && (same(was, &new.added) || is(was, &new.added)));
         new.added.on = match source {
-            Source::Modrinth(_) => was || used.contains(&new.added.file),
+            Source::Modrinth(_) => was || settings(new.added.sort).contains(&new.added.file),
             Source::File(_) => true,
         };
     }
@@ -283,6 +325,7 @@ pub fn install(
         loader: pack.loader,
         all,
         new,
+        files: files.into_iter().collect(),
     };
     mods::apply(fetcher, store, one, next, why, progress)?;
     match source {
@@ -300,15 +343,40 @@ fn place(path: &str) -> Option<(Sort, &str)> {
     (!file.contains('/')).then_some((sort, file))
 }
 
-/// Unpacks what a pack carries itself into the game's folder. Which mods
-/// were in it. A world that's there already stays as it is.
-fn unpack(file: &Path, game: &Path) -> Result<HashSet<(Sort, String)>> {
-    let mut zip = open(file)?;
-    let mut own = HashSet::new();
+/// `path` as the one way to write where it leads, in the game's folder.
+fn whole(path: &str) -> Result<String> {
+    let parts = inside(path)?.components();
+    let parts: Option<Vec<&str>> = parts.map(|part| part.as_os_str().to_str()).collect();
+    Ok(parts.unwrap_or_default().join("/"))
+}
+
+/// Tells what a pack never puts anything in place of: worlds, and the
+/// player's own settings and servers.
+fn theirs(game: &Path) -> impl Fn(&str) -> bool + use<> {
+    let there = |path: PathBuf| std::fs::symlink_metadata(path).is_ok();
+    let own = ["options.txt", "servers.dat"].map(|file| (file, there(game.join(file))));
     let worlds = std::fs::read_dir(game.join("saves")).into_iter().flatten();
     let worlds: HashSet<String> = worlds
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect();
+    move |path| {
+        let world = path.strip_prefix("saves/");
+        let world = world.and_then(|path| path.split('/').next());
+        own.contains(&(path, true)) || world.is_some_and(|world| worlds.contains(world))
+    }
+}
+
+/// Unpacks what a pack carries itself into `to`, but for what `stays` as it
+/// is. What's there then, by its place in the game's folder.
+fn unpack(
+    file: &Path,
+    to: &Path,
+    stays: &impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, PathBuf>> {
+    let mut zip = open(file)?;
+    std::fs::create_dir_all(to)?;
+    worlds::fits(&zip, to)?;
+    let mut own = BTreeMap::new();
     let names: Vec<String> = zip.file_names().map(str::to_owned).collect();
     // Those for players are later, so they stay on top.
     for within in ["overrides/", "client-overrides/"] {
@@ -316,26 +384,23 @@ fn unpack(file: &Path, game: &Path) -> Result<HashSet<(Sort, String)>> {
             let Some(path) = name.strip_prefix(within) else {
                 continue;
             };
-            let to = game.join(inside(path)?);
-            let world = path
-                .strip_prefix("saves/")
-                .and_then(|path| path.split('/').next());
-            if world.is_some_and(|world| worlds.contains(world)) {
+            let path = whole(path)?;
+            if stays(&path) {
                 continue;
             }
-            own.extend(place(path).map(|(sort, file)| (sort, file.to_owned())));
-            if let Some(folder) = to.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            let from = zip
+            let mut from = zip
                 .by_name(name)
                 .map_err(|error| Error::Damaged(error.to_string()))?;
-            // A new file beside it, moved into its place: never through a
-            // link that's there.
-            let folder = to.parent().unwrap_or(game);
-            let mut kept = tempfile::NamedTempFile::new_in(folder)?;
-            std::io::copy(&mut from.take(FILE_LIMIT), &mut kept)?;
-            kept.persist(&to).map_err(|error| error.error)?;
+            if from.is_symlink() {
+                continue;
+            }
+            // One that says it's smaller than it is stops there.
+            let (size, here) = (from.size(), to.join(&path));
+            let put = guard::put(to, &here, &mut (&mut from).take(size + 1))?;
+            if size > FILE_LIMIT || put != size {
+                return Err(Error::Damaged(path));
+            }
+            own.insert(path, here);
         }
     }
     Ok(own)
@@ -383,7 +448,7 @@ fn differences(store: &Store, one: &Installation, pack: &Pack) -> Result<(Files,
     let there = mods::list(store, one);
     let listed = pack.index.files.iter().filter_map(|listed| {
         let sum = listed.hashes.sha1.clone();
-        Some((place(&listed.path)?.1.to_owned(), Some(sum)))
+        Some((place(&whole(&listed.path).ok()?)?.1.to_owned(), Some(sum)))
     });
     let mut files: Files = listed.collect();
     let zip = open(pack.file.path())?;
@@ -391,7 +456,7 @@ fn differences(store: &Store, one: &Installation, pack: &Pack) -> Result<(Files,
         let path = name
             .strip_prefix("overrides/")
             .or_else(|| name.strip_prefix("client-overrides/"))?;
-        Some(place(path)?.1.to_owned())
+        Some(place(&whole(path).ok()?)?.1.to_owned())
     });
     files.extend(own.filter(|file| !file.is_empty()).map(|file| (file, None)));
     let comes = |file: &str| files.iter().any(|(name, _)| name == file);
@@ -493,17 +558,17 @@ fn save(
     }
     for path in own {
         begin(&mut zip, &format!("overrides/{path}"))?;
-        std::io::copy(&mut std::fs::File::open(game.join(path))?, &mut zip)?;
+        std::io::copy(&mut guard::open(&game, &game.join(path))?, &mut zip)?;
     }
     for path in settings(&game) {
         begin(&mut zip, &format!("overrides/{path}"))?;
-        std::io::copy(&mut std::fs::File::open(game.join(path))?, &mut zip)?;
+        std::io::copy(&mut guard::open(&game, &game.join(path))?, &mut zip)?;
     }
     if worlds {
         for world in worlds::list(store, one) {
             let home = worlds::home(store, one, &world.folder)?;
             let top = format!("overrides/saves/{}", world.folder);
-            put(&mut zip, &home, &top)?;
+            put(&mut zip, &game, &home, &top)?;
         }
     }
     zip.finish().map_err(packing)?.flush()?;
@@ -513,27 +578,19 @@ fn save(
 /// The mods' own settings, by their places in the game's folder.
 fn settings(game: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    let mut left = vec!["config".to_owned()];
-    while let Some(folder) = left.pop() {
-        // Never through a link the game could have left.
-        let path = game.join(&folder);
-        if !std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir()) {
-            continue;
+    let all = guard::walk(game, &game.join("config"), &mut |path, file| {
+        let end = path.extension().and_then(|end| end.to_str());
+        if let Some(path) = path.to_str()
+            && file.is_some()
+            && end.is_some_and(|end| SETTINGS.contains(&end))
+        {
+            found.push(format!("config/{path}"));
         }
-        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
-            let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
-                continue;
-            };
-            let end = name.rsplit_once('.').map(|(_, end)| end);
-            let path = format!("{folder}/{name}");
-            if kind.is_dir() {
-                left.push(path);
-            } else if kind.is_file() && end.is_some_and(|end| SETTINGS.contains(&end)) {
-                found.push(path);
-            }
-        }
+        Ok(())
+    });
+    if let Err(error) = all {
+        log::info!("No settings to send: {error}");
     }
-    found.sort();
     found
 }
 
@@ -557,14 +614,15 @@ mod tests {
         };
         let game = folder.path().join("game");
         let good = make(&["client-overrides/a", "overrides/a", "overrides/b/c", "d"]);
-        unpack(&good, &game).unwrap();
+        let none = |_: &str| false;
+        unpack(&good, &game, &none).unwrap();
         assert_eq!(
             std::fs::read(game.join("a")).unwrap(),
             b"client-overrides/a"
         );
         assert!(game.join("b/c").exists() && !game.join("d").exists());
         let bad = make(&["overrides/../../out"]);
-        assert!(unpack(&bad, &game).is_err());
+        assert!(unpack(&bad, &game, &none).is_err());
         assert!(!folder.path().join("out").exists());
     }
 
@@ -645,34 +703,113 @@ mod tests {
             (vec![known, ("own.jar".to_owned(), None)], vec![])
         );
         let there = two.game_folder(&store);
-        let own = unpack(&path, &there).unwrap();
-        assert_eq!(own, HashSet::from([(Sort::Mod, "own.jar".to_owned())]));
+        let own = unpack(&path, &there, &theirs(&there)).unwrap();
+        assert!(own.contains_key("mods/own.jar"));
         assert!(there.join("config/own/a.json").exists());
         assert!(!there.join("config/own/cache.bin").exists());
         assert!(!there.join("options.txt").exists());
         assert!(read_file(&game.join("mods/own.jar")).is_err());
     }
 
-    #[test]
-    fn a_world_there_already_stays() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.mrpack");
+    /// A pack as a file with these in it, for Minecraft with no loader.
+    fn packed(folder: &Path, version: &str, files: &[(&str, &str)]) -> PathBuf {
+        let path = folder.join("a.mrpack");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        for name in [
-            "overrides/saves/Lake/level.dat",
-            "overrides/saves/New/level.dat",
-        ] {
-            let options = zip::write::SimpleFileOptions::default();
-            zip.start_file(name, options).unwrap();
-            zip.write_all(b"theirs").unwrap();
+        let options = zip::write::SimpleFileOptions::default();
+        let index = serde_json::json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "a",
+            "files": [], "dependencies": { "minecraft": version },
+        });
+        zip.start_file("modrinth.index.json", options).unwrap();
+        zip.write_all(index.to_string().as_bytes()).unwrap();
+        for (name, text) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
-        let game = folder.path().join("game");
-        std::fs::create_dir_all(game.join("saves/Lake")).unwrap();
-        std::fs::write(game.join("saves/Lake/level.dat"), "mine").unwrap();
-        unpack(&path, &game).unwrap();
-        let read = |world: &str| std::fs::read(game.join("saves").join(world).join("level.dat"));
-        assert_eq!(read("Lake").unwrap(), b"mine");
-        assert_eq!(read("New").unwrap(), b"theirs");
+        path
+    }
+
+    fn put_in(store: &Store, one: &mut Installation, pack: &Path, why: Option<&str>) -> Result<()> {
+        let pack = read_file(pack).unwrap();
+        let (fetcher, progress) = (Fetcher::plain(), Progress::default());
+        install(
+            &fetcher,
+            store,
+            one,
+            pack,
+            Source::File(None),
+            why,
+            &progress,
+        )
+    }
+
+    #[test]
+    fn what_is_theirs_stays_and_the_rest_can_be_taken_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one = installation::create(&store, "One", "hill", "1.20.1").unwrap();
+        let game = one.game_folder(&store);
+        let write = |path: &str, text: &str| {
+            std::fs::create_dir_all(game.join(path).parent().unwrap()).unwrap();
+            std::fs::write(game.join(path), text).unwrap();
+        };
+        let read = |path: &str| std::fs::read_to_string(game.join(path)).ok();
+        write("saves/Lake/level.dat", "mine");
+        write("servers.dat", "mine");
+        write("options.txt", "mine:1\n");
+        write("config/a.json", "mine");
+        let pack = packed(
+            folder.path(),
+            "1.20.1",
+            &[
+                // The same place, written in other ways.
+                ("overrides/saves//Lake/level.dat", "theirs"),
+                ("overrides/saves/./Lake/level.dat", "theirs"),
+                ("overrides/saves/New/level.dat", "theirs"),
+                ("overrides/servers.dat", "theirs"),
+                ("overrides/options.txt", "theirs"),
+                ("overrides/config/a.json", "theirs"),
+                ("overrides/config/b.json", "theirs"),
+                ("overrides/mods/own.jar", "theirs"),
+            ],
+        );
+        put_in(&store, &mut one, &pack, Some("Updated")).unwrap();
+        assert_eq!(read("saves/Lake/level.dat").unwrap(), "mine");
+        assert_eq!(read("saves/New/level.dat").unwrap(), "theirs");
+        assert_eq!(read("servers.dat").unwrap(), "mine");
+        assert_eq!(read("options.txt").unwrap(), "mine:1\n");
+        assert_eq!(read("config/a.json").unwrap(), "theirs");
+        assert_eq!(read("config/b.json").unwrap(), "theirs");
+        let all = mods::list(&store, &one);
+        assert!(all.len() == 1 && all[0].packed && all[0].on);
+
+        mods::go_back(&store, &mut one).unwrap();
+        assert_eq!(read("config/a.json").unwrap(), "mine");
+        assert_eq!(read("config/b.json"), None);
+        assert_eq!(read("mods/own.jar"), None);
+        assert_eq!(read("saves/New/level.dat").unwrap(), "theirs");
+    }
+
+    /// A game can leave links in its folder for a pack to be put through.
+    #[test]
+    fn a_pack_goes_through_no_links() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one = installation::create(&store, "One", "hill", "1.20.1").unwrap();
+        let game = one.game_folder(&store);
+        let out = folder.path().join("out");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        for (name, file) in [
+            ("config", "overrides/config/a.jar"),
+            ("mods", "overrides/mods/a.jar"),
+        ] {
+            std::os::unix::fs::symlink(&out, game.join(name)).unwrap();
+            let pack = packed(folder.path(), "1.20.1", &[(file, "x")]);
+            assert!(put_in(&store, &mut one, &pack, None).is_err(), "{name}");
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+            std::fs::remove_file(game.join(name)).unwrap();
+        }
     }
 }

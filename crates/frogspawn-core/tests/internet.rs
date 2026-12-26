@@ -52,6 +52,7 @@ fn a_mod_and_a_shader_go_in() {
             loader: want.loader.or(one.loader.clone()),
             all,
             new: want.new,
+            files: Vec::new(),
         };
         apply(&fetcher, &store, &mut one, next, None, &Progress::default()).unwrap();
     }

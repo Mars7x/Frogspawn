@@ -6,6 +6,7 @@
 //! is Frogspawn's own (`crates/frogspawn-lwjgl`).
 
 use crate::fetch::{Check, File};
+use crate::guard;
 use crate::plan::{AssetIndex, Plan};
 use crate::store::{Store, inside, write};
 use crate::{Error, Result};
@@ -147,19 +148,17 @@ pub(crate) fn named_assets(store: &Store, index: &AssetIndex, id: &str, game: &P
 }
 
 /// Fills [`named_assets`]. A game may change what's in its own folder, so
-/// there they're copies.
+/// there they're copies, and never put through a link it left.
 pub(crate) fn name_assets(store: &Store, index: &AssetIndex, to: &Path) -> Result<()> {
+    let over = to.parent().unwrap_or(to);
     for (name, asset) in &index.objects {
         let path = to.join(inside(name)?);
-        let is_here = std::fs::metadata(&path).is_ok_and(|file| file.len() == asset.size);
-        if is_here {
+        let there = guard::open(over, &path).and_then(|file| Ok(file.metadata()?.len()));
+        if there.is_ok_and(|size| size == asset.size) {
             continue;
         }
-        let from = asset.path(store);
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::copy(from, path)?;
+        let mut from = std::fs::File::open(asset.path(store))?;
+        guard::put(over, &path, &mut from)?;
     }
     Ok(())
 }

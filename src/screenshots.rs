@@ -1,13 +1,20 @@
 //! The pictures taken with F2 in each installation, and small copies of them.
 
+use frogspawn_core::guard;
 use frogspawn_core::installation;
 use frogspawn_core::store::Store;
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngDecoder;
+use image::{DynamicImage, ImageDecoder};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// How wide a small copy is: twice the widest it's shown on the page.
 const SMALL: u32 = 720;
+/// And how tall one can be.
+const TALL: u32 = 2880;
+/// Longer than any side of a picture the game takes.
+const LARGEST: u32 = 16_384;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Screenshot {
@@ -64,10 +71,17 @@ pub fn count(store: &Store, one: &installation::Installation) -> usize {
 }
 
 fn shrink(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let mut picture = image::ImageReader::open(from)?;
-    picture.set_format(image::ImageFormat::Png);
-    let picture = picture.decode()?;
-    let small = picture.thumbnail(SMALL, u32::MAX).into_rgb8();
+    let file = guard::open(from.parent().unwrap_or(from), from)?;
+    let picture = PngDecoder::new(std::io::BufReader::new(file))?;
+    let (width, height) = picture.dimensions();
+    if width.max(height) > LARGEST {
+        return Err("it’s too large".into());
+    }
+    let mut picture = DynamicImage::from_decoder(picture)?;
+    if width > SMALL || height > TALL {
+        picture = picture.thumbnail(SMALL, TALL);
+    }
+    let small = picture.into_rgb8();
     let mut bytes = Vec::new();
     small.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, 88))?;
     frogspawn_core::store::write(to, &bytes)?;
@@ -88,14 +102,18 @@ mod tests {
         let picture = image::RgbImage::from_pixel(1000, 500, image::Rgb([9, 90, 200]));
         picture.save(shots.join("a.png")).unwrap();
         std::fs::write(shots.join("broken.png"), "no").unwrap();
+        // As wide as a dot, and so tall that one as wide as the rest would
+        // fill the memory.
+        let line = image::RgbImage::new(1, 100_000);
+        line.save(shots.join("line.png")).unwrap();
         picture.save(folder.path().join("secret.png")).unwrap();
         std::os::unix::fs::symlink(folder.path().join("secret.png"), shots.join("b.png")).unwrap();
 
         let found = list(&store);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, shots.join("a.png"));
-        // With the broken one, which only opening them would tell.
-        assert_eq!(count(&store, &one), 2);
+        // With the broken ones, which only opening them would tell.
+        assert_eq!(count(&store, &one), 3);
         assert_eq!(
             image::image_dimensions(&found[0].small).unwrap(),
             (720, 360)

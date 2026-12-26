@@ -3,11 +3,12 @@
 //! and the way back from any of it.
 
 use crate::fetch::{Check, Fetcher, File, Progress, hex};
+use crate::guard;
 use crate::installation::{self, Installation, now};
-use crate::loader::{Kind, Loader, Offered, open, part};
+use crate::loader::{Kind, Loader, Offered, open, opened, part};
 use crate::looks::{self, one_at_a_time};
 use crate::modrinth::{self, Release, Sort, best};
-use crate::store::{Store, inside, move_if_there, write};
+use crate::store::{Store, inside, write};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -173,7 +174,7 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
                     ..known.clone()
                 },
                 None => Added {
-                    name: called(&path, &file),
+                    name: called(guard::open(&one.game_folder(store), &path), &file),
                     sort,
                     file,
                     on,
@@ -226,9 +227,9 @@ fn save(store: &Store, one: &Installation, all: &[Added]) -> Result<()> {
 }
 
 /// A mod's name, as its jar says it, or else its file's.
-fn called(path: &Path, file: &str) -> String {
+fn called(jar: Result<std::fs::File>, file: &str) -> String {
     let said = || {
-        let mut jar = open(path).ok()?;
+        let mut jar = opened(jar.ok()?).ok()?;
         let about: serde_json::Value =
             serde_json::from_slice(&part(&mut jar, "fabric.mod.json").ok()?).ok()?;
         let name = about.get("name")?.as_str()?.trim();
@@ -241,13 +242,52 @@ fn called(path: &Path, file: &str) -> String {
     })
 }
 
+/// A file a pack carries itself, that's to be at `path` in the game's folder,
+/// if it's a mod, a resource pack or a shader. It's `here` till then.
+pub(crate) fn carried(path: &str, here: &Path) -> Result<Option<New>> {
+    let Some((sort, name)) = path
+        .split_once('/')
+        .filter(|(_, name)| !name.contains('/'))
+        .and_then(|(folder, name)| Some((crate::packs::sort_of(folder)?, name)))
+    else {
+        return Ok(None);
+    };
+    let (file, on) = match name.strip_suffix(OFF) {
+        Some(file) => (file, false),
+        None => (name, true),
+    };
+    let ends = if sort == Sort::Mod { ".jar" } else { ".zip" };
+    if !file.to_ascii_lowercase().ends_with(ends) {
+        return Ok(None);
+    }
+    Ok(Some(New {
+        added: Added {
+            sort,
+            file: plain(file)?,
+            name: called(Ok(std::fs::File::open(here)?), file),
+            on,
+            sha1: String::new(),
+            size: std::fs::metadata(here)?.len(),
+            from: None,
+            helper: false,
+            packed: true,
+        },
+        url: String::new(),
+        sha512: String::new(),
+        here: Some(here.to_owned()),
+    }))
+}
+
 /// Asks Modrinth about the files put there by hand, so they get updates and
 /// checks like the rest. Gives back the whole list.
 pub fn identify(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<Vec<Added>> {
     let mut all = list(store, one);
     let mut asked = false;
     for added in all.iter_mut().filter(|added| added.sha1.is_empty()) {
-        added.sha1 = hex(&Sha1::digest(std::fs::read(added.path(store, one))?));
+        added.sha1 = sum(guard::open(
+            &one.game_folder(store),
+            &added.path(store, one),
+        )?)?;
         asked = true;
     }
     if !asked {
@@ -270,6 +310,16 @@ pub fn identify(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<
     sort(&mut all);
     save(store, one, &all)?;
     Ok(all)
+}
+
+fn sum(mut file: std::fs::File) -> Result<String> {
+    let (mut sha1, mut buffer) = (Sha1::new(), vec![0; 64 << 10]);
+    loop {
+        match std::io::Read::read(&mut file, &mut buffer)? {
+            0 => return Ok(hex(&sha1.finalize())),
+            read => sha1.update(&buffer[..read]),
+        }
+    }
 }
 
 type About = HashMap<String, (String, Option<String>)>;
@@ -311,6 +361,8 @@ pub struct New {
     pub added: Added,
     pub url: String,
     pub sha512: String,
+    /// Where it is, if it needn't be downloaded.
+    pub here: Option<PathBuf>,
 }
 
 fn new(release: &Release, sort: Sort) -> Result<New> {
@@ -321,6 +373,7 @@ fn new(release: &Release, sort: Sort) -> Result<New> {
     Ok(New {
         url: file.url.clone(),
         sha512: file.hashes.sha512.clone(),
+        here: None,
         added: Added {
             sort,
             file: name,
@@ -667,6 +720,9 @@ pub struct Before {
     #[serde(default)]
     pack: Option<crate::packs::From>,
     all: Vec<Added>,
+    /// The other files that were changed, in the game's folder.
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 fn before_folder(store: &Store, one: &Installation) -> PathBuf {
@@ -678,6 +734,9 @@ pub fn before(store: &Store, one: &Installation) -> Option<Before> {
     let bytes = std::fs::read(before_folder(store, one).join("before.json")).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
+
+/// Where the other files that were changed are kept.
+const OTHERS: &str = "files";
 
 /// Forgets it: the change stays.
 pub fn keep(store: &Store, one: &Installation) -> Result<()> {
@@ -696,6 +755,9 @@ pub struct Next {
     pub all: Vec<Added>,
     /// Those of `all` that aren't here yet.
     pub new: Vec<New>,
+    /// A pack's other files: where each goes in the game's folder, and where
+    /// it is now.
+    pub files: Vec<(String, PathBuf)>,
 }
 
 /// Makes `one` what `next` says. Everything is downloaded and checked before
@@ -714,7 +776,8 @@ pub fn apply(
     let place = |root: &Path, sort: Sort, file: &str| -> Result<PathBuf> {
         Ok(root.join(format!("{sort:?}")).join(plain(file)?))
     };
-    let files = next.new.iter().map(|new| {
+    let files = next.new.iter().filter(|new| new.here.is_none());
+    let files = files.map(|new| {
         Ok(File {
             url: new.url.clone(),
             path: place(coming.path(), new.added.sort, &new.added.file)?,
@@ -726,6 +789,7 @@ pub fn apply(
     progress.check()?;
 
     let was = list(store, one);
+    let game = one.game_folder(store);
     let kept = before_folder(store, one);
     if let Some(why) = why {
         keep(store, one)?;
@@ -736,6 +800,13 @@ pub fn apply(
             loader: one.loader.clone(),
             pack: one.pack.clone(),
             all: was.clone(),
+            // A world that comes stays: it may have been played in since.
+            files: next
+                .files
+                .iter()
+                .map(|(path, _)| path.clone())
+                .filter(|path| !path.starts_with("saves/"))
+                .collect(),
         };
         let bytes =
             serde_json::to_vec(&before).map_err(|error| Error::Unknown(error.to_string()))?;
@@ -751,16 +822,31 @@ pub fn apply(
                 && !next.new.iter().any(|new| new.added.file == one.file)
         })
     };
+    for (path, from) in &next.files {
+        let to = game.join(inside(path)?);
+        if why.is_some() {
+            guard::shift((&game, &to), (&kept, &kept.join(OTHERS).join(path)))?;
+        }
+        let root = from.parent().unwrap_or(from);
+        guard::shift((root, from), (&game, &to))?;
+    }
     for there in was.iter().filter(|there| !stays(there)) {
         let from = there.path(store, one);
         match why {
-            Some(_) => move_if_there(&from, &place(&kept, there.sort, &there.file)?)?,
-            None => std::fs::remove_file(from)?,
+            Some(_) => {
+                let to = place(&kept, there.sort, &there.file)?;
+                guard::shift((&game, &from), (&kept, &to))?;
+            }
+            None => std::fs::remove_file(guard::there(&game, &from)?)?,
         }
     }
     for new in &next.new {
-        let from = place(coming.path(), new.added.sort, &new.added.file)?;
-        move_if_there(&from, &new.added.path(store, &then))?;
+        let from = match &new.here {
+            Some(here) => here.clone(),
+            None => place(coming.path(), new.added.sort, &new.added.file)?,
+        };
+        let root = from.parent().unwrap_or(&from);
+        guard::shift((root, &from), (&game, &new.added.path(store, &then)))?;
     }
     for there in was.iter().filter(|there| stays(there)) {
         let on = next
@@ -770,7 +856,7 @@ pub fn apply(
         if let Some(wanted) = on {
             let (from, to) = (there.path(store, one), wanted.path(store, &then));
             if from != to {
-                move_if_there(&from, &to)?;
+                guard::shift((&game, &from), (&game, &to))?;
             }
         }
     }
@@ -785,6 +871,7 @@ pub fn apply(
 pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
     let before = before(store, one).ok_or_else(|| Error::Unknown("no way back".to_owned()))?;
     let kept = before_folder(store, one);
+    let game = one.game_folder(store);
     let last = Installation {
         version: before.version.clone(),
         ..one.clone()
@@ -806,7 +893,7 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
                 if let Some(then) = then.map(|then| then.path(store, &last))
                     && then != path
                 {
-                    move_if_there(&path, &then)?;
+                    guard::shift((&game, &path), (&game, &then))?;
                 }
             }
             None => {
@@ -814,7 +901,7 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
                     Some(place) => place,
                     None => trash.insert(store.trash_place()?),
                 };
-                move_if_there(&path, &place.join(&there.file))?;
+                guard::shift((&game, &path), (place, &place.join(&there.file)))?;
             }
         }
     }
@@ -822,7 +909,16 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
         let from = kept
             .join(format!("{:?}", then.sort))
             .join(plain(&then.file)?);
-        move_if_there(&from, &then.path(store, &last))?;
+        guard::shift((&kept, &from), (&game, &then.path(store, &last)))?;
+    }
+    for path in &before.files {
+        let place = match &trash {
+            Some(place) => place,
+            None => trash.insert(store.trash_place()?),
+        };
+        let (own, inner) = (game.join(inside(path)?), Path::new(OTHERS).join(path));
+        guard::shift((&game, &own), (place, &place.join(&inner)))?;
+        guard::shift((&kept, &kept.join(&inner)), (&game, &own))?;
     }
     one.version.clone_from(&before.version);
     one.loader.clone_from(&before.loader);
@@ -841,7 +937,8 @@ pub fn turn(store: &Store, one: &Installation, file: &str, on: bool) -> Result<(
     for (was, added) in was.iter().zip(&all) {
         let (from, to) = (was.path(store, one), added.path(store, one));
         if from != to {
-            move_if_there(&from, &to)?;
+            let game = one.game_folder(store);
+            guard::shift((&game, &from), (&game, &to))?;
         }
     }
     looks::choose(store, one, &all)?;
@@ -904,7 +1001,8 @@ pub fn remove(store: &Store, one: &Installation, file: &str) -> Result<Removed> 
     }
     let place = store.trash_place()?;
     for added in &gone {
-        move_if_there(&added.path(store, one), &place.join(&added.file))?;
+        let from = (&*one.game_folder(store), &*added.path(store, one));
+        guard::shift(from, (&place, &place.join(&added.file)))?;
     }
     looks::choose(store, one, &all)?;
     save(store, one, &all)?;
@@ -925,7 +1023,8 @@ pub struct Removed {
 pub fn put_back(store: &Store, one: &Installation, removed: &Removed) -> Result<()> {
     let mut all = list(store, one);
     for added in &removed.gone {
-        move_if_there(&removed.place.join(&added.file), &added.path(store, one))?;
+        let to = (&*one.game_folder(store), &*added.path(store, one));
+        guard::shift((&removed.place, &removed.place.join(&added.file)), to)?;
         // Another may have been chosen since, where there's only one.
         let taken = one_at_a_time(added.sort, &one.version)
             && all.iter().any(|one| one.sort == added.sort && one.on);
@@ -955,13 +1054,13 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
     } else {
         return Err(Error::NotAMod);
     };
-    let to = folder(store, one, sort);
-    std::fs::create_dir_all(&to)?;
-    let to = to.join(&name);
-    if to.exists() {
+    let to = folder(store, one, sort).join(&name);
+    let game = one.game_folder(store);
+    let place = guard::to_be(&game, &to)?;
+    if std::fs::symlink_metadata(&place).is_ok() {
         return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
     }
-    std::fs::copy(file, &to)?;
+    guard::put(&game, &to, &mut std::fs::File::open(file)?)?;
     if sort != Sort::Mod {
         turn(store, one, &name, true)?;
     }
@@ -1004,6 +1103,7 @@ mod tests {
             added: added(&there.name, version, needs),
             url: String::new(),
             sha512: String::new(),
+            here: None,
         };
         (there.file.clone(), new)
     }
@@ -1076,6 +1176,7 @@ mod tests {
                 ..all[1].clone()
             }],
             new: Vec::new(),
+            files: Vec::new(),
         };
         let progress = Progress::default();
         apply(

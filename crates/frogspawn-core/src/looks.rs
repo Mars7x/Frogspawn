@@ -74,12 +74,15 @@ const PACK: &str = "skin:";
 const SHADER: &str = "shaderPack=";
 const SHADES: &str = "enableShaders=";
 
+const OPTIONS: &str = "options.txt";
+const IRIS: &str = "config/iris.properties";
+
 fn options(store: &Store, one: &Installation) -> PathBuf {
-    one.game_folder(store).join("options.txt")
+    one.game_folder(store).join(OPTIONS)
 }
 
 fn iris(store: &Store, one: &Installation) -> PathBuf {
-    one.game_folder(store).join("config/iris.properties")
+    one.game_folder(store).join(IRIS)
 }
 
 /// More than such a file ever holds.
@@ -88,7 +91,11 @@ const LIMIT: u64 = 4 << 20;
 /// A file's text: none if it isn't there yet. One that can't be read is an
 /// error, so it's never taken for an empty one and written over.
 fn read(store: &Store, one: &Installation, path: &Path) -> Result<Option<String>> {
-    match guard::read(&one.game_folder(store), path, LIMIT) {
+    read_in(&one.game_folder(store), path)
+}
+
+fn read_in(game: &Path, path: &Path) -> Result<Option<String>> {
+    match guard::read(game, path, LIMIT) {
         Ok(bytes) => {
             let text = String::from_utf8(bytes);
             let bad = |_| Error::Damaged(path.display().to_string());
@@ -100,8 +107,8 @@ fn read(store: &Store, one: &Installation, path: &Path) -> Result<Option<String>
 }
 
 /// The same to show, where one that can't be read says nothing.
-fn seen(store: &Store, one: &Installation, path: &Path) -> String {
-    let text = read(store, one, path).inspect_err(|error| log::warn!("Not read: {error}"));
+fn seen(game: &Path, path: &str) -> String {
+    let text = read_in(game, &game.join(path)).inspect_err(|error| log::warn!("Not read: {error}"));
     text.ok().flatten().unwrap_or_default()
 }
 
@@ -156,13 +163,18 @@ fn called(version: &str, file: &str) -> String {
 
 /// The files of `sort` that are used, the one on top first.
 pub fn used(store: &Store, one: &Installation, sort: Sort) -> Vec<String> {
+    used_in(&one.game_folder(store), &one.version, sort)
+}
+
+/// The same, as the settings in the folder `game` say.
+pub fn used_in(game: &Path, version: &str, sort: Sort) -> Vec<String> {
     match sort {
-        Sort::Textures if one_at_a_time(sort, &one.version) => {
-            let text = seen(store, one, &options(store, one));
+        Sort::Textures if one_at_a_time(sort, version) => {
+            let text = seen(game, OPTIONS);
             value(&text, PACK).map(str::to_owned).into_iter().collect()
         }
         Sort::Textures => {
-            let text = seen(store, one, &options(store, one));
+            let text = seen(game, OPTIONS);
             let names = names(&text, PACKS).unwrap_or_default().into_iter().rev();
             // One from before 1.13 has no folder before it still.
             let file = |name: String| match name.strip_prefix("file/") {
@@ -172,7 +184,7 @@ pub fn used(store: &Store, one: &Installation, sort: Sort) -> Vec<String> {
             names.map(file).collect()
         }
         Sort::Shaders => {
-            let text = seen(store, one, &iris(store, one));
+            let text = seen(game, IRIS);
             let on = value(&text, SHADES) != Some("false");
             let shader = value(&text, SHADER).filter(|name| on && !name.is_empty());
             shader.map(plain).into_iter().collect()
@@ -521,6 +533,7 @@ mod tests {
             loader: None,
             all: all.clone(),
             new: Vec::new(),
+            files: Vec::new(),
         };
         let (fetcher, progress) = Default::default();
         mods::apply(&fetcher, &store, &mut one, next, Some("Changed"), &progress).unwrap();
