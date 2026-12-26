@@ -17,7 +17,7 @@ use skaera::widgets::icons::icon;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::preferences::{ROW_HEIGHT, parted};
-use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::style::{space, text};
 use skaera::widgets::{
     ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item,
     LazyLayout, Menu, MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance,
@@ -448,8 +448,7 @@ impl Launcher {
                 cx.notify();
             }))
             .build_with(style, |at, toggle| {
-                self.ring
-                    .control(toggle, ("mode", at).into(), radius::BUTTON, cx)
+                self.ring.toggle(toggle, ("mode", at).into(), cx)
             });
         div()
             .flex()
@@ -726,7 +725,7 @@ impl Launcher {
     fn snapshots(&self, style: &Style, cx: &mut Context<Self>) -> AnyElement {
         let row = SwitchRow::new("snapshots", "Show snapshots", self.settings.snapshots);
         let row = row.on_toggle(cx.listener(|launcher, on: &bool, _, cx| {
-            launcher.set(cx, |settings| settings.snapshots = *on);
+            launcher.set(|settings| settings.snapshots = *on);
             cx.notify();
         }));
         PreferencesGroup::new()

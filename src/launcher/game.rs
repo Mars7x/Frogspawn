@@ -220,7 +220,8 @@ impl Launcher {
             progress: progress.clone(),
         });
         self.gone = None;
-        let origin = self.origin(id, &place);
+        let phone = breakpoints::available_width(window) < 550.;
+        let origin = self.origin(id, &place, phone);
         let mut grown = Track::new(GROW, GROW, 0.);
         grown.set(true, animate);
         let filled = self.settings.full && !window.is_fullscreen();

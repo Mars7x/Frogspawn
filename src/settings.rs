@@ -3,7 +3,7 @@
 use frogspawn_core::launch::is_player_name;
 use frogspawn_core::signin::Owned;
 use frogspawn_core::skins::BUILT_IN;
-use frogspawn_core::store::{Store, write};
+use frogspawn_core::store::Store;
 use serde::{Deserialize, Serialize};
 
 /// Someone who plays, and what they wear.
@@ -112,8 +112,8 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    pub fn save(&self, store: &Store) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
-        write(&store.settings(), &bytes).map_err(|error| error.to_string())
+    /// As they're kept.
+    pub fn written(&self) -> Vec<u8> {
+        serde_json::to_vec_pretty(self).expect("settings can always be written out")
     }
 }

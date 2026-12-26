@@ -7,7 +7,7 @@ use crate::work::Ask;
 use skaera::widgets::dialog::is_sheet;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::preferences::PageTab;
-use skaera::widgets::style::{radius, space};
+use skaera::widgets::style::space;
 use skaera::widgets::{
     ActionRow, Button, ButtonSize, PreferencesDialog, PreferencesGroup, Style, SwitchRow, Toggle,
     ToggleGroup,
@@ -64,12 +64,10 @@ fn sized(bytes: u64) -> String {
 
 impl Launcher {
     /// A change to the settings, kept.
-    pub(super) fn set(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    pub(super) fn set(&mut self, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings);
         limit(&self.settings);
-        if let Err(why) = self.settings.save(&self.store) {
-            self.fail("That couldn’t be saved", why, cx);
-        }
+        self.keep_settings();
     }
 
     pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -151,13 +149,12 @@ impl Launcher {
             .active(all.iter().position(|(one, _)| *one == now).unwrap_or(0))
             .on_activate(cx.listener(move |launcher, at: &usize, _, cx| {
                 if let Some((one, _)) = all.get(*at) {
-                    launcher.set(cx, |settings| set(settings, *one));
+                    launcher.set(|settings| set(settings, *one));
                 }
                 cx.notify();
             }))
             .build_with(style, |at, toggle| {
-                self.ring
-                    .control(toggle, (id, at).into(), radius::BUTTON, cx)
+                self.ring.toggle(toggle, (id, at).into(), cx)
             });
         ActionRow::new(title)
             .suffix(toggles)
@@ -176,7 +173,7 @@ impl Launcher {
     ) -> AnyElement {
         SwitchRow::new(id, title, on)
             .on_toggle(cx.listener(move |launcher, on: &bool, _, cx| {
-                launcher.set(cx, |settings| set(settings, *on));
+                launcher.set(|settings| set(settings, *on));
                 cx.notify();
             }))
             .build(style)

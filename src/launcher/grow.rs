@@ -22,6 +22,18 @@ pub(super) struct Looks {
     pub within: Within,
 }
 
+impl Looks {
+    /// Those of the large one of `page`.
+    pub(super) fn large(page: &Page, phone: bool) -> Looks {
+        Looks {
+            size: 112.,
+            corners: HERO_RADIUS,
+            wide: matches!(page, Page::Installation(_)) || !phone,
+            within: Within::Hero,
+        }
+    }
+}
+
 /// What a picture that opens a page is in.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Within {
@@ -67,37 +79,22 @@ pub(super) struct Places {
 }
 
 impl Places {
-    /// Marks the picture on the page `on` that opens `page`.
-    pub(super) fn opens(
-        &self,
-        on: Option<Page>,
-        page: Page,
-        looks: Looks,
-    ) -> impl IntoElement + use<> {
+    /// What holds the picture on the page `on` that opens `page`.
+    pub(super) fn opens(&self, on: Option<Page>, page: Page, looks: Looks) -> PictureSpot {
         let mut open = self.open.borrow_mut();
         let held = open
             .entry((on, page))
             .or_insert_with(|| (PictureSpot::default(), looks));
         held.1 = looks;
-        held.0.mark()
-    }
-
-    /// The spot of the picture on the page `on` that opens `page`.
-    pub(super) fn opening(&self, on: Option<Page>, page: Page) -> Option<PictureSpot> {
-        let open = self.open.borrow();
-        open.get(&(on, page)).map(|(spot, _)| spot.clone())
-    }
-
-    /// Marks the picture at the top of `page`.
-    pub(super) fn tops(&self, page: Page) -> impl IntoElement + use<> {
-        self.top_of(&page).mark()
+        held.0.clone()
     }
 
     pub(super) fn room(&self) -> impl IntoElement + use<> {
-        self.room.mark()
+        self.room.holds(div().absolute().inset_0())
     }
 
-    fn top_of(&self, page: &Page) -> PictureSpot {
+    /// What holds the picture at the top of `page`.
+    pub(super) fn top_of(&self, page: &Page) -> PictureSpot {
         self.top
             .borrow_mut()
             .entry(page.clone())
@@ -133,23 +130,18 @@ impl Launcher {
         let card = self.with_block(card, page, hero);
         let card = match hero {
             true => self.named(card, page, phone, style)?,
-            false => card.on(style.inset),
+            false => card,
         };
-        // A world's own page has its name in the header instead.
-        let named = matches!(page, Page::Installation(_));
-        let top = GrowEnd::new(&self.places.top_of(page), self.looks(page, true, 96., 0.)?)
-            .corners(px(HERO_RADIUS));
-        let top = self.with_block(top, page, named);
-        let page = match named {
-            true => self.named(top, page, phone, style)?,
-            false => top,
-        };
-        Some((card, page))
+        let large = Looks::large(page, phone);
+        let top = self.looks(page, large.wide, large.size, 0.)?;
+        let top = GrowEnd::new(&self.places.top_of(page), top).corners(px(large.corners));
+        let top = self.with_block(top, page, true);
+        Some((card, self.named(top, page, phone, style)?))
     }
 
     /// The picture seen now that stands for `place` in `id`, for its game to
     /// grow out of.
-    pub(super) fn origin(&self, id: &str, place: &Place) -> Option<Origin> {
+    pub(super) fn origin(&self, id: &str, place: &Place, phone: bool) -> Option<Origin> {
         let id = id.to_owned();
         let page = match place.clone() {
             Place::Title => Page::Installation(id),
@@ -159,14 +151,7 @@ impl Launcher {
         let on = self.pages.last();
         let top = on == Some(&page);
         let (spot, looks) = if top {
-            let named = matches!(page, Page::Installation(_));
-            let looks = Looks {
-                size: 96.,
-                corners: HERO_RADIUS,
-                wide: true,
-                within: if named { Within::Hero } else { Within::Card },
-            };
-            (self.places.top_of(&page), looks)
+            (self.places.top_of(&page), Looks::large(&page, phone))
         } else {
             let open = self.places.open.borrow();
             open.get(&(on.cloned(), page.clone()))?.clone()

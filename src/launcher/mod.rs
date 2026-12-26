@@ -516,6 +516,12 @@ impl Launcher {
         launcher
     }
 
+    /// The settings, kept.
+    fn keep_settings(&self) {
+        let kept = Ask::Keep(self.store.settings(), self.settings.written());
+        self.ask(kept);
+    }
+
     fn ask(&self, ask: Ask) {
         let _ = self.asks.try_send(ask);
     }
@@ -553,8 +559,9 @@ impl Launcher {
         };
         change(one);
         let one = one.clone();
-        if let Err(error) = installation::save(&self.store, &one) {
-            self.fail("That couldn’t be saved", error, cx);
+        match installation::written(&self.store, &one) {
+            Ok((path, bytes)) => self.ask(Ask::Keep(path, bytes)),
+            Err(error) => self.fail("That couldn’t be saved", error, cx),
         }
     }
 
@@ -681,6 +688,7 @@ impl Launcher {
                 self.drawn.try_again();
                 self.draw_looks(cx);
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
+                self.dress(cx);
             }
             News::Shown(_, Ok(())) => {}
             News::Shown(kind, Err(why)) => {
@@ -705,6 +713,7 @@ impl Launcher {
                 (self.then_play, self.then_change) = (None, None);
                 self.fail("That didn’t work", why, cx);
             }
+            News::NotKept(why) => self.fail("That couldn’t be saved", why, cx),
             News::NotDeleted(one, why) => {
                 self.all.push(one);
                 installation::sort(&mut self.all);

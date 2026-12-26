@@ -497,8 +497,7 @@ impl Launcher {
                     cx.notify();
                 }))
                 .build_with(style, |at, toggle| {
-                    self.ring
-                        .control(toggle, ("kind", at).into(), radius::BUTTON, cx)
+                    self.ring.toggle(toggle, ("kind", at).into(), cx)
                 });
             let id = one.id.clone();
             let file = self.button(

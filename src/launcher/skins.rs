@@ -103,6 +103,11 @@ impl Drawn {
             .clone()
     }
 
+    /// The picture of `look`, if it's drawn.
+    fn there(&self, look: &Look) -> Option<Arc<RenderImage>> {
+        self.0.borrow().get(&look.key())?.clone()
+    }
+
     /// Those of `looks` still to be drawn.
     fn missing(&self, looks: impl Iterator<Item = Look>) -> Vec<Look> {
         let kept = self.0.borrow();
@@ -111,7 +116,7 @@ impl Drawn {
             .collect()
     }
 
-    /// `drawn` meanwhile, unless the page came first.
+    /// `drawn`, there from now on.
     fn keep(&self, drawn: Vec<(Look, Arc<RenderImage>)>) {
         let mut kept = self.0.borrow_mut();
         for (look, picture) in drawn {
@@ -215,17 +220,30 @@ impl Figure {
     }
 
     fn wear(&mut self, store: &Store, who: &Account, cx: &mut Context<Self>) {
-        if self.worn.as_ref() == Some(who) && self.stand.borrow().dressed.is_some() {
+        if self.worn.as_ref() == Some(who) {
             return;
         }
-        let skin = skins::skin(store, &who.skin, who.slim);
-        let skin = skin.and_then(|path| doll::open_skin(&path));
-        let cape = who.cape.as_deref().and_then(|id| skins::cape(store, id));
-        let cape = cape.and_then(|path| doll::open_cape(&path));
-        let dressed = skin.map(|skin| Dressed::new(&skin, who.slim, cape.as_ref()));
-        self.stand.borrow_mut().dressed = dressed;
         self.worn = Some(who.clone());
-        cx.notify();
+        let (store, who) = (store.clone(), who.clone());
+        let dressing = cx.background_spawn(async move {
+            let skin = skins::skin(&store, &who.skin, who.slim);
+            let skin = skin.and_then(|path| doll::open_skin(&path));
+            let cape = who.cape.as_deref().and_then(|id| skins::cape(&store, id));
+            let cape = cape.and_then(|path| doll::open_cape(&path));
+            let dressed = skin.map(|skin| Dressed::new(&skin, who.slim, cape.as_ref()));
+            (who, dressed)
+        });
+        // It stays in what it had on till then.
+        cx.spawn(async move |figure, cx| {
+            let (who, dressed) = dressing.await;
+            let _ = figure.update(cx, |figure, cx| {
+                if figure.worn.as_ref() == Some(&who) {
+                    figure.stand.borrow_mut().dressed = dressed;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Its skin or its cape may be here now, or gone.
@@ -451,10 +469,16 @@ impl Launcher {
     }
 
     /// Keeps what's changed about who plays, and shows it.
+    /// Has the figure wear what they do.
+    pub(super) fn dress(&self, cx: &mut Context<Self>) {
+        let (store, me) = (self.store.clone(), self.me());
+        self.figure
+            .update(cx, |figure, cx| figure.wear(&store, &me, cx));
+    }
+
     pub(super) fn dressed_anew(&mut self, back: Option<bool>, cx: &mut Context<Self>) {
-        if let Err(error) = self.settings.save(&self.store) {
-            self.fail("That couldn’t be saved", error, cx);
-        }
+        self.keep_settings();
+        self.dress(cx);
         if let Some(back) = back {
             self.figure.update(cx, |figure, cx| figure.face(back, cx));
         }
@@ -648,10 +672,7 @@ impl Launcher {
         let (side, width) = page_room(room, WIDEST.min(860.));
         let phone = room < 600.;
         let (wide, tall) = if phone { (width, 270.) } else { (250., 400.) };
-        let store = self.store.clone();
-        self.figure.update(cx, |figure, cx| {
-            figure.wear(&store, &me, cx);
-        });
+        self.dress(cx);
         let label = format!("{} in 3D. The arrow keys turn it", me.name);
         let focus = self.figure.read(cx).focus.clone();
         let figure = self.figure.clone();
@@ -874,8 +895,7 @@ impl Launcher {
                 cx.notify();
             }))
             .build_with(style, |at, toggle| {
-                self.ring
-                    .control(toggle, ("arm", at).into(), radius::BUTTON, cx)
+                self.ring.toggle(toggle, ("arm", at).into(), cx)
             });
         let arms = ActionRow::new("Arms")
             .suffix(div().w(px(170.)).child(arms))
@@ -954,9 +974,13 @@ impl Launcher {
         .build(style, window, cx)
     }
 
-    /// The picture of one to choose.
+    /// The picture of one to choose, once it's drawn: till then a skin's with
+    /// its arms as they were.
     fn look(&self, look: &Look) -> Option<Arc<RenderImage>> {
-        self.drawn.get(look.key(), || look.draw(&self.store))
+        self.drawn.there(look).or_else(|| match look {
+            Look::Skin(id, slim) => self.drawn.there(&Look::Skin(id.clone(), !slim)),
+            Look::Cape(_) => None,
+        })
     }
 
     /// Draws what there is to choose beside everything else, so that it's
@@ -980,7 +1004,11 @@ impl Launcher {
         });
         cx.spawn(async move |launcher, cx| {
             let drawn = drawing.await;
-            let _ = launcher.update(cx, |launcher, _| launcher.drawn.keep(drawn));
+            let _ = launcher.update(cx, |launcher, cx| {
+                launcher.drawn.keep(drawn);
+                launcher.heard += 1;
+                cx.notify();
+            });
         })
         .detach();
     }

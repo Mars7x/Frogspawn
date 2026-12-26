@@ -10,6 +10,7 @@ use frogspawn_core::mods::Added;
 use frogspawn_core::packs::Coming;
 use frogspawn_core::signin::Refused;
 use frogspawn_core::skins::{self, Kind};
+use frogspawn_core::store::write;
 use frogspawn_sound::Sense;
 use frogspawn_stage::{Buffer, Event, Picture};
 use skaera::{
@@ -41,7 +42,7 @@ fn open(cx: &mut TestAppContext) -> Tried<'_> {
         accounts: vec![player()],
         ..Settings::default()
     };
-    settings.save(&store).unwrap();
+    write(&store.settings(), &settings.written()).unwrap();
     open_in(folder, cx)
 }
 
@@ -88,21 +89,37 @@ impl Tried<'_> {
     /// Presses the control called `name`, from the keyboard.
     #[track_caller]
     fn choose(&mut self, name: &str) {
-        for _ in 0..100 {
+        assert!(self.offers(name), "nothing called {name}");
+        self.press("enter");
+    }
+
+    /// Whether there's a control called `name`, which has the focus then.
+    fn offers(&mut self, name: &str) -> bool {
+        (0..100).any(|_| {
             let tab = self.window.a11y_focused();
             let tab = tab.is_some_and(|node| node.role() == Role::Tab);
             if self.focused() == name && !(tab && name == "Play") {
-                return self.press("enter");
+                return true;
             }
             self.window.update(|window, _| window.focus_next());
             self.window.run_until_parked();
-        }
-        panic!("nothing called {name}");
+            false
+        })
     }
 
     fn has<T>(&mut self, what: impl Fn(&Launcher) -> T) -> T {
         let launcher = self.launcher.clone();
         self.window.update(|_, cx| what(launcher.read(cx)))
+    }
+
+    /// Those kept by now, once what's asked for before them is done.
+    fn settings(&mut self) -> Settings {
+        while let Ok(ask) = self.asked.try_recv() {
+            if let Ask::Keep(path, bytes) = ask {
+                write(&path, &bytes).unwrap();
+            }
+        }
+        Settings::read(&self.store)
     }
 
     /// A new one, made from the keyboard.
@@ -257,8 +274,10 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
     assert!(tried.has(|launcher| launcher.grows(None, &page, false, &style).is_some()));
     let gone = Page::World(id.clone(), "Gone".into());
     assert!(tried.has(|launcher| launcher.grows(None, &gone, false, &style).is_none()));
+    assert!(tried.offers("Play"), "from its page");
     tried.press("escape");
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
+    assert!(tried.offers("Launch"), "its installation, from its card");
     tried.choose("Play");
     let place = Place::World("New world".into());
     assert!(tried.has(|launcher| {
@@ -297,7 +316,7 @@ fn someone_signs_in(cx: &mut TestAppContext) {
     };
     let done = Step::Done(Ok(account.clone()));
     tried.hear(News::SignIn(second, done));
-    let kept = Settings::read(&tried.store);
+    let kept = tried.settings();
     assert_eq!((kept.accounts, kept.me), (vec![account], 0));
     // Closing the dialog gives up on the next.
     tried.make();
@@ -356,9 +375,9 @@ fn someone_signs_out(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     tried.choose("Player");
     tried.press("end enter");
-    assert!(Settings::read(&tried.store).accounts.is_empty());
+    assert!(tried.settings().accounts.is_empty());
     tried.choose("Undo");
-    assert_eq!(Settings::read(&tried.store).accounts, [player()]);
+    assert_eq!(tried.settings().accounts, [player()]);
 }
 
 #[skaera::test]
@@ -376,7 +395,7 @@ fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     tried.press("enter");
     assert_eq!(tried.has(|launcher| launcher.me().skin), id);
     tried.choose("Slim");
-    assert!(Settings::read(&tried.store).accounts[0].slim);
+    assert!(tried.settings().accounts[0].slim);
     tried.choose("Remove this skin");
     assert_eq!(tried.has(|launcher| launcher.me().skin), "steve");
     assert!(skins::own(&tried.store, Kind::Skin).is_empty());
@@ -438,7 +457,7 @@ fn a_game_that_fails_says_why(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id.clone(), Ok(())));
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     assert!(tried.has(|launcher| launcher.plays(&id)));
     let launcher = tried.launcher.clone();
     tried.window.update(|window, cx| {
@@ -554,7 +573,7 @@ fn settings_are_kept(cx: &mut TestAppContext) {
     let light = tried.window.update(|_, cx| cx.global::<Style>().light);
     assert!(light);
     tried.choose("Play in full screen");
-    let kept = Settings::read(&tried.store);
+    let kept = tried.settings();
     assert_eq!((kept.look, kept.full), (Look::Light, true));
     tried.choose("Storage");
     let all = std::iter::from_fn(|| tried.asked.try_recv().ok());
@@ -671,7 +690,7 @@ fn cancel_leaves_the_game_open(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     tried.hear(game_picture());
     let launcher = tried.launcher.clone();
     tried
@@ -689,7 +708,7 @@ fn a_game_closes_as_its_left(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     tried.hear(game_picture());
     let launcher = tried.launcher.clone();
     tried
@@ -710,9 +729,9 @@ fn another_opens_once_the_cancelled_one_has_stopped(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     tried.choose("Cancel");
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     assert!(tried.has(|launcher| {
         launcher.open.is_none() && !launcher.game.as_ref().unwrap().is_shown()
     }));
@@ -767,13 +786,13 @@ fn a_cancelled_game_goes_back_into_what_it_came_out_of(cx: &mut TestAppContext) 
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id.clone(), Ok(())));
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     // Out of the large picture, and the page stays as it was behind it.
     assert!(tried.has(|launcher| {
         let game = launcher.game.as_ref().unwrap();
         game.is_shown() && launcher.room().is_some() && launcher.open_game().is_none()
     }));
-    let origin = |launcher: &Launcher| launcher.origin(&id, &Place::Title).is_some();
+    let origin = |launcher: &Launcher| launcher.origin(&id, &Place::Title, false).is_some();
     assert!(tried.has(origin));
     tried.window.update(|_, cx| cx.set_animations_enabled(true));
     tried.choose("Cancel");
@@ -784,7 +803,7 @@ fn a_cancelled_game_goes_back_into_what_it_came_out_of(cx: &mut TestAppContext) 
         .window
         .update(|_, cx| cx.set_animations_enabled(false));
     // Another begins afresh.
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     assert!(tried.has(|launcher| launcher.game.is_some() && launcher.gone.is_none()));
 }
 
@@ -794,7 +813,7 @@ fn the_bar_ends_before_the_game_shows(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
-    tried.choose("Open Minecraft");
+    tried.choose("Launch");
     tried.window.update(|_, cx| cx.set_animations_enabled(true));
     tried.hear(game_picture());
     let waits = |launcher: &Launcher| launcher.game.as_ref().unwrap().waits();

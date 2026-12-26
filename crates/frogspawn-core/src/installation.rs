@@ -218,12 +218,15 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
 }
 
 pub fn save(store: &Store, installation: &Installation) -> Result<()> {
+    let (path, bytes) = written(store, installation)?;
+    write(&path, &bytes)
+}
+
+/// The file `installation` is kept in, and what goes in it.
+pub fn written(store: &Store, installation: &Installation) -> Result<(PathBuf, Vec<u8>)> {
     let bytes = serde_json::to_vec_pretty(installation)
         .map_err(|error| Error::Unknown(error.to_string()))?;
-    write(
-        &installation.folder(store).join("installation.json"),
-        &bytes,
-    )
+    Ok((installation.folder(store).join("installation.json"), bytes))
 }
 
 /// Puts it in the trash, its worlds and their backups with it. Where it's

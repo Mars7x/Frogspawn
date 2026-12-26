@@ -3,7 +3,7 @@
 
 use super::grow::{Looks, Within};
 use super::home::{bold_title, clock, day_of};
-use super::{HERO_RADIUS, Launcher, Open, Page, column, page_room};
+use super::{Launcher, Open, Page, column, page_room};
 use crate::blocks::{self, block};
 use crate::enlarged;
 use crate::holds::{Change, HeldServer, HeldWorld, View};
@@ -261,7 +261,7 @@ impl Launcher {
                 within: Within::Row,
             };
             let on = Some(Page::Installation(one.id.clone()));
-            let mark = self.places.opens(on, page.clone(), looks);
+            let place = self.places.opens(on, page.clone(), looks);
             let open = Self::act(cx, move |launcher, window, _| {
                 launcher.go(page.clone(), window);
             });
@@ -285,8 +285,8 @@ impl Launcher {
                 .w(px(64.))
                 .h(px(36.))
                 .flex_none()
-                .child(spot.picture(false, 28., space::S))
-                .child(mark);
+                .child(spot.picture(false, 28., space::S));
+            let shown = place.holds(shown);
             ActionRow::new(spot.name().to_owned())
                 .id(format!("row-{key}"))
                 .subtitle(words)
@@ -364,16 +364,20 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> NavigationPage {
         let (side, width) = page_room(room, 640.);
+        let phone = room < 550.;
         let same = self.same(style);
         let (of, shown) = (one.clone(), spot.clone());
-        let inside = Self::still(cx, "spot-still", same, move |launcher, style, _, cx| {
-            launcher.spot_inside(&of, &shown, width, style, cx)
-        });
+        let inside = Self::still(
+            cx,
+            "spot-still",
+            same,
+            move |launcher, style, window, cx| {
+                launcher.spot_inside(&of, &shown, phone, style, window, cx)
+            },
+        );
         let name = spot.name().to_owned();
-        NavigationPage::new(format!("spot-{}-{}", one.id, spot.key()), name.clone())
-            .header(self.back_header("spot-header", style, cx).title(
-                skaera::widgets::navigation::page_title("spot-title", name, style),
-            ))
+        NavigationPage::new(format!("spot-{}-{}", one.id, spot.key()), name)
+            .header(self.back_header("spot-header", style, cx))
             .background(style.main)
             .scroll(&self.spot_scroll.0)
             .content(column(
@@ -390,19 +394,12 @@ impl Launcher {
         &self,
         one: &Installation,
         spot: &Spot,
-        width: f32,
+        phone: bool,
         style: &Style,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // nothing-custom: block, its picture at the top of its page.
-        let shown = div()
-            .relative()
-            .w_full()
-            .h(px((width * 0.36).clamp(120., 220.)))
-            .rounded(px(HERO_RADIUS))
-            .overflow_hidden()
-            .child(spot.picture(true, 96., HERO_RADIUS))
-            .child(self.places.tops(spot.page(one)));
+        let shown = self.spot_hero(one, spot, false, phone, style, window, cx);
         // Which installation, where that isn't the page before.
         let of = (self.pages.len() < 2).then(|| {
             let page = Page::Installation(one.id.clone());

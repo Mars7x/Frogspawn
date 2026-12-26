@@ -78,6 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let desktop = skaera::widgets::Desktop::request();
     let store = Store::new(folder().ok_or("There’s no home folder to keep games in")?);
     let (asks, news) = work::start(store.clone());
+    let last = asks.clone();
     Application::new()
         .with_assets(Pictures)
         .run(move |cx: &mut App| {
@@ -99,5 +100,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cx.quit();
             }
         });
+    work::finish(&last);
     Ok(())
 }

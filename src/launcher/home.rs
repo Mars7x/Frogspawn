@@ -13,6 +13,7 @@ use frogspawn_core::mods::Added;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Swap};
+use skaera::widgets::navigation::PictureSpot;
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
 use skaera::widgets::press::whole_light;
 use skaera::widgets::style::{radius, space, text};
@@ -179,7 +180,7 @@ impl Launcher {
             None => first,
         };
         let top = match &last {
-            Some((one, spot)) => self.spot_hero(one, spot, phone, style, window, cx),
+            Some((one, spot)) => self.spot_hero(one, spot, true, phone, style, window, cx),
             None => self.hero(&first, true, phone, style, window, cx),
         };
         spots.truncate(4);
@@ -263,19 +264,27 @@ impl Launcher {
         self.spot_line(one, format!("{}, {}", one.name, spot.played(one)))
     }
 
-    /// The world or server last played, large.
-    fn spot_hero(
+    /// A world or a server large, with what plays it. It opens its page where
+    /// `opens`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spot_hero(
         &self,
         one: &Installation,
         spot: &Spot,
+        opens: bool,
         phone: bool,
         style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let words = self.spot_hero_line(one, spot);
-        let button = hero_button("play-spot").icon("play");
-        let action = self.play_spot("play-spot".to_owned(), button, one, spot, style, cx);
+        // The page and the one it slides over both have one.
+        let (id, play, land) = match opens {
+            true => ("hero-spot", "play-spot", "land"),
+            false => ("hero-its", "play-its", "land-its"),
+        };
+        let button = hero_button(play).icon("play");
+        let action = self.play_spot(play.to_owned(), button, one, spot, style, cx);
         let drawn = match spot {
             Spot::World(held) => held.drawn.clone(),
             Spot::Server(_) => None,
@@ -295,22 +304,22 @@ impl Launcher {
                 false => shown,
             }
         };
-        let name = format!("land-{}-{}", one.id, spot.key());
+        let name = format!("{land}-{}-{}", one.id, spot.key());
         let shown = Self::land(name, drawn, art, style, window, cx);
-        let looks = Looks {
-            size: 112.,
-            corners: HERO_RADIUS,
-            wide: !phone,
-            within: Within::Hero,
+        let page = spot.page(one);
+        let place = match opens {
+            true => self
+                .places
+                .opens(None, page.clone(), Looks::large(&page, phone)),
+            false => self.places.top_of(&page),
         };
-        let shown = shown.child(self.places.opens(None, spot.page(one), looks));
         self.hero_frame(
-            "hero-spot",
+            id,
             spot.name().to_owned(),
-            shown,
+            (shown, place),
             words,
             action,
-            Some(spot.page(one)),
+            opens.then_some(page),
             phone,
             window,
             cx,
@@ -491,7 +500,7 @@ impl Launcher {
     pub(super) fn hero_play(&self, name: &'static str, one: &Installation) -> Button {
         match self.stopped.contains_key(&one.id) {
             true => hero_button(name).label("Try again"),
-            false => hero_button(name).icon("play").label("Open Minecraft"),
+            false => hero_button(name).icon("play").label("Launch"),
         }
     }
 
@@ -535,23 +544,17 @@ impl Launcher {
         };
         let own = Page::Installation(one.id.clone());
         let shown = picture(one, true, HERO_RADIUS, blocks::LARGE);
-        let shown = match opens {
-            true => {
-                let looks = Looks {
-                    size: 0.,
-                    corners: HERO_RADIUS,
-                    wide: true,
-                    within: Within::Hero,
-                };
-                shown.child(self.places.opens(None, own.clone(), looks))
-            }
-            false => shown.child(self.places.tops(own.clone())),
+        let place = match opens {
+            true => self
+                .places
+                .opens(None, own.clone(), Looks::large(&own, phone)),
+            false => self.places.top_of(&own),
         };
         let page = opens.then_some(own);
         self.hero_frame(
             if opens { "hero-last" } else { "hero-this" },
             one.name.clone(),
-            shown,
+            (shown, place),
             self.hero_line(one),
             action,
             page,
@@ -561,14 +564,14 @@ impl Launcher {
         )
     }
 
-    /// A large picture with a name and a line on it, and what plays it. All
-    /// of it opens `page`.
+    /// A large picture, and the place it's in, with a name and a line on it,
+    /// and what plays it. All of it opens `page`.
     #[allow(clippy::too_many_arguments)]
     fn hero_frame(
         &self,
         id: &'static str,
         name: String,
-        shown: Div,
+        (shown, place): (Div, PictureSpot),
         line: AnyElement,
         action: AnyElement,
         page: Option<Page>,
@@ -579,17 +582,14 @@ impl Launcher {
         let level = if page.is_some() { 2 } else { 1 };
         let words = hero_words(level, name.clone(), line, phone);
         let light = cx.global::<Style>().picture_light();
-        let light = page.clone().map(|page| {
-            let spot = self.places.opening(None, page);
-            whole_light(id, light, HERO_RADIUS, spot)
-        });
+        let light = page
+            .is_some()
+            .then(|| whole_light(id, light, HERO_RADIUS, Some(place.clone())));
         let (lit, over) = light.unzip();
         // nothing-custom: block, a picture with a name on it.
-        div()
-            .id(id)
+        let all = div()
             .relative()
-            .w_full()
-            .h(px(Self::hero_tall(window)))
+            .size_full()
             .rounded(px(HERO_RADIUS))
             .child(shown)
             .child(hero_shade(HERO_RADIUS))
@@ -597,7 +597,12 @@ impl Launcher {
             .children(page.map(|page| self.opener("open-hero", name, page, HERO_RADIUS, cx)))
             .child(words)
             .child(hero_action(phone).block_mouse_except_scroll().child(action))
-            .children(over)
+            .children(over);
+        div()
+            .id(id)
+            .w_full()
+            .h(px(Self::hero_tall(window)))
+            .child(place.holds(all))
     }
 
     fn bar(&self, id: &'static str, fraction: f32, style: &Style) -> Div {
@@ -670,16 +675,25 @@ impl Launcher {
                     },
                 }),
         };
-        let retry = self.stopped.contains_key(&id).then(|| {
-            let name = format!("retry-{id}");
+        let stopped = self.stopped.contains_key(&id);
+        let action = (!self.getting.contains_key(&id)).then(|| {
+            let name = format!("launch-{id}");
             let id = id.clone();
+            let words = if stopped { "Try again" } else { "Launch" };
             let button = Button::new(name.clone())
-                .size(ButtonSize::Small)
-                .label("Try again");
+                .size(ButtonSize::Medium)
+                .label(words);
             let style = PictureCard::inside(style);
-            self.button(name, button, &style, cx, move |launcher, _, cx| {
-                launcher.get_ready(&id, cx);
-            })
+            self.button(
+                name,
+                button,
+                &style,
+                cx,
+                move |launcher, window, cx| match stopped {
+                    true => launcher.get_ready(&id, cx),
+                    false => launcher.play(&id, window, cx),
+                },
+            )
             .into_any_element()
         });
         self.card_frame(
@@ -687,7 +701,7 @@ impl Launcher {
             one.name.clone(),
             picture(one, false, 0., blocks::CARD),
             line,
-            retry,
+            action,
             Page::Installation(id.clone()),
             width,
             phone.then_some(SMALL),
@@ -718,7 +732,8 @@ impl Launcher {
             wide: false,
             within: Within::Card,
         };
-        let picture = picture.child(self.places.opens(None, page.clone(), looks));
+        let place = self.places.opens(None, page.clone(), looks);
+        let picture = place.holds(picture);
         let open = Self::act(cx, move |launcher, window, _| {
             launcher.go(page.clone(), window);
         });

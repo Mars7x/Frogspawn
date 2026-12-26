@@ -23,7 +23,7 @@ use frogspawn_core::prepare::{manifest, prepare};
 use frogspawn_core::signin::{self, Door, Member, Refused};
 use frogspawn_core::skins::{self, Kind};
 use frogspawn_core::storage::{self, Storage};
-use frogspawn_core::store::Store;
+use frogspawn_core::store::{Store, write};
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
@@ -45,6 +45,11 @@ pub enum Wanted {
 /// What the window asks for.
 #[allow(clippy::large_enum_variant)] // One at a time, and rarely.
 pub enum Ask {
+    /// This, kept in that file before anything asked after it. Waiting for the
+    /// disk takes seconds where it's busy, so the window never does.
+    Keep(PathBuf, Vec<u8>),
+    /// To be told once all that was to be kept is.
+    Kept(std::sync::mpsc::Sender<()>),
     Versions,
     /// All an installation needs, downloaded.
     GetReady(Installation, Arc<Progress>),
@@ -165,6 +170,8 @@ pub enum News {
     SignIn(Arc<Progress>, Step),
     /// Microsoft wants them to sign in again before they play.
     SignedOut,
+    /// A change couldn't be kept, and why.
+    NotKept(String),
     /// One couldn't be deleted, and why.
     NotDeleted(Installation, String),
 }
@@ -174,12 +181,38 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
     away("work", move || {
-        while let Ok(ask) = asked.recv_blocking() {
-            let (store, tell) = (store.clone(), tell.clone());
-            away("task", move || answer(&store, ask, &tell));
+        let mut next = None;
+        while let Some(ask) = next.take().or_else(|| asked.recv_blocking().ok()) {
+            match ask {
+                Ask::Keep(path, bytes) => {
+                    next = asked.try_recv().ok();
+                    // Changed again already: only the last is written.
+                    if matches!(&next, Some(Ask::Keep(to, _)) if *to == path) {
+                        continue;
+                    }
+                    if let Err(error) = write(&path, &bytes) {
+                        let _ = tell.try_send(News::NotKept(error.to_string()));
+                    }
+                }
+                Ask::Kept(done) => {
+                    let _ = done.send(());
+                }
+                ask => {
+                    let (store, tell) = (store.clone(), tell.clone());
+                    away("task", move || answer(&store, ask, &tell));
+                }
+            }
         }
     });
     (ask, news)
+}
+
+/// Waits till all that was to be kept is, before the app goes.
+pub fn finish(asks: &Sender<Ask>) {
+    let (done, kept) = std::sync::mpsc::channel();
+    if asks.try_send(Ask::Kept(done)).is_ok() {
+        let _ = kept.recv();
+    }
 }
 
 fn away(name: &str, work: impl FnOnce() + Send + 'static) {
@@ -193,6 +226,8 @@ fn away(name: &str, work: impl FnOnce() + Send + 'static) {
 
 fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
     let news = match ask {
+        // In order, before this.
+        Ask::Keep(..) | Ask::Kept(_) => return,
         Ask::Versions => News::Versions(
             manifest(&Fetcher::default(), store)
                 .map(|list| list.offered().map(|version| version.id.clone()).collect())
@@ -572,4 +607,30 @@ fn game(
         uses,
         progress,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window goes on at once, and what was last to be kept is there by the
+    /// time the app goes, or anything asked after it begins.
+    #[test]
+    fn what_was_last_kept_is_there_at_the_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let (asks, news) = start(Store::new(folder.path()));
+        let (one, other) = (folder.path().join("one"), folder.path().join("other"));
+        for at in 0..100u8 {
+            asks.try_send(Ask::Keep(one.clone(), vec![at])).unwrap();
+        }
+        asks.try_send(Ask::Keep(other.clone(), vec![7])).unwrap();
+        finish(&asks);
+        assert_eq!(std::fs::read(&one).unwrap(), [99]);
+        assert_eq!(std::fs::read(&other).unwrap(), [7]);
+        // A folder is where the file should go.
+        asks.try_send(Ask::Keep(folder.path().to_owned(), vec![1]))
+            .unwrap();
+        finish(&asks);
+        assert!(matches!(news.try_recv(), Ok(News::NotKept(_))));
+    }
 }
