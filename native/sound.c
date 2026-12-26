@@ -36,6 +36,8 @@ struct sound {
     /* How far the other end is, and all it's done since this was prepared. */
     uint32_t seen;
     uint64_t gone;
+    /* Where what's heard began then, in the shared memory's count. */
+    uint32_t origin;
     snd_pcm_uframes_t boundary, wakes;
 };
 
@@ -144,7 +146,7 @@ static int sound_prepare(snd_pcm_ioplug_t *io)
     sound->shared->running = 0;
     if (hears(sound)) {
         sound->seen = sound->shared->written;
-        sound->shared->read = sound->seen;
+        sound->shared->read = sound->origin = sound->seen;
     } else {
         sound->seen = sound->shared->written;
         sound->shared->base = sound->seen;
@@ -168,6 +170,13 @@ static int sound_stop(snd_pcm_ioplug_t *io)
     return 0;
 }
 
+/* How much of what was heard has been taken. ALSA can be given the same part
+   more than once before it's done with it, so only ALSA knows. */
+static uint32_t taken(struct sound *sound)
+{
+    return sound->shared->read = sound->origin + (uint32_t)sound->io.appl_ptr;
+}
+
 /* How far the other end has come since this was prepared. */
 static uint64_t gone(struct sound *sound)
 {
@@ -189,7 +198,7 @@ static snd_pcm_sframes_t sound_pointer(snd_pcm_ioplug_t *io)
     if (poll(&line, 1, 0) > 0) return -ENODEV;
     uint64_t at = gone(sound);
     /* More was heard than there's room for. */
-    if (hears(sound) && sound->shared->written - sound->shared->read > io->buffer_size)
+    if (hears(sound) && sound->shared->written - taken(sound) > io->buffer_size)
         return -EPIPE;
     return at % sound->boundary;
 }
@@ -199,8 +208,7 @@ static snd_pcm_sframes_t sound_transfer(snd_pcm_ioplug_t *io, const snd_pcm_chan
 {
     struct sound *sound = io->private_data;
     char *theirs = (char *)areas->addr + (areas->first + areas->step * offset) / 8;
-    _Atomic uint32_t *mine = hears(sound) ? &sound->shared->read : &sound->shared->written;
-    uint32_t from = *mine;
+    uint32_t from = hears(sound) ? taken(sound) : sound->shared->written;
     for (snd_pcm_uframes_t done = 0; done < size;) {
         uint32_t start = (from + done) & (sound->frames - 1);
         snd_pcm_uframes_t part = size - done;
@@ -212,7 +220,7 @@ static snd_pcm_sframes_t sound_transfer(snd_pcm_ioplug_t *io, const snd_pcm_chan
             memcpy(ours, theirs + done * sound->stride, part * sound->stride);
         done += part;
     }
-    *mine = from + size;
+    if (!hears(sound)) sound->shared->written = from + size;
     return size;
 }
 
@@ -226,7 +234,7 @@ static int sound_poll_revents(snd_pcm_ioplug_t *io, struct pollfd *files, unsign
     if (read(sound->bell, &rung, sizeof rung) < 0 && errno != EAGAIN) return -errno;
     snd_pcm_sframes_t ready;
     if (hears(sound))
-        ready = (int32_t)(sound->shared->written - sound->shared->read);
+        ready = (int32_t)(sound->shared->written - taken(sound));
     else {
         gone(sound);
         ready = io->buffer_size - (int32_t)(sound->shared->written - sound->seen);
@@ -291,7 +299,7 @@ SND_PCM_PLUGIN_DEFINE_FUNC(frogspawn)
         (result = snd_pcm_ioplug_set_param_minmax(io, SND_PCM_IOPLUG_HW_CHANNELS, 1, 8)) < 0 ||
         (result = snd_pcm_ioplug_set_param_minmax(io, SND_PCM_IOPLUG_HW_RATE, 4000, 384000)) < 0 ||
         (result = snd_pcm_ioplug_set_param_minmax(io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, 64, 1 << 18)) < 0 ||
-        (result = snd_pcm_ioplug_set_param_minmax(io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 256, 1 << 19)) < 0 ||
+        (result = snd_pcm_ioplug_set_param_minmax(io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 512, 1 << 19)) < 0 ||
         (result = snd_pcm_ioplug_set_param_minmax(io, SND_PCM_IOPLUG_HW_PERIODS, 2, 1024)) < 0) {
         snd_pcm_ioplug_delete(io);
         return result;

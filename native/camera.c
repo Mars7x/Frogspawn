@@ -45,6 +45,8 @@ _Static_assert(offsetof(struct shared, running) == 512, "as in frames.rs");
 struct camera {
     /* Its file, or 0. Nothing here is ever the first one a program has. */
     _Atomic int file;
+    /* Whose it is. A program that's being started has it too for a moment. */
+    pid_t owner;
     int line, memory, waits;
     uint32_t width, height, rate, count;
     struct shared *shared;
@@ -82,7 +84,7 @@ static int camera_open(int flags)
     if (file > 0) {
         *camera = (struct camera){
             .line = -1, .memory = -1, .waits = !(flags & O_NONBLOCK),
-            .width = 640, .height = 480, .rate = 30,
+            .width = 640, .height = 480, .rate = 30, .owner = getpid(),
         };
         camera->file = file;
         open_ones++;
@@ -401,9 +403,12 @@ int __open64_2(const char *path, int flags) { return opens(AT_FDCWD, path, flags
 
 int close(int file)
 {
-    if (find(file)) {
+    struct camera *camera = find(file);
+    /* Closing its own copy of the file is all another process does: this
+       memory may still be ours. */
+    if (camera && camera->owner == getpid()) {
         pthread_mutex_lock(&lock);
-        struct camera *camera = find(file);
+        camera = find(file);
         if (camera) {
             hang_up(camera);
             camera->file = 0;
@@ -431,18 +436,16 @@ int ioctl(int file, unsigned long what, ...)
 
 void *mmap(void *at, size_t size, int may, int flags, int file, off_t from)
 {
+    if (!find(file)) return (void *)syscall(SYS_mmap, at, size, may, flags, file, from);
+    pthread_mutex_lock(&lock);
     struct camera *camera = find(file);
-    if (camera) {
-        /* Past the numbers, and no further than its pictures. */
-        uint64_t all = (uint64_t)page(bytes(camera)) * camera->count;
-        if (from < 0 || !camera->count || (uint64_t)from + size > all) {
-            errno = EINVAL;
-            return MAP_FAILED;
-        }
-        file = camera->memory;
-        from += PICTURES;
-    }
-    return (void *)syscall(SYS_mmap, at, size, may, flags, file, from);
+    /* Past the numbers, and no further than its pictures. */
+    uint64_t all = camera ? (uint64_t)page(bytes(camera)) * camera->count : 0;
+    void *result = MAP_FAILED;
+    if (from < 0 || size > all || (uint64_t)from > all - size) errno = EINVAL;
+    else result = (void *)syscall(SYS_mmap, at, size, may, flags, camera->memory, from + PICTURES);
+    pthread_mutex_unlock(&lock);
+    return result;
 }
 void *mmap64(void *at, size_t size, int may, int flags, int file, off_t from)
 {
