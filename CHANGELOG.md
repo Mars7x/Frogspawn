@@ -4,7 +4,7 @@ What changed in Frogspawn, newest first.
 
 ## Unreleased
 
-- Make installations of any version of Minecraft, and play them.
+- Make installations of any version of Minecraft, and play them, back to the first of 2009.
 - Go straight into a world or a server, from Minecraft 1.20 on.
 - Worlds are backed up after you play and before a change that could harm them. Move one to
   another installation, or save it as a file.
@@ -32,7 +32,7 @@ What changed in Frogspawn, newest first.
 - Downloads, in the header while there are any: how far each has got, stop one, or try it
   again.
 - Settings: light or dark, full screen, backups, a speed limit, and what takes up space.
-- Keys set in one installation are set in the others too.
+- Keys set in one installation are set in the others too, old and new.
 - When Minecraft stops by itself, Frogspawn says what most likely caused it and offers to
   turn that mod off, go back, or give it more memory.
 - Frogspawn says so when Minecraft has frozen.

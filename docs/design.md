@@ -120,7 +120,13 @@ fit (`nFit`). The one window is kept when a game closes and opens its own, as ma
 full screen.
 
 Versions before 1.6 also want one of AWT's windows round theirs, and AWT needs X11
-too. `native/lwjgl2/frogspawn` has an AWT whose windows are never seen.
+too. `native/lwjgl2/frogspawn` has an AWT whose windows are never seen. They're closed by
+closing that window, or their applet: they don't look at LWJGL's.
+
+Versions before alpha look around by hiding the pointer behind an empty one and putting it
+back in the middle each time (`frogspawn.pointer`). Classic saves its level where a window
+of Java's says, and only once a page that's long gone has answered: it's told there are no
+levels there, and has one place for its own, `level.mine` (`frogspawn.fixed`).
 
 The Java classes are kept compiled, in `lwjgl2.jar`, so that building Frogspawn takes
 no Java. After changing one, run `native/lwjgl2/build.sh`.
