@@ -159,6 +159,7 @@ impl Game {
     }
 
     /// What it's told apart by.
+    #[cfg(test)]
     pub fn told_by(&self) -> Arc<Progress> {
         self.progress.clone()
     }
@@ -350,9 +351,13 @@ impl Launcher {
     }
 
     pub(super) fn wants(&mut self, sense: Sense) {
-        if self.game.is_some() {
-            self.waiting.push_back(Open::Uses(sense));
-        }
+        self.waiting.push_back(Open::Uses(sense));
+    }
+
+    /// Whether the game that's open is the one `which` was made for.
+    pub(super) fn is_open(&self, which: &Arc<Progress>) -> bool {
+        let game = self.game.as_ref();
+        game.is_some_and(|game| Arc::ptr_eq(&game.progress, which))
     }
 
     /// Whether something is still being done that mustn't be left halfway.
@@ -450,7 +455,7 @@ impl Launcher {
     pub(super) fn next_picture(&self, news: News, window: &mut Window) -> Option<News> {
         let shown = self.game.as_ref().and_then(|game| game.picture.as_ref());
         match (news, shown) {
-            (News::Game(Event::Picture(picture)), Some(shown)) => {
+            (News::Game(which, Event::Picture(picture)), Some(shown)) if self.is_open(&which) => {
                 shown.replace(picture);
                 window.live_on();
                 None

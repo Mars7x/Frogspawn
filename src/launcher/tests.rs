@@ -76,6 +76,18 @@ impl Tried<'_> {
         self.window.run_until_parked();
     }
 
+    /// The game that's open says `event`.
+    fn says(&mut self, event: Event) {
+        let game = self.has(|launcher| launcher.game.as_ref().map(game::Game::told_by));
+        self.hear(News::Game(game.unwrap(), event));
+    }
+
+    /// It wants to use something.
+    fn wants(&mut self, sense: Sense) {
+        let game = self.has(|launcher| launcher.game.as_ref().map(game::Game::told_by));
+        self.hear(News::Wants(game.unwrap(), sense));
+    }
+
     /// The game that's open ends.
     fn ended(&mut self, how: Result<bool, String>) {
         let game = self.has(|launcher| launcher.game.as_ref().map(game::Game::told_by));
@@ -662,7 +674,7 @@ fn a_game_that_shows_nothing_is_looked_into(cx: &mut TestAppContext) {
     for (comes, looked) in [(false, true), (true, false)] {
         tried.choose("Launch");
         if comes {
-            tried.hear(game_picture());
+            tried.says(game_picture());
         }
         std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
         tried.ended(Ok(true));
@@ -901,27 +913,25 @@ fn a_game_holds_the_pointer_to_look_around(cx: &mut TestAppContext) {
         launcher.update(cx, |launcher, cx| launcher.play(&id, window, cx));
     });
     tried.window.run_until_parked();
-    let looks = |locked| {
-        News::Game(Event::Pointer {
-            hidden: locked,
-            locked,
-        })
+    let looks = |locked| Event::Pointer {
+        hidden: locked,
+        locked,
     };
     // Not before there's anything to look at.
-    tried.hear(looks(true));
+    tried.says(looks(true));
     assert!(!tried.window.pointer_lock().0);
-    tried.hear(game_picture());
+    tried.says(game_picture());
     assert!(tried.window.pointer_lock().0 && tried.window.keeps_screen_on());
-    tried.hear(looks(false));
+    tried.says(looks(false));
     assert!(!tried.window.pointer_lock().0);
-    tried.hear(looks(true));
+    tried.says(looks(true));
     assert!(tried.window.pointer_lock().0);
     tried.ended(Ok(true));
     assert!(!tried.window.pointer_lock().0 && !tried.window.keeps_screen_on());
 }
 
 /// A picture of the game's.
-fn game_picture() -> News {
+fn game_picture() -> Event {
     let fd: std::os::fd::OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
     let buffer = Buffer {
         fd: Arc::new(fd),
@@ -933,7 +943,23 @@ fn game_picture() -> News {
         modifier: 0,
         opaque: true,
     };
-    News::Game(Event::Picture(Picture { number: 1, buffer }))
+    Event::Picture(Picture { number: 1, buffer })
+}
+
+/// What a game that's over still had to say isn't the next one's.
+#[skaera::test]
+fn late_news_isnt_the_next_games(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Launch");
+    let before = Arc::new(Progress::default());
+    tried.hear(News::Game(before.clone(), game_picture()));
+    tried.hear(News::Wants(before.clone(), Sense::Camera));
+    assert!(tried.has(|launcher| launcher.waiting.is_empty() && launcher.all[0].played.is_none()));
+    assert!(tried.has(|launcher| launcher.open.is_none()));
+    tried.says(game_picture());
+    assert!(tried.has(|launcher| launcher.all[0].played.is_some()));
 }
 
 #[skaera::test]
@@ -942,7 +968,7 @@ fn cancel_leaves_the_game_open(cx: &mut TestAppContext) {
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
     tried.choose("Launch");
-    tried.hear(game_picture());
+    tried.says(game_picture());
     let launcher = tried.launcher.clone();
     tried
         .window
@@ -960,7 +986,7 @@ fn a_game_closes_as_its_left(cx: &mut TestAppContext) {
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
     tried.choose("Launch");
-    tried.hear(game_picture());
+    tried.says(game_picture());
     let launcher = tried.launcher.clone();
     tried
         .window
@@ -1028,7 +1054,7 @@ fn what_was_played_stays_at_the_top_as_it_closes(cx: &mut TestAppContext) {
     // The world's picture is behind the bar meanwhile, over all there is.
     let behind = tried.window.debug_bounds("starting-picture").unwrap();
     assert_eq!(behind.size, size(px(1100.), px(800.)));
-    tried.hear(game_picture());
+    tried.says(game_picture());
     let played = Some((id, place));
     assert_eq!(top(&mut tried), played);
     tried.ended(Ok(true));
@@ -1070,7 +1096,7 @@ fn the_bar_ends_before_the_game_shows(cx: &mut TestAppContext) {
     tried.hear(News::Ready(id, Ok(())));
     tried.choose("Launch");
     tried.window.update(|_, cx| cx.set_animations_enabled(true));
-    tried.hear(game_picture());
+    tried.says(game_picture());
     let waits = |launcher: &Launcher| launcher.game.as_ref().unwrap().waits();
     assert!(tried.has(waits));
     tried.window.update(|window, cx| {
@@ -1382,11 +1408,11 @@ fn the_microphone_and_the_camera_are_asked_for(cx: &mut TestAppContext) {
         _ => None,
     });
     let may = may.expect("it wasn’t played");
-    tried.hear(News::Wants(Sense::Microphone));
+    tried.wants(Sense::Microphone);
     // Keys meant for the game don't let it.
     tried.press("enter");
     assert!(tried.has(|launcher| launcher.open.is_none() && !launcher.all[0].hears));
-    tried.hear(News::Wants(Sense::Microphone));
+    tried.wants(Sense::Microphone);
     // It's asked again once they've said they'll stay.
     tried.launcher.update(tried.window, |launcher, cx| {
         assert!(!launcher.may_close(cx));
@@ -1398,7 +1424,7 @@ fn the_microphone_and_the_camera_are_asked_for(cx: &mut TestAppContext) {
     tried.choose("Allow");
     assert!(may.have(Sense::Microphone) && !may.have(Sense::Camera));
     assert!(tried.has(|launcher| launcher.all[0].hears && !launcher.all[0].sees));
-    tried.hear(News::Wants(Sense::Camera));
+    tried.wants(Sense::Camera);
     tried.choose("Allow");
     assert!(may.have(Sense::Camera) && tried.has(|launcher| launcher.all[0].sees));
 }
@@ -1712,7 +1738,7 @@ fn the_keyboard_is_the_games(cx: &mut TestAppContext) {
     tried.press("ctrl-n");
     assert!(tried.has(|launcher| launcher.open.is_none()));
     assert!(tried.offers("Cancel"));
-    tried.hear(game_picture());
+    tried.says(game_picture());
     let launcher = tried.launcher.clone();
     assert!(tried.window.update(|window, cx| {
         let game = launcher.read(cx).game.as_ref().unwrap();
@@ -1727,7 +1753,7 @@ fn a_game_that_never_closes_can_be_stopped(cx: &mut TestAppContext) {
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
     tried.choose("Launch");
-    tried.hear(game_picture());
+    tried.says(game_picture());
     let launcher = tried.launcher.clone();
     tried
         .window

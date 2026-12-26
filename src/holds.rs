@@ -41,7 +41,7 @@ pub struct Drawn {
 pub const WIDE: (usize, usize) = (1040, 316);
 pub const CARD: (usize, usize) = (288, 162);
 /// Another number has every world drawn anew: for when the drawing changes.
-const DRAWING: u32 = 1;
+const DRAWING: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldWorld {
@@ -317,7 +317,7 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
     };
     let worlds = worlds::list(store, one).into_iter().map(|world| HeldWorld {
         drawn: worlds::home(store, one, &world.folder)
-            .and_then(|home| draw(&home, &world, &views))
+            .and_then(|home| draw(&one.game_folder(store), &home, &world, &views))
             .inspect_err(|error| log::warn!("A world isn’t drawn: {error}"))
             .unwrap_or_default(),
         numbers: Box::new(numbers::read(store, one, &world)),
@@ -346,7 +346,7 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
 }
 
 /// Draws the world in `home`, once for each time it's played.
-fn draw(home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
+fn draw(game: &Path, home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
     let mut hasher = DefaultHasher::new();
     world.folder.hash(&mut hasher);
     let whose = format!("world-{:016x}-", hasher.finish());
@@ -358,7 +358,11 @@ fn draw(home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
     if drawn.wide.exists() && drawn.card.exists() {
         return Ok(Some(drawn));
     }
-    let Some(scene) = near::read(home)? else {
+    let ahead = jiff::Timestamp::from_second(i64::try_from(world.played).unwrap_or(0));
+    let ahead = ahead.map_or(0, |then| {
+        jiff::tz::TimeZone::system().to_offset(then).seconds()
+    });
+    let Some(scene) = near::read(game, home, ahead.into())? else {
         return Ok(None);
     };
     // Those from when it was played before.
@@ -496,7 +500,7 @@ mod tests {
         assert_eq!(world.drawn, None);
         let home = worlds::home(&store, &one, &world.world.folder).unwrap();
         std::fs::write(home.join("level.dat"), b"no").unwrap();
-        assert!(draw(&home, &world.world, folder.path()).is_err());
+        assert!(draw(folder.path(), &home, &world.world, folder.path()).is_err());
     }
 
     #[test]

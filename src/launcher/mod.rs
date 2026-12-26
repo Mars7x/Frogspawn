@@ -738,13 +738,16 @@ impl Launcher {
             News::Sent(Err(why)) => self.fail("It couldn’t be opened", why, cx),
             News::Crash(id, crash) => self.explain(&id, crash, window, cx),
             News::Storage(kept, free) => self.kept = Some((kept, free)),
-            News::Opened(stage) => self.opened(stage, window),
-            News::Wants(sense) => self.wants(sense),
-            News::Game(event) => self.game_says(event, window, cx),
+            News::Opened(which, stage) if self.is_open(&which) => self.opened(stage, window),
+            News::Wants(which, sense) if self.is_open(&which) => self.wants(sense),
+            News::Game(which, event) if self.is_open(&which) => {
+                self.game_says(event, window, cx);
+            }
+            // Of a game that's over: another may be open by now.
+            News::Opened(..) | News::Wants(..) | News::Game(..) => {}
             News::Ended(which, ended) => {
                 // One that was cancelled before it began is gone already.
-                let game = self.game.as_ref();
-                if game.is_some_and(|game| Arc::ptr_eq(&game.told_by(), &which)) {
+                if self.is_open(&which) {
                     self.ended(ended, window, cx);
                 }
             }

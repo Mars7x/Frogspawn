@@ -8,7 +8,9 @@ use rustix::io::Errno;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 /// A place in a folder that's held open: whatever is done to the folders over
 /// it since, it's still the one that was looked at.
@@ -87,6 +89,38 @@ pub fn there(root: &Path, path: &Path) -> Result<Place> {
 /// The same, to put something at: the folders over it are made.
 pub fn to_be(root: &Path, path: &Path) -> Result<Place> {
     place(root, path, true)
+}
+
+/// Holds the folder `path` in `root` open. Its path leads to that one folder,
+/// whatever is put in its place since.
+pub fn hold(root: &Path, path: &Path) -> Result<Place> {
+    let folder = folder(root, within(root, path)?, false)?;
+    Ok(Place {
+        path: Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string()),
+        _folder: folder,
+    })
+}
+
+/// Whether `path` in `root` is a folder, and no link to one.
+pub fn is_folder(root: &Path, path: &Path) -> bool {
+    within(root, path).is_ok_and(|inner| folder(root, inner, false).is_ok())
+}
+
+/// The files right in the folder `path` in `root`, and when each was changed.
+pub fn files(root: &Path, path: &Path) -> Result<Vec<(PathBuf, SystemTime)>> {
+    let top = folder(root, within(root, path)?, false)?;
+    let mut files = Vec::new();
+    for entry in Dir::read_from(&top).map_err(std::io::Error::from)? {
+        let entry = entry.map_err(std::io::Error::from)?;
+        let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
+        // Links are none, and it may be gone since.
+        if let Ok(file) = open_in(&top, name.as_ref())
+            && let Ok(about) = file.metadata()
+        {
+            files.push((path.join(name), about.modified()?));
+        }
+    }
+    Ok(files)
 }
 
 /// Opens a file that is one: no link, folder or pipe.
@@ -187,9 +221,7 @@ fn walk_in(
         let entry = entry.map_err(std::io::Error::from)?;
         let name = entry.file_name().to_bytes();
         if name != b"." && name != b".." {
-            names.push(std::ffi::OsString::from(
-                <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name),
-            ));
+            names.push(std::ffi::OsStr::from_bytes(name).to_owned());
         }
     }
     names.sort();

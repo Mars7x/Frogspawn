@@ -46,8 +46,11 @@ const MOST_MOBS: usize = 2000;
 
 /// The scene round whoever played last in the world kept in `home` or, with
 /// nobody there yet, where players start. Nothing where there's no land yet,
-/// or it's in a form this doesn't know.
-pub fn read(home: &Path) -> Result<Option<Scene>> {
+/// or it's in a form this doesn't know. The world is somewhere in `game`, and
+/// the clock where it was played is `ahead` seconds before the world's own.
+pub fn read(game: &Path, home: &Path, ahead: i64) -> Result<Option<Scene>> {
+    let held = crate::guard::hold(game, home)?;
+    let home = held.as_ref();
     let level = unzipped(home, &home.join("level.dat"))?;
     let level = level.get("Data").unwrap_or(&level);
     let player = last_player(home);
@@ -55,15 +58,23 @@ pub fn read(home: &Path) -> Result<Option<Scene>> {
     let Some(at) = player.and_then(Spot::of).or_else(|| Spot::start(level)) else {
         return Ok(None);
     };
-    look(home, level, player, &at)
+    look(home, level, player, &at, ahead)
 }
-fn look(home: &Path, level: &Value, player: Option<&Value>, at: &Spot) -> Result<Option<Scene>> {
+fn look(
+    home: &Path,
+    level: &Value,
+    player: Option<&Value>,
+    at: &Spot,
+    ahead: i64,
+) -> Result<Option<Scene>> {
     let mut world = World {
         home: home.to_owned(),
         folder: region(home, &at.dimension),
         files: HashMap::new(),
     };
-    let [x, y, z] = at.place;
+    // No world goes further than this.
+    let place = at.place.map(|at| at.clamp(-30_000_000, 30_000_000));
+    let [x, y, z] = place;
     let (part_x, part_z) = (x.div_euclid(PART), z.div_euclid(PART));
     let mut parts = BTreeMap::new();
     for down in -PARTS..=PARTS {
@@ -87,13 +98,14 @@ fn look(home: &Path, level: &Value, player: Option<&Value>, at: &Spot) -> Result
     };
     let nether = at.dimension.ends_with("the_nether");
     let end = at.dimension.ends_with("the_end");
+    let open = at.dimension.ends_with("overworld");
     let under = !nether && !end && y < ground.saturating_sub(UNDER);
     let place_at = |part: &Part, x: i32, z: i32| {
         let level = match under || nether {
             true => y,
             false => part.ground(x, z)?,
         };
-        let place = Place::of(plain(part.biome(x, level, z)?));
+        let place = Place::among(plain(part.biome(x, level, z)?), open);
         match (under, place.is_under()) {
             (true, false) => Some(Place::Caves),
             // Caves come up to the open here and there, and are no land.
@@ -124,10 +136,10 @@ fn look(home: &Path, level: &Value, player: Option<&Value>, at: &Spot) -> Result
     let lava = nether && y < 48;
     let mut scene = around(own_place, &round);
     scene.water |= lava;
-    scene.things = things(&mut world, &parts, at.place, ground, under, &scene);
+    scene.things = things(&mut world, &parts, place, ground, under, &scene);
     let sleeps = player
         .and_then(Spot::home)
-        .is_some_and(|home| home.dimension == at.dimension && home.far_from(at.place) <= BESIDE);
+        .is_some_and(|home| home.dimension == at.dimension && home.far_from(place) <= BESIDE);
     let village = |(thing, _): &(Thing, Place)| matches!(thing, Thing::Village(_));
     if sleeps
         && scene.here.realm() == Realm::Open
@@ -156,11 +168,15 @@ fn look(home: &Path, level: &Value, player: Option<&Value>, at: &Spot) -> Result
     let hardcore = |from: &Value| from.get("hardcore")?.number();
     let hard = level.get("difficulty_settings").and_then(hardcore);
     scene.hardcore = hard.or_else(|| hardcore(level)).is_some_and(|it| it != 0);
-    let found = mobs(&world, &parts, at.place, player, under);
+    let found = mobs(&world, &parts, place, player, under);
     scene.mobs = found.into_iter().map(|(_, mob)| mob).collect();
     // As of when it was last played, so its picture stays as it is.
     let played = level.get("LastPlayed").and_then(Value::number);
-    scene.feast = feast(played.unwrap_or(0));
+    scene.feast = feast(
+        played
+            .unwrap_or(0)
+            .saturating_add(ahead.saturating_mul(1000)),
+    );
     let clock = clock(home, level);
     scene.day = u32::try_from(clock.div_euclid(24000)).unwrap_or(0);
     scene.hour = clock.rem_euclid(24000) as f32;
@@ -324,7 +340,11 @@ fn things(
         let part = parts.get(&key).or(more.get(&key).and_then(Option::as_ref));
         let there = part.and_then(|part| part.ground(middle[0], middle[1]));
         let stands = part.zip(there).and_then(|(part, ground)| {
-            Some(Place::of(plain(part.biome(middle[0], ground, middle[1])?)))
+            let biome = part.biome(middle[0], ground, middle[1])?;
+            Some(Place::among(
+                plain(biome),
+                scene.here.realm() == Realm::Open,
+            ))
         });
         // It stands on land that's in the picture, or it's not in it either.
         let on = match stands {
@@ -348,7 +368,7 @@ fn things(
             far <= CLOSE_UNDER && level && lies_under(thing)
         } else {
             let top = there.unwrap_or(ground);
-            let out = one.most[1] >= top - 1 || scene.here.realm() != Realm::Open;
+            let out = one.most[1] >= top.saturating_sub(1) || scene.here.realm() != Realm::Open;
             far <= if is_large(thing) { CLOSE_LARGE } else { CLOSE }
                 && match thing {
                     Thing::Stronghold | Thing::TrialChambers | Thing::AncientCity => false,
@@ -780,11 +800,9 @@ impl Spot {
 fn last_player(home: &Path) -> Option<Value> {
     let mut last: Option<(SystemTime, PathBuf)> = None;
     for folder in ["players/data", "playerdata"] {
-        let files = std::fs::read_dir(home.join(folder));
-        for file in files.into_iter().flatten().flatten() {
-            let path = file.path();
+        let files = crate::guard::files(home, &home.join(folder));
+        for (path, changed) in files.into_iter().flatten() {
             if path.extension().is_some_and(|end| end == "dat")
-                && let Ok(changed) = file.metadata().and_then(|it| it.modified())
                 && last.as_ref().is_none_or(|(before, _)| changed > *before)
             {
                 last = Some((changed, path));
@@ -856,7 +874,7 @@ fn region(home: &Path, dimension: &str) -> PathBuf {
             .any(|part| part.is_empty() || part.starts_with('.'))
     };
     let new = home.join("dimensions").join(from).join(name).join("region");
-    if safe(from) && safe(name) && new.is_dir() {
+    if safe(from) && safe(name) && crate::guard::is_folder(home, &new) {
         return new;
     }
     match name {
@@ -983,7 +1001,8 @@ fn structures(part: &Value) -> Option<&Value> {
 
 /// What a structure is called now, by what it was called before 1.18.
 fn old_structure(name: &str) -> String {
-    let name = name.to_lowercase();
+    // Cut like the rest: all of it's kept, for many parts at once.
+    let name = name.chars().take(128).collect::<String>().to_lowercase();
     match name.as_str() {
         "endcity" => "end_city".to_owned(),
         "ocean_ruin" => "ocean_ruin_cold".to_owned(),
@@ -1120,8 +1139,11 @@ impl Part {
         // The lower of the two is the ground: one counts leaves, the other
         // water.
         let maps = value.get("Heightmaps");
+        let made = sections.iter().take(256);
+        let tall = made.filter(|section| section.get("block_states").is_some());
+        let tall = tall.count() as u32 * PART as u32;
         let heights = |name: &str| match maps.and_then(|maps| maps.get(name)) {
-            Some(Value::Longs(data)) => Some(heights(data)),
+            Some(Value::Longs(data)) => Some(heights(data, tall)),
             _ => None,
         };
         let floor = heights("OCEAN_FLOOR");
@@ -1159,7 +1181,7 @@ impl Part {
             .into_iter()
             .find_map(|name| maps?.get(name));
         let ground = match (new, level.get("HeightMap")) {
-            (Some(Value::Longs(data)), _) => heights(data),
+            (Some(Value::Longs(data)), _) => heights(data, 0),
             (_, Some(Value::Ints(all))) => all.iter().copied().take(256).collect(),
             _ => return None,
         };
@@ -1195,7 +1217,7 @@ impl Part {
     fn ground(&self, x: i32, z: i32) -> Option<i32> {
         let at = z.rem_euclid(PART) * PART + x.rem_euclid(PART);
         let up = self.ground.get(at as usize)?;
-        Some(self.bottom.saturating_add(up - 1))
+        Some(self.bottom.saturating_add(up.saturating_sub(1)))
     }
 
     fn biome(&self, x: i32, y: i32, z: i32) -> Option<&str> {
@@ -1232,8 +1254,9 @@ impl Part {
 }
 
 /// How high each of a part's 256 columns goes, from numbers of nine bits, or
-/// more in a world made taller.
-fn heights(data: &[i64]) -> Vec<i32> {
+/// more in a world made taller: `tall` is how many blocks that has, if it's
+/// known.
+fn heights(data: &[i64], tall: u32) -> Vec<i32> {
     // Before 1.16 one could start in one number and end in the next.
     if data.len() == 36 {
         let one = |at: usize| {
@@ -1249,12 +1272,20 @@ fn heights(data: &[i64]) -> Vec<i32> {
     let bits = (4..=16)
         .find(|bits| 256usize.div_ceil(64 / bits) >= data.len())
         .filter(|_| !data.is_empty());
-    // The most bits that fill as many numbers as there are.
-    let bits = bits.map_or(9, |first| {
-        (first..=16)
-            .take_while(|bits| 256usize.div_ceil(64 / bits) == data.len())
-            .find(|bits| *bits == 9)
-            .unwrap_or(first)
+    // Eleven and twelve bits fill as many numbers.
+    let own = (u32::BITS - tall.leading_zeros()) as usize;
+    let own = Some(own).filter(|own| {
+        let fits = (1..=16).contains(own);
+        fits && 256usize.div_ceil(64 / own) == data.len()
+    });
+    // Else the first that fill as many as there are, or the usual nine.
+    let bits = own.unwrap_or_else(|| {
+        bits.map_or(9, |first| {
+            (first..=16)
+                .take_while(|bits| 256usize.div_ceil(64 / bits) == data.len())
+                .find(|bits| *bits == 9)
+                .unwrap_or(first)
+        })
     });
     let each = 64 / bits;
     let one = |at: usize| {
@@ -1270,15 +1301,17 @@ fn beacons(part: &Value) -> Vec<([i32; 3], Beacon)> {
     let Some(Value::List(all)) = all else {
         return Vec::new();
     };
-    let one = |it: &Value| {
+    let lit = |it: &Value| {
         let name = plain(it.get("id")?.text()?);
         let number = |name| i32::try_from(it.get(name)?.number()?).ok();
         let steps = u8::try_from(number("Levels")?).ok()?.min(4);
-        if !name.eq_ignore_ascii_case("beacon") || steps == 0 {
-            return None;
-        }
-        let place @ [x, y, z] = [number("x")?, number("y")?, number("z")?];
-        let metal = match block(part, [x, y.checked_sub(1)?, z]).map(plain) {
+        let place = [number("x")?, number("y")?, number("z")?];
+        let is = name.eq_ignore_ascii_case("beacon") && steps > 0;
+        (is && place[1].unsigned_abs() < 1 << 16).then_some((steps, place))
+    };
+    let one = |(steps, place): (u8, [i32; 3])| {
+        let [x, y, z] = place;
+        let metal = match block(part, [x, y - 1, z]).map(plain) {
             Some("gold_block") => Metal::Gold,
             Some("emerald_block") => Metal::Emerald,
             Some("diamond_block") => Metal::Diamond,
@@ -1288,7 +1321,7 @@ fn beacons(part: &Value) -> Vec<([i32; 3], Beacon)> {
         // Each pane of glass over it is mixed evenly into what's below.
         let mut beam = None;
         for up in 1..=PART * 24 {
-            let name = block(part, [x, y.checked_add(up)?, z]).map_or("", plain);
+            let name = block(part, [x, y + up, z]).map_or("", plain);
             let glass = name
                 .strip_suffix("_stained_glass")
                 .or(name.strip_suffix("_stained_glass_pane"));
@@ -1298,10 +1331,10 @@ fn beacons(part: &Value) -> Vec<([i32; 3], Beacon)> {
             }
         }
         let beam = beam.unwrap_or(0xf4fbff);
-        Some((place, Beacon { steps, metal, beam }))
+        (place, Beacon { steps, metal, beam })
     };
     // Nobody has more than a few worth looking at.
-    all.iter().filter_map(one).take(8).collect()
+    all.iter().filter_map(lit).take(8).map(one).collect()
 }
 
 /// A block's name, in a part of a world since 1.13.
@@ -1311,7 +1344,7 @@ fn block(part: &Value, [x, y, z]: [i32; 3]) -> Option<&str> {
     };
     let level = i64::from(y.div_euclid(PART));
     let own = |it: &&Value| it.get("Y").and_then(Value::number) == Some(level);
-    let section = sections.iter().find(own)?;
+    let section = sections.iter().take(256).find(own)?;
     let states = section.get("block_states").unwrap_or(section);
     let Value::List(names) = states.get("palette").or(states.get("Palette"))? else {
         return None;
@@ -1538,7 +1571,7 @@ mod tests {
     #[test]
     fn a_world_is_read_from_its_files() {
         let home = world("whole", |_| {});
-        let scene = read(&home).unwrap().unwrap();
+        let scene = read(&home, &home, 0).unwrap().unwrap();
         assert_eq!(scene.here, Place::Plains);
         assert_eq!(
             scene.things,
@@ -1547,7 +1580,7 @@ mod tests {
                 Place::Plains
             )]
         );
-        assert_eq!(read(&home).unwrap().unwrap(), scene);
+        assert_eq!(read(&home, &home, 0).unwrap().unwrap(), scene);
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -1622,7 +1655,7 @@ mod tests {
                     bytes[at] = [0, 0x7f, 0x80, 0xff][*how as usize];
                 }
             });
-            if let Ok(Some(scene)) = read(&home) {
+            if let Ok(Some(scene)) = read(&home, &home, 0) {
                 crate::pictures::art::paint(&scene, 90, 50, 1.);
             }
         }
@@ -1635,7 +1668,7 @@ mod tests {
         let (home, other) = (world("links", |_| {}), world("linked", |_| {}));
         std::fs::remove_dir_all(home.join("region")).unwrap();
         std::os::unix::fs::symlink(other.join("region"), home.join("region")).unwrap();
-        assert_eq!(read(&home).unwrap(), None);
+        assert_eq!(read(&home, &home, 0).unwrap(), None);
         std::fs::remove_dir_all(home).unwrap();
         std::fs::remove_dir_all(other).unwrap();
     }
@@ -1644,7 +1677,7 @@ mod tests {
     fn heights_are_nine_bits() {
         let mut data = vec![0; 37];
         data[0] = 100 | 141 << 9;
-        let all = heights(&data);
+        let all = heights(&data, 0);
         assert_eq!((all[0], all[1], all.len()), (100, 141, 256));
         // As 1.13 to 1.15 have them, with none left out between.
         let mut data = vec![0u64; 36];
@@ -1656,7 +1689,37 @@ mod tests {
             }
         }
         let data: Vec<i64> = data.into_iter().map(u64::cast_signed).collect();
-        assert_eq!(heights(&data), (200..456).collect::<Vec<_>>());
+        assert_eq!(heights(&data, 0), (200..456).collect::<Vec<_>>());
+        // As a world 2500 blocks tall has them: twelve bits, five to a number.
+        let mut data = vec![0i64; 52];
+        for at in 0..256 {
+            data[at / 5] |= (at as i64 + 2100) << (at % 5 * 12);
+        }
+        assert_eq!(heights(&data, 2500), (2100..2356).collect::<Vec<_>>());
+    }
+
+    /// Counted before they're looked into: they may all be nowhere.
+    #[test]
+    fn beacons_without_end_take_no_time() {
+        let entry = |y: i64| {
+            map(vec![
+                ("id", Value::Text("minecraft:beacon".into())),
+                ("Levels", Value::Int(4)),
+                ("x", Value::Int(1)),
+                ("y", Value::Int(y as _)),
+                ("z", Value::Int(1)),
+            ])
+        };
+        let far = i64::from(i32::MAX) - 383;
+        let some = (0..80_000).map(|_| entry(far)).chain([entry(70)]);
+        let sections = (0..250_000).map(|_| map(vec![("Y", Value::Int(300))]));
+        let part = map(vec![
+            ("block_entities", Value::List(some.collect())),
+            ("sections", Value::List(sections.collect())),
+        ]);
+        let began = std::time::Instant::now();
+        assert_eq!(beacons(&part).len(), 1);
+        assert!(began.elapsed().as_secs() < 5);
     }
 
     #[test]

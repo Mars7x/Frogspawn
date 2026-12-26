@@ -163,7 +163,7 @@ impl Launcher {
         task: Task,
         cx: &mut Context<Self>,
     ) {
-        if self.plays(&one.id) {
+        if self.plays(&one.id) || self.getting.contains_key(&one.id) {
             self.can_change(&one.id, cx);
             return;
         }
@@ -233,7 +233,11 @@ impl Launcher {
             return;
         };
         // A game that was cancelled may still be on its way out.
-        if let Some(id) = self.jobs[at].of.clone().filter(|id| self.plays(id)) {
+        if let Some(id) = self.jobs[at]
+            .of
+            .clone()
+            .filter(|id| self.plays(id) || self.getting.contains_key(id))
+        {
             self.can_change(&id, cx);
             return;
         }
@@ -922,10 +926,6 @@ impl Launcher {
             let Some(one) = launcher.one(id).cloned() else {
                 return;
             };
-            if launcher.plays(id) {
-                launcher.say(format!("Close {} first", one.name), cx);
-                return;
-            }
             let task = Task::Add {
                 project: project.clone(),
                 sort,

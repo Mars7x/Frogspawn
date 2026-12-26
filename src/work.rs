@@ -136,11 +136,11 @@ pub enum News {
     /// An installation is ready to play, or why not.
     Ready(String, Result<(), Stopped>),
     /// The game's display is open.
-    Opened(Stage),
+    Opened(Arc<Progress>, Stage),
     /// The game wants this, and may not have it.
-    Wants(Sense),
+    Wants(Arc<Progress>, Sense),
     /// Something from the running game.
-    Game(Event),
+    Game(Arc<Progress>, Event),
     /// It ended, by itself or as asked: whether it went well. Which one is
     /// told by its progress.
     Ended(Arc<Progress>, Result<bool, String>),
@@ -744,10 +744,13 @@ fn pack(
         progress,
         &step,
     )?;
-    one.coming = None;
-    holds::alone(&[&id], || {
+    let one = holds::alone(&[&id], || {
         progress.check()?;
-        installation::save(store, &one)
+        // Something may have been changed since: that stays.
+        let mut now = installation::read(store, &id)?;
+        now.coming = None;
+        installation::save(store, &now)?;
+        frogspawn_core::Result::Ok(now)
     })?;
     let _ = std::fs::remove_file(packs::waiting(store, &one));
     Ok(one)
@@ -824,18 +827,21 @@ fn game(
     progress.check()?;
     let (send, events) = async_channel::unbounded();
     let (stage, display) = Stage::open(Desktop::read()?, size, send)?;
-    let _ = tell.try_send(News::Opened(stage));
-    let passing = tell.clone();
+    let _ = tell.try_send(News::Opened(progress.clone(), stage));
+    let (passing, of) = (tell.clone(), progress.clone());
     away("game news", move || {
         while let Ok(event) = events.recv_blocking() {
-            if passing.send_blocking(News::Game(event)).is_err() {
+            if passing
+                .send_blocking(News::Game(of.clone(), event))
+                .is_err()
+            {
                 return;
             }
         }
     });
-    let asking = tell.clone();
+    let (asking, of) = (tell.clone(), progress.clone());
     let asks = Box::new(move |sense| {
-        let _ = asking.try_send(News::Wants(sense));
+        let _ = asking.try_send(News::Wants(of.clone(), sense));
     });
     let uses = (may, asks as Box<_>);
     let began = frogspawn_core::installation::now();

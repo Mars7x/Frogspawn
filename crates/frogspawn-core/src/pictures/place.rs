@@ -282,11 +282,22 @@ impl Place {
             "end_highlands" | "end_midlands" => EndHighlands,
             "end_barrens" | "small_end_islands" => EndBarrens,
             "the_void" => Void,
-            _ => Place::by_words(biome),
+            _ => Place::by_words(biome, false),
         }
     }
 
-    fn by_words(biome: &str) -> Place {
+    /// The same where it's known whether it's in the Overworld: a mod's basalt
+    /// cliffs there aren't the Nether's.
+    pub fn among(biome: &str, open: bool) -> Place {
+        match Place::of(biome) {
+            place if open && matches!(place.realm(), Realm::Nether | Realm::End) => {
+                Place::by_words(biome, true)
+            }
+            place => place,
+        }
+    }
+
+    fn by_words(biome: &str, open: bool) -> Place {
         use Place::*;
         const WORDS: &[(&str, Place)] = &[
             ("crimson", Crimson),
@@ -294,7 +305,7 @@ impl Place {
             ("nether", Wastes),
             ("basalt", Basalt),
             ("soul", SoulValley),
-            ("end_", EndHighlands),
+            ("end", EndHighlands),
             ("deep_dark", DeepDark),
             ("cave", Caves),
             ("cavern", Caves),
@@ -358,7 +369,24 @@ impl Place {
             ("forest", Forest),
             ("grove", Forest),
         ];
-        let known = WORDS.iter().find(|(word, _)| biome.contains(word));
+        // Short ones are in many others: "seasonal", "legend", "spice".
+        let is_in = |word: &str| {
+            let mut words = biome.split('_');
+            match word {
+                "sea" | "end" | "ice" | "bog" | "fall" => {
+                    words.any(|it| it == word || it.strip_suffix('s') == Some(word))
+                }
+                "soul" | "alp" | "lake" | "pine" | "hill" | "dune" => {
+                    words.any(|it| it.starts_with(word))
+                }
+                _ => biome.contains(word),
+            }
+        };
+        let elsewhere = |place: Place| matches!(place.realm(), Realm::Nether | Realm::End);
+        let mut words = WORDS
+            .iter()
+            .filter(|(_, place)| !(open && elsewhere(*place)));
+        let known = words.find(|(word, _)| is_in(word));
         known.map_or(Plains, |(_, place)| *place)
     }
 
@@ -947,6 +975,11 @@ mod tests {
         assert_eq!(Place::of("autumn_woods"), Place::Dappled);
         assert_eq!(Place::of("volcanic_dunes"), Place::Desert);
         assert_eq!(Place::of("something_else"), Place::Plains);
+        assert_eq!(Place::of("seasonal_forest"), Place::Forest);
+        assert_eq!(Place::of("dead_sea"), Place::Ocean);
+        assert_eq!(Place::of("basalt_wastes"), Place::Basalt);
+        assert_eq!(Place::among("basalt_cliffs", true), Place::StonyPeaks);
+        assert_eq!(Place::among("cherry_grove", true), Place::Cherry);
         assert_eq!(Thing::of("wizard_tower"), Some(Thing::Ruins));
         assert_eq!(Thing::of("buried_treasure"), None);
         assert_eq!(Thing::of("ruined_portal_swamp"), Some(Thing::RuinedPortal));
