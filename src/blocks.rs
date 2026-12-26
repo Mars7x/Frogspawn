@@ -52,12 +52,19 @@ static LOOKED: OnceLock<()> = OnceLock::new();
 
 /// Looks for the game's own, which takes a moment. Whoever else asks meanwhile
 /// waits for them, rather than reading them too.
-pub fn look(store: &Store) {
+/// `waits` is called where they have to be fetched first: our drawings are shown
+/// till then.
+pub fn look(store: &Store, waits: impl Fn()) {
     static LOOKING: Mutex<()> = Mutex::new(());
     let _one = LOOKING.lock().unwrap_or_else(PoisonError::into_inner);
     let began = Instant::now();
     if REAL.get().is_none() {
-        match real::read(store) {
+        // Our drawings do for as long as the newest version is fetched.
+        let meanwhile = || {
+            let _ = LOOKED.set(());
+            waits();
+        };
+        match real::read(store, meanwhile) {
             Ok(Some(real)) => {
                 let _ = REAL.set(real);
                 log::debug!("The game’s blocks read in {:?}", began.elapsed());

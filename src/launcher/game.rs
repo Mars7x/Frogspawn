@@ -23,8 +23,8 @@ use skaera::widgets::style::{size, space};
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style, Toast};
 use skaera::{
     AnyElement, Bounds, ClipboardItem, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla,
-    KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent,
-    ScrollDelta, Window, black, canvas, div, prelude::*, px, rgb, white,
+    KeyDownEvent, KeyUpEvent, ModifierMasks, ModifiersChangedEvent, MouseButton, Pixels, Point,
+    PointerLockEvent, ScrollDelta, Window, black, canvas, div, prelude::*, px, rgb, white,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -393,7 +393,11 @@ impl Launcher {
     pub(super) fn tell_focus(&self, window: &Window) {
         if let Some(game) = &self.game {
             let on = game.shown && window.is_window_active() && game.focus.is_focused(window);
-            game.tell(Input::Focus(on && self.open.is_none()));
+            let on = on && self.open.is_none();
+            game.tell(Input::Focus(on));
+            if on {
+                game.tell(modifiers(&self.masks));
+            }
         }
     }
 
@@ -1083,13 +1087,7 @@ impl Launcher {
                 }
             })
             .on_modifiers_changed(move |event: &ModifiersChangedEvent, _, _| {
-                let masks = event.masks;
-                held.send(Input::Modifiers {
-                    held: masks.held,
-                    latched: masks.latched,
-                    locked: masks.locked,
-                    layout: masks.layout,
-                });
+                held.send(modifiers(&event.masks));
             })
             .on_mouse_move(cx.listener(
                 move |launcher, event: &skaera::MouseMoveEvent, window, cx| {
@@ -1137,6 +1135,15 @@ impl Launcher {
             })
             .child(drawn)
             .into_any_element()
+    }
+}
+
+fn modifiers(masks: &ModifierMasks) -> Input {
+    Input::Modifiers {
+        held: masks.held,
+        latched: masks.latched,
+        locked: masks.locked,
+        layout: masks.layout,
     }
 }
 

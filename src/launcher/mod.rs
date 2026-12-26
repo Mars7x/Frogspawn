@@ -66,8 +66,8 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    ImgResourceLoader, KeyDownEvent, Resource, ScrollHandle, SharedString, Stateful,
-    UniformListScrollHandle, Window, div, kept, prelude::*, px,
+    ImgResourceLoader, KeyDownEvent, ModifierMasks, ModifiersChangedEvent, Resource, ScrollHandle,
+    SharedString, Stateful, UniformListScrollHandle, Window, div, kept, prelude::*, px,
 };
 use skins::{Drawn, Figure};
 use std::cell::Cell;
@@ -322,6 +322,8 @@ pub struct Launcher {
     block: &'static str,
     refused: Option<&'static str>,
     toasts: Entity<Toasts>,
+    /// Num Lock and the like, for a game that begins later.
+    masks: ModifierMasks,
     ring: Ring,
     surface: FocusHandle,
     home_scroll: Scroller,
@@ -513,6 +515,7 @@ impl Launcher {
             version: None,
             block: "",
             refused: None,
+            masks: ModifierMasks::default(),
             toasts: cx.new(|_| Toasts::new(Duration::from_secs(6))),
             ring,
             surface,
@@ -1645,6 +1648,11 @@ impl Render for Launcher {
             .text_size(text::BODY.px())
             .font_weight(FontWeight::MEDIUM)
             .on_key_down(cx.listener(Self::keys))
+            .on_modifiers_changed(
+                cx.listener(|launcher, event: &ModifiersChangedEvent, _, _| {
+                    launcher.masks = event.masks;
+                }),
+            )
             .child(self.places.room())
             .child(layer(pages).inert(covered))
             .children(game)

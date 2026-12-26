@@ -36,6 +36,11 @@ pub fn manifest(fetcher: &Fetcher, store: &Store) -> Result<Manifest> {
     read(&bytes)
 }
 
+/// Whether [`newest_client`] needn't fetch it first.
+pub fn is_newest_here(store: &Store) -> bool {
+    store.shared().join("looks.jar").exists()
+}
+
 /// The newest finished version's own jar, fetched if it isn't here: for how
 /// the game looks now, not to play. One that's here is used at once, and is made
 /// the newest for the next time.

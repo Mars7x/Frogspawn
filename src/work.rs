@@ -317,7 +317,7 @@ impl First {
     fn read(store: &Store, tell: &Sender<News>) -> First {
         // Handed over by hand: whoever has it knows whether it was taken.
         let (hand, holds) = std::sync::mpsc::sync_channel(0);
-        let (store_of, tell) = (store.clone(), tell.clone());
+        let (store_of, late_to) = (store.clone(), tell.clone());
         away("first", move || {
             let began = Instant::now();
             let all = installation::list(&store_of).unwrap_or_default();
@@ -325,11 +325,15 @@ impl First {
             log::debug!("What’s in them read in {:?}", began.elapsed());
             // Too late for the first page: it's told as any other.
             if let Err(late) = hand.send(holds) {
-                let _ = tell.try_send(News::Holds(late.0));
+                let _ = late_to.try_send(News::Holds(late.0));
             }
         });
-        let store = store.clone();
-        away("blocks", move || crate::blocks::look(&store));
+        let (store, tell) = (store.clone(), tell.clone());
+        away("blocks", move || {
+            crate::blocks::look(&store, || {
+                let _ = tell.try_send(own_looks(&store));
+            });
+        });
         First(holds)
     }
 
@@ -479,7 +483,11 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::Ended(progress, ended.map_err(|error| error.to_string()))
         }
         Ask::Looks => {
-            crate::blocks::look(store);
+            // Their own don't wait for the game's.
+            let _ = tell.try_send(own_looks(store));
+            crate::blocks::look(store, || {
+                let _ = tell.try_send(own_looks(store));
+            });
             let _ = tell.try_send(own_looks(store));
             if let Err(error) = skins::unpack(store) {
                 log::info!("The game’s skins aren’t here: {error}");

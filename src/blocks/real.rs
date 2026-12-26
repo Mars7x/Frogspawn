@@ -4,7 +4,7 @@
 use super::{BLOCKS, Block, LIST, behind};
 use frogspawn_core::known;
 use frogspawn_core::loader::{Jar, open, opened, part};
-use frogspawn_core::prepare::newest_client;
+use frogspawn_core::prepare::{is_newest_here, newest_client};
 use frogspawn_core::store::{Store, write};
 use frogspawn_core::{Error, Result};
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -77,7 +77,7 @@ type One = (String, String, String, u32, Option<usize>);
 /// Another number has every list made and every block drawn anew: for when
 /// that changes. So does another list of our own.
 fn form() -> u64 {
-    const FORM: u64 = 1;
+    const FORM: u64 = 2;
     let mut hasher = DefaultHasher::new();
     (FORM, LIST).hash(&mut hasher);
     hasher.finish()
@@ -85,8 +85,8 @@ fn form() -> u64 {
 
 /// The game's blocks, as they look now: out of the newest version that's here,
 /// or of one fetched for it where all of them are old. Nothing's fetched
-/// before there's any version.
-pub fn read(store: &Store) -> Result<Option<Real>> {
+/// before there's any version, and `waits` is called before that.
+pub fn read(store: &Store, waits: impl FnOnce()) -> Result<Option<Real>> {
     let folder = store.shared().join("versions");
     let versions = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let versions = versions.map(|version| version.path().join("client.jar"));
@@ -107,7 +107,12 @@ pub fn read(store: &Store) -> Result<Option<Real>> {
         .filter_map(|jar| Some((count(&jar).ok()?, jar)));
     let jar = match counted.max_by_key(|(count, _)| *count) {
         Some((1.., jar)) => jar,
-        _ => newest_client(store)?,
+        _ => {
+            if !is_newest_here(store) {
+                waits();
+            }
+            newest_client(store)?
+        }
     };
     from_jar(store, jar)
 }
@@ -394,7 +399,9 @@ impl Files {
             let (Some(a), Some(b)) = (point(&part["from"]), point(&part["to"])) else {
                 continue;
             };
-            let flat = part["shade"].as_bool() == Some(false);
+            // As bright all round as from above: said this way since 26.4.
+            let flat = part["shade"].as_bool() == Some(false)
+                || part["shade_direction_override"].as_str() == Some("up");
             for (way, face) in part["faces"].as_object().into_iter().flatten() {
                 let Some((corner, across, down, whole)) = side_of(way, a, b) else {
                     continue;
