@@ -18,8 +18,8 @@ pub(super) struct Looks {
     /// How large what's on a plain colour is ([`super::worlds::Spot::picture`]).
     pub size: f32,
     pub corners: f32,
-    /// Whether it's the wide one.
-    pub wide: bool,
+    /// Whether it's on a phone, for where a block is on it.
+    pub phone: bool,
     pub within: Within,
 }
 
@@ -30,15 +30,20 @@ impl Looks {
         Looks {
             size: 112.,
             corners: if block { radius::SURFACE } else { CORNERS },
-            wide: !phone,
+            phone,
             within: Within::Hero,
         }
+    }
+
+    /// Whether it's the large one.
+    fn is_large(self) -> bool {
+        self.within == Within::Hero
     }
 
     /// Where an installation's block is on such a card.
     fn stand(self) -> Stand {
         match self.within {
-            Within::Hero => Stand::large(!self.wide),
+            Within::Hero => Stand::large(self.phone),
             _ => Stand::SMALL,
         }
     }
@@ -215,7 +220,7 @@ impl Launcher {
         let looks = origin.looks;
         if let Page::Installation(id) = &origin.page {
             // Its block goes all the way: only the words fade.
-            let large = looks.within == Within::Hero;
+            let large = looks.is_large();
             let words = self.words_on(self.one(id)?, large, origin.on.is_some(), style);
             let words = words.map(|(_, words)| words);
             return Some(div().absolute().inset_0().children(words));
@@ -232,7 +237,10 @@ impl Launcher {
     fn looks(&self, page: &Page, looks: Looks, corners: f32, style: &Style) -> Option<AnyElement> {
         let shown = match page {
             Page::Installation(_) => div().size_full().bg(style.inset),
-            _ => self.spot(page)?.1.picture(looks.wide, looks.size, corners),
+            _ => self
+                .spot(page)?
+                .1
+                .picture(looks.is_large(), looks.size, corners),
         };
         Some(div().size_full().child(shown).into_any_element())
     }
@@ -246,14 +254,16 @@ impl Launcher {
         first: bool,
     ) -> GrowEnd {
         let Page::Installation(id) = page else {
-            let whole = self.spot(page).and_then(|(_, spot)| spot.whole(looks.wide));
+            let whole = self
+                .spot(page)
+                .and_then(|(_, spot)| spot.whole(looks.is_large()));
             return whole.into_iter().fold(end, GrowEnd::whole);
         };
         let Some(one) = self.one(id) else {
             return end;
         };
         let stand = looks.stand();
-        let large = looks.within == Within::Hero;
+        let large = looks.is_large();
         let end = end
             .shared(stand.holds(block(&one.block), style))
             .shared_at(move |card| stand.at(card));

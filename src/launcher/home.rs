@@ -410,7 +410,7 @@ impl Launcher {
                 }),
                 Spot::Server(_) => spot.clone(),
             };
-            spot.picture(!phone, 112., CORNERS)
+            spot.picture(true, 112., CORNERS)
         };
         let name = format!("{land}-{}-{}", one.id, spot.key());
         let shown = Self::land(name, drawn, art, phone, style, window, cx);
@@ -824,7 +824,7 @@ impl Launcher {
         let looks = Looks {
             size: 0.,
             corners: radius::SURFACE,
-            wide: false,
+            phone: false,
             within: Within::Banner,
         };
         let place = self.places.opens(None, page.clone(), looks);
@@ -869,7 +869,7 @@ impl Launcher {
         let looks = Looks {
             size: if beside.is_some() { 40. } else { 72. },
             corners: CORNERS,
-            wide: false,
+            phone: false,
             within: Within::Card,
         };
         let place = self.places.opens(None, page.clone(), looks);

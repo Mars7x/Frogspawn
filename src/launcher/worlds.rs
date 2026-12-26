@@ -264,7 +264,7 @@ impl Launcher {
             let looks = Looks {
                 size: 28.,
                 corners: space::S,
-                wide: false,
+                phone: false,
                 within: Within::Row,
             };
             let on = Some(Page::Installation(one.id.clone()));
