@@ -2,22 +2,14 @@
 //! either the game's, waiting to be filled, or full. As with sound, the game
 //! can write anything there at any time, and nothing it says is relied on.
 
-use crate::shared;
+use frogspawn_line as shared;
+use frogspawn_line::camera::{COUNT, EACH, FULL, NUMBER, PICTURES, RUNNING, WAITING, room};
 use std::io::Result;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-/// Where things are. As in `native/camera.c`.
-pub const COUNT: usize = 4;
-const EACH: usize = 64;
-const NUMBER: usize = 4;
-const RUNNING: usize = 512;
-const PICTURES: usize = 4096;
-const WAITING: u32 = 1;
-const FULL: u32 = 2;
 
 pub struct Frames {
     pub width: usize,
@@ -38,7 +30,7 @@ unsafe impl Sync for Frames {}
 
 impl Frames {
     pub fn new(width: usize, height: usize) -> Result<Frames> {
-        let size = PICTURES + COUNT * Self::room(width, height);
+        let size = PICTURES + COUNT * room(width, height);
         let (memory, bell) = shared::make(c"camera", size, 0, libc::EFD_SEMAPHORE)?;
         Ok(Frames {
             width,
@@ -49,11 +41,6 @@ impl Frames {
             memory,
             bell,
         })
-    }
-
-    /// What each picture takes: two bytes a pixel, in whole pages.
-    fn room(width: usize, height: usize) -> usize {
-        (width * height * 2).next_multiple_of(4096)
     }
 
     pub fn give(&self, game: &UnixStream) -> Result<()> {
@@ -90,7 +77,7 @@ impl Frames {
         let Some(at) = self.waiting() else {
             return;
         };
-        let start = PICTURES + at * Self::room(self.width, self.height);
+        let start = PICTURES + at * room(self.width, self.height);
         let mut one = vec![0; self.width * 2];
         for y in 0..self.height {
             row(y, &mut one);

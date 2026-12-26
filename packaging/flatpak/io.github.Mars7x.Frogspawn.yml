@@ -1,7 +1,7 @@
 # Frogspawn as a Flatpak, the only way it's packaged: each game's own sandbox
 # comes from it. scripts/install-flatpak.sh builds and installs it.
-# cargo-sources.json comes from Cargo.lock: run scripts/sync-cargo-sources.py
-# whenever the lock changes.
+# cargo-sources.json comes from Cargo.lock: run
+# `cargo run -p frogspawn-tasks sources` whenever the lock changes.
 id: io.github.Mars7x.Frogspawn
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
@@ -30,28 +30,18 @@ modules:
         CARGO_NET_OFFLINE: 'true'
     build-commands:
       # Two at a time, to be kind to a laptop's memory.
-      - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box -p frogspawn-lwjgl
+      - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box -p frogspawn-glfw -p frogspawn-lwjgl
+        -p frogspawn-alsa -p frogspawn-camera
       - install -Dm755 -t /app/bin target/release/frogspawn
       - install -Dm755 -t /app/libexec target/release/frogspawn-box
       # What a game opens links with.
       - install -d /app/libexec/game
       - ln -s ../frogspawn-box /app/libexec/game/xdg-open
       - install -Dm755 -t /app/lib/frogspawn target/release/liblwjgl.so
-      # Linked to a stand-in with GLFW's name: the real one is the game's own.
-      - |
-        echo | cc -shared -x c -Wl,-soname,libglfw.so -o libglfw.so -
-        cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o libglfw-frogspawn.so native/glfw.c -L. -lglfw
-        install -Dm755 -t /app/lib/frogspawn libglfw-frogspawn.so
-        rm libglfw.so libglfw-frogspawn.so
-      - |
-        cc -shared -fPIC -DPIC -O2 -Wall -o libasound-frogspawn.so native/sound.c -lasound
-        install -Dm755 -t /app/lib/frogspawn libasound-frogspawn.so
-        install -Dm644 -t /app/lib/frogspawn native/sound.conf
-        rm libasound-frogspawn.so
-      - |
-        cc -shared -fPIC -O2 -Wall -o libcamera-frogspawn.so native/camera.c
-        install -Dm755 -t /app/lib/frogspawn libcamera-frogspawn.so
-        rm libcamera-frogspawn.so
+      - install -Dm755 target/release/libfrogspawn_glfw.so /app/lib/frogspawn/libglfw-frogspawn.so
+      - install -Dm755 target/release/libfrogspawn_alsa.so /app/lib/frogspawn/libasound-frogspawn.so
+      - install -Dm644 -t /app/lib/frogspawn crates/frogspawn-alsa/sound.conf
+      - install -Dm755 target/release/libfrogspawn_camera.so /app/lib/frogspawn/libcamera-frogspawn.so
       - install -Dm644 -t /app/share/frogspawn/blocks data/blocks/*
       - install -Dm644 -t /app/share/applications data/io.github.Mars7x.Frogspawn.desktop
       - install -Dm644 -t /app/share/metainfo data/io.github.Mars7x.Frogspawn.metainfo.xml

@@ -4,19 +4,13 @@
 //! has done is kept here, and what the game says only ever picks a place
 //! inside the memory.
 
-use crate::shared;
+use frogspawn_line as shared;
+use frogspawn_line::sound::{BASE, FRAMES, READ, RUNNING, WRITTEN};
 use std::io::Result;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-/// Where each number is, and where the sound starts. As in `native/sound.c`.
-const WRITTEN: usize = 0;
-const READ: usize = 64;
-const BASE: usize = 128;
-const RUNNING: usize = 132;
-const SOUND: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format {
@@ -56,7 +50,7 @@ impl Ring {
     /// Memory for twice `buffer` frames at least.
     pub fn new(hears: bool, format: Format, buffer: u32) -> Result<Ring> {
         let frames = (buffer * 2).next_power_of_two();
-        let size = SOUND + frames as usize * format.stride();
+        let size = FRAMES + frames as usize * format.stride();
         let (memory, bell) = shared::make(c"sound", size, 1, 0)?;
         Ok(Ring {
             format,
@@ -116,8 +110,8 @@ impl Ring {
         let start = from & (self.frames - 1);
         let first = count.min(self.frames - start);
         [
-            (SOUND + start as usize * stride, first as usize * stride),
-            (SOUND, (count - first) as usize * stride),
+            (FRAMES + start as usize * stride, first as usize * stride),
+            (FRAMES, (count - first) as usize * stride),
         ]
     }
 
@@ -192,37 +186,17 @@ impl Drop for Ring {
     }
 }
 
-/// The game's end, as `native/sound.c` has it.
+/// The game's end.
 #[cfg(test)]
 impl Ring {
     pub fn taken(line: &UnixStream, hears: bool, channels: u32) -> Result<Ring> {
-        use std::os::fd::{AsRawFd, FromRawFd};
-        let mut frames = [0_u8; 4];
-        let mut room = [0_u64; 8];
-        let mut part = libc::iovec {
-            iov_base: frames.as_mut_ptr().cast(),
-            iov_len: 4,
-        };
-        // SAFETY: as in `give`.
-        let files = unsafe {
-            let mut message: libc::msghdr = std::mem::zeroed();
-            message.msg_iov = &raw mut part;
-            message.msg_iovlen = 1;
-            message.msg_control = room.as_mut_ptr().cast();
-            message.msg_controllen = size_of_val(&room) as _;
-            assert_eq!(libc::recvmsg(line.as_raw_fd(), &raw mut message, 0), 4);
-            let header = libc::CMSG_FIRSTHDR(&raw const message);
-            libc::CMSG_DATA(header).cast::<[i32; 2]>().read_unaligned()
-        };
-        // SAFETY: just received, so nothing else owns them.
-        let [memory, bell] = files.map(|file| unsafe { OwnedFd::from_raw_fd(file) });
+        let (frames, [memory, bell]) = shared::take(line)?;
         let format = Format {
             float: false,
             channels,
             rate: 48_000,
         };
-        let frames = u32::from_le_bytes(frames);
-        let size = SOUND + frames as usize * format.stride();
+        let size = FRAMES + frames as usize * format.stride();
         Ok(Ring {
             format,
             hears,
@@ -245,11 +219,11 @@ impl Ring {
     }
 
     pub fn all(&self) -> Vec<u8> {
-        let size = self.size - SOUND;
+        let size = self.size - FRAMES;
         let mut all = vec![0; size];
         // SAFETY: both are `size` long.
         unsafe {
-            std::ptr::copy_nonoverlapping(self.at.add(SOUND).as_ptr(), all.as_mut_ptr(), size);
+            std::ptr::copy_nonoverlapping(self.at.add(FRAMES).as_ptr(), all.as_mut_ptr(), size);
         }
         all
     }
@@ -272,7 +246,7 @@ mod tests {
             let place = written.wrapping_add(at) & (ring.frames - 1);
             // SAFETY: inside the memory.
             unsafe {
-                let to = ring.at.add(SOUND + place as usize * 2);
+                let to = ring.at.add(FRAMES + place as usize * 2);
                 to.as_ptr().cast::<i16>().write(*sample);
             }
         }

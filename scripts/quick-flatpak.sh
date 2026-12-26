@@ -19,13 +19,8 @@ flatpak run --share=network --filesystem="$root" \
     --cwd="$root" org.freedesktop.Sdk//26.08 -c '
         set -e
         PATH=/usr/lib/sdk/rust-stable/bin:$PATH
-        cargo build --release --locked -j 2 -p frogspawn -p frogspawn-box -p frogspawn-lwjgl
-        echo | cc -shared -x c -Wl,-soname,libglfw.so -o target/quick/libglfw.so -
-        cc -shared -fPIC -O2 -Wall -Wl,--no-as-needed -o target/quick/libglfw-frogspawn.so \
-            native/glfw.c -Ltarget/quick -lglfw
-        cc -shared -fPIC -DPIC -O2 -Wall -o target/quick/libasound-frogspawn.so \
-            native/sound.c -lasound
-        cc -shared -fPIC -O2 -Wall -o target/quick/libcamera-frogspawn.so native/camera.c'
+        cargo build --release --locked -j 2 -p frogspawn -p frogspawn-box -p frogspawn-glfw -p frogspawn-lwjgl \
+            -p frogspawn-alsa -p frogspawn-camera'
 # Without what's only for finding faults: target/quick still has that.
 # The folder itself has to be there, for flatpak to put more in.
 rm -rf "$made/files/lib/debug"
@@ -35,9 +30,11 @@ install -s -m755 "$root/target/quick/release/frogspawn-box" "$made/files/libexec
 mkdir -p "$made/files/libexec/game"
 ln -sf ../frogspawn-box "$made/files/libexec/game/xdg-open"
 install -s -m755 "$root/target/quick/release/liblwjgl.so" "$made/files/lib/frogspawn/"
-install -m755 "$root/target/quick/libglfw-frogspawn.so" "$root/target/quick/libasound-frogspawn.so" \
-    "$root/target/quick/libcamera-frogspawn.so" "$made/files/lib/frogspawn/"
-install -m644 "$root/native/sound.conf" "$made/files/lib/frogspawn/"
+for part in glfw:glfw alsa:asound camera:camera; do
+    install -s -m755 "$root/target/quick/release/libfrogspawn_${part%:*}.so" \
+        "$made/files/lib/frogspawn/lib${part#*:}-frogspawn.so"
+done
+install -m644 "$root/crates/frogspawn-alsa/sound.conf" "$made/files/lib/frogspawn/"
 cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
 flatpak build-export "$root/target/quick-repo" "$made" >/dev/null
 # From the folder it's in: as one file it would be packed and unpacked again.

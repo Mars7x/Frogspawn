@@ -8,11 +8,4 @@ set -eu
 cd "$(dirname "$0")"
 out=$(mktemp -d); trap 'rm -r "$out"' EXIT
 "$1/bin/javac" -encoding UTF-8 -g:none -d "$out" frogspawn/Start.java
-python3 -I - "$out" start.jar <<'E'
-import sys, zipfile
-folder, jar = sys.argv[1:]
-name = "frogspawn/Start.class"
-with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as out:
-    with open(f"{folder}/{name}", "rb") as file:
-        out.writestr(zipfile.ZipInfo(name), file.read(), zipfile.ZIP_DEFLATED)
-E
+cargo run -q -p frogspawn-tasks jar "$out" start.jar

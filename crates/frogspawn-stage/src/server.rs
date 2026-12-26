@@ -931,8 +931,6 @@ fn picture(plane: Plane, width: i32, height: i32, code: u32, desktop: &Desktop) 
         stride: plane.stride,
         offset: plane.offset,
         modifier: plane.modifier,
-        // XRGB and XBGR: a game can leave anything where the X is.
-        opaque: code.to_le_bytes()[0] == b'X',
     })
 }
 

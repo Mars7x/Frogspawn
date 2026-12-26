@@ -1,0 +1,21 @@
+[package]
+name = "frogspawn-camera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+frogspawn-line = { path = "../frogspawn-line" }
+libc = "0.2"
+
+[dev-dependencies]
+frogspawn-sound = { path = "../frogspawn-sound" }
+tempfile.workspace = true
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

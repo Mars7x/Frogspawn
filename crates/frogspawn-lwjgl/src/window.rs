@@ -23,7 +23,7 @@ fn happened(kind: i64, told: [i64; 3]) {
 
 type Window = *mut c_void;
 
-/// GLFW with Frogspawn's own part in front (`native/glfw.c`), where the
+/// GLFW with Frogspawn's own part in front (`crates/frogspawn-glfw`), where the
 /// launcher says it is.
 fn library() -> usize {
     static OPENED: OnceLock<usize> = OnceLock::new();

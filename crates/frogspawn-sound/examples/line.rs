@@ -1,5 +1,5 @@
-//! Holds a line open without a game, to try `native/sound.c` and
-//! `native/camera.c` against:
+//! Holds a line open without a game, to try `frogspawn-alsa` and
+//! `frogspawn-camera` against:
 //! `cargo run -p frogspawn-sound --example line FOLDER [hears] [sees]`.
 //! The camera is whichever PipeWire has under the name in `PIPEWIRE_NODE`,
 //! without asking the desktop.

@@ -90,6 +90,4 @@ pub struct Buffer {
     pub stride: u32,
     pub offset: u32,
     pub modifier: u64,
-    /// Whether its fourth byte means nothing, and it covers what's behind it.
-    pub opaque: bool,
 }

@@ -7,7 +7,11 @@
 | `crates/frogspawn-box` | The first program in a game's sandbox. It closes the last way out, then starts Java |
 | `crates/frogspawn-lwjgl` | The native half of LWJGL 2, for Minecraft 1.12.2 and older |
 | `native/lwjgl2` | The Java classes that go with it |
-| `native/glfw.c` | Stands in front of GLFW, for the few things that differ inside our window |
+| `crates/frogspawn-glfw` | Stands in front of GLFW, for the few things that differ inside our window |
+| `crates/frogspawn-sound` | Plays, records and looks for the games, with PipeWire |
+| `crates/frogspawn-alsa`, `crates/frogspawn-camera` | A game's sound device and camera, which go to Frogspawn |
+| `crates/frogspawn-line` | What both ends of that know |
+| `crates/frogspawn-tasks` | For working on Frogspawn: packs the Java classes, and lists the Flatpak's sources |
 | `src` | The window |
 
 The window follows [Skaera's design guidelines](https://github.com/Mars7x/Skaera/blob/main/docs/hig.md).
@@ -89,14 +93,14 @@ PipeWire's socket would let a game hear and see far more than itself: a Flatpak 
 says it manages sound is given everything, the camera and the screen among it. So only
 Frogspawn has that socket, and a game has a line to Frogspawn (`crates/frogspawn-sound`).
 
-- To the game the line is a sound device of ALSA's (`native/sound.c`), which OpenAL and
+- To the game the line is a sound device of ALSA's (`crates/frogspawn-alsa`), which OpenAL and
   Java both find by themselves, in every version. The two sides share memory that the game
   can't make smaller, and nothing it writes there is relied on.
 - Frogspawn plays what comes with PipeWire. There's no PulseAudio anywhere.
 - A game that opens the microphone hears silence, and Frogspawn asks whoever plays. Once
   allowed it hears, without starting again. The answer is kept for that installation, and
   can be changed on its page.
-- The camera is the same, for mods that show whoever plays. `native/camera.c` is loaded
+- The camera is the same, for mods that show whoever plays. `crates/frogspawn-camera` is loaded
   into the game and has `/dev/video0` seem to be there: black, till it's allowed. The
   picture comes through the desktop's camera portal, so the desktop's own settings for
   cameras count too, and one that only PipeWire knows how to use works as well.

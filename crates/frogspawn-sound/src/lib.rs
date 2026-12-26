@@ -6,8 +6,8 @@
 //! it through PipeWire. A game that wants the microphone or the camera is only
 //! given silence, or black, till whoever plays says it may have it.
 //!
-//! The game's end is `native/sound.c`, which every program that knows ALSA
-//! finds by itself, and `native/camera.c`, which has `/dev/video0` seem to be
+//! The game's end is `frogspawn-alsa`, which every program that knows ALSA
+//! finds by itself, and `frogspawn-camera`, which has `/dev/video0` seem to be
 //! there. Each sound or camera it opens is a connection: a [`Request`], then
 //! memory both sides see ([`ring`], [`frames`]) and a bell that's rung as it's
 //! used.
@@ -17,7 +17,6 @@ mod frames;
 mod picture;
 mod pipewire;
 mod ring;
-mod shared;
 
 use camera::Camera;
 use frames::Frames;
@@ -170,13 +169,10 @@ struct Request {
     buffer: u32,
 }
 
-const HELLO: u32 = u32::from_le_bytes(*b"FRG1");
-const LOOKS: u32 = u32::from_le_bytes(*b"FRG2");
-
 impl Request {
     fn read(words: [u32; 6]) -> Option<Request> {
         let [hello, hears, float, channels, rate, buffer] = words;
-        let fits = hello == HELLO
+        let fits = hello == frogspawn_line::SOUND
             && hears <= 1
             && float <= 1
             && (1..=8).contains(&channels)
@@ -213,7 +209,7 @@ fn serve(rules: &Arc<Rules>, mut game: UnixStream) -> Result<()> {
     let (words, _) = words.as_chunks::<4>();
     let words = std::array::from_fn(|at| u32::from_le_bytes(words[at]));
     let wrong = || Error::from(ErrorKind::InvalidData);
-    if words[0] == LOOKS {
+    if words[0] == frogspawn_line::CAMERA {
         return show(rules, &game, View::read(words).ok_or_else(wrong)?);
     }
     let request = Request::read(words).ok_or_else(wrong)?;
@@ -272,7 +268,7 @@ struct View {
 impl View {
     fn read(words: [u32; 6]) -> Option<View> {
         let [hello, width, height, rate, ..] = words;
-        let fits = hello == LOOKS
+        let fits = hello == frogspawn_line::CAMERA
             && (16..=1920).contains(&width)
             && (16..=1920).contains(&height)
             && width % 2 == 0
@@ -358,14 +354,14 @@ mod tests {
 
     #[test]
     fn only_sound_is_opened() {
-        let fine = [HELLO, 0, 1, 2, 48_000, 1024];
+        let fine = [frogspawn_line::SOUND, 0, 1, 2, 48_000, 1024];
         assert!(Request::read(fine).is_some());
         for (at, wrong) in [(0, 1), (1, 2), (2, 7), (3, 0), (3, 9), (4, 1), (5, 1 << 30)] {
             let mut words = fine;
             words[at] = wrong;
             assert_eq!(Request::read(words), None);
         }
-        let fine = [LOOKS, 640, 480, 30, 0, 0];
+        let fine = [frogspawn_line::CAMERA, 640, 480, 30, 0, 0];
         assert!(View::read(fine).is_some());
         for (at, wrong) in [(0, 1), (1, 641), (1, 0), (2, 9000), (3, 0)] {
             let mut words = fine;
@@ -389,7 +385,7 @@ mod tests {
         );
         let line = line.unwrap();
         let mut game = UnixStream::connect(folder.path().join("sound")).unwrap();
-        game.write_all(&numbers([HELLO, 1, 0, 1, 48_000, 960]))
+        game.write_all(&numbers([frogspawn_line::SOUND, 1, 0, 1, 48_000, 960]))
             .unwrap();
         let ring = Ring::taken(&game, true, 1).unwrap();
         // Opening it isn't listening yet.

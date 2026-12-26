@@ -1032,10 +1032,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "frogspawn-alsa"
+version = "0.1.0"
+dependencies = [
+ "frogspawn-line",
+ "libc",
+]
+
+[[package]]
 name = "frogspawn-box"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "frogspawn-camera"
+version = "0.1.0"
+dependencies = [
+ "frogspawn-line",
+ "frogspawn-sound",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -1056,6 +1074,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "frogspawn-glfw"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "frogspawn-line"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "frogspawn-lwjgl"
 version = "0.1.0"
 dependencies = [
@@ -1066,6 +1098,7 @@ dependencies = [
 name = "frogspawn-sound"
 version = "0.1.0"
 dependencies = [
+ "frogspawn-line",
  "libc",
  "log",
  "tempfile",
@@ -1082,6 +1115,15 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-server",
+]
+
+[[package]]
+name = "frogspawn-tasks"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zip",
 ]
 
 [[package]]

@@ -971,7 +971,6 @@ fn game_picture() -> Event {
         stride: 32,
         offset: 0,
         modifier: 0,
-        opaque: true,
     };
     Event::Picture(Picture { number: 1, buffer })
 }

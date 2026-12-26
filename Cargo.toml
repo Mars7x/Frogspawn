@@ -1,6 +1,6 @@
 [workspace]
-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-lwjgl", "crates/frogspawn-sound"]
-default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-lwjgl", "crates/frogspawn-sound"]
+members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
+default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
 resolver = "3"
 
 [workspace.package]
@@ -45,7 +45,7 @@ frogspawn-core = { path = "crates/frogspawn-core" }
 frogspawn-stage = { path = "crates/frogspawn-stage" }
 frogspawn-sound = { path = "crates/frogspawn-sound" }
 # Skaera, the UI toolkit. After changing its release, here and below, run
-# scripts/sync-cargo-sources.py. Without JPEG XL, which nothing here is in.
+# `cargo run -p frogspawn-tasks sources`. Without JPEG XL, which nothing here is in.
 skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.25", default-features = false }
 async-channel.workspace = true
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }

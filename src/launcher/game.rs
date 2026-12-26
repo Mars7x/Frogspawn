@@ -1089,7 +1089,8 @@ impl Launcher {
                     window.paint_live(move |shapes| {
                         let shown = shown.borrow();
                         let buffer = &shown.buffer;
-                        shapes.paint_dma_buf(bounds, frame(buffer), buffer.opaque);
+                        // A game can leave anything in the fourth byte.
+                        shapes.paint_dma_buf(bounds, frame(buffer), true);
                         newest.set(shown.number);
                         stage.send(Input::Drawn(shown.number));
                     });
