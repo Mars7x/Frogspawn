@@ -77,6 +77,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Asked for first, to be answered while the GPU starts.
     let desktop = skaera::widgets::Desktop::request();
     let folder = folder().ok_or("There’s no home folder to keep games in")?;
+    // Two would write over each other's worlds and settings.
+    let Some(only) = skaera::OnlyCopy::open_in(&folder) else {
+        return Ok(());
+    };
     // The copy just closed may still be writing what this one is to read.
     let turn = skaera::SaveTurn::wait_in(&folder);
     let store = Store::new(folder);
@@ -84,6 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let last = asks.clone();
     Application::new()
         .with_assets(Pictures)
+        .with_only_copy(only)
         .with_save_turn(turn)
         .run(move |cx: &mut App| {
             skaera::widgets::init(cx, desktop.wait());
