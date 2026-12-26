@@ -992,6 +992,8 @@ impl Launcher {
             .role(skaera::Role::Image)
             .aria_label("Minecraft")
             .size_full()
+            // Its picture has the corners too, on its way.
+            .overflow_hidden()
             .rounded(px(corners))
             .bg(black())
             .when(game.hidden || game.locked, |view| {
