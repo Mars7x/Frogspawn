@@ -590,7 +590,7 @@ impl Launcher {
                 None => "Not played yet".into(),
             }
         };
-        div().truncate().child(line).into_any_element()
+        div().line_clamp(2).child(line).into_any_element()
     }
 
     /// The button on it, called `name`.
