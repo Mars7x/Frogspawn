@@ -40,7 +40,7 @@ pub enum Cause {
 pub fn look(store: &Store, one: &Installation, began: u64) -> Crash {
     let reports = one.game_folder(store).join("crash-reports");
     let text = written(&reports, began)
-        .or_else(|| end_of(&one.folder(store).join("log.txt")))
+        .or_else(|| end_of(&one.folder(store).join("log.txt"), LOG))
         .unwrap_or_default();
     let mods = mods::list(store, one).into_iter();
     let folder = mods::folder(store, one, Sort::Mod);
@@ -69,12 +69,12 @@ fn written(folder: &Path, began: u64) -> Option<String> {
 }
 
 /// The last of a log, without the form the game writes it in.
-fn end_of(path: &Path) -> Option<String> {
+pub(crate) fn end_of(path: &Path, most: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
-    let from = file.metadata().ok()?.len().saturating_sub(LOG);
+    let from = file.metadata().ok()?.len().saturating_sub(most);
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
-    file.take(LOG).read_to_end(&mut bytes).ok()?;
+    file.take(most).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let mut plain = String::new();
     for line in text.lines() {
@@ -311,6 +311,6 @@ mod tests {
         let path = folder.path().join("log.txt");
         let log = "  <log4j:Event logger=\"a\">\n    <log4j:Message><![CDATA[Hello\nthere]]></log4j:Message>\n  </log4j:Event>\n";
         std::fs::write(&path, log).unwrap();
-        assert_eq!(end_of(&path).unwrap(), "    Hello\nthere\n");
+        assert_eq!(end_of(&path, LOG).unwrap(), "    Hello\nthere\n");
     }
 }

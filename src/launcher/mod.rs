@@ -11,6 +11,7 @@ mod game;
 mod grow;
 mod home;
 mod mods;
+mod numbers;
 mod page;
 mod pictures;
 pub mod settings;
@@ -46,6 +47,8 @@ use frogspawn_sound::Sense;
 use game::Game;
 use grow::Places;
 use mods::{Arrived, Finds, Job};
+#[cfg(test)]
+pub use numbers::icons;
 pub use signin::Step;
 use signin::{First, Signing};
 use skaera::widgets::focus::Ring;
@@ -1314,8 +1317,8 @@ impl Render for Launcher {
         let phone = room < 550.;
         let grows = leaving.as_ref().and_then(|left| {
             let shown = self.pages.last();
-            let opened = shown.and_then(|page| self.grows(left.as_ref(), page, phone, &style));
-            opened.or_else(|| self.grows(shown, left.as_ref()?, phone, &style))
+            let opened = shown.and_then(|page| self.grows(left.as_ref(), page, phone));
+            opened.or_else(|| self.grows(shown, left.as_ref()?, phone))
         });
         let leaving = leaving.map(|page| {
             let page = self.page_of(page.as_ref(), room, &style, window, cx);

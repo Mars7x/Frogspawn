@@ -270,10 +270,9 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
         "its page"
     );
     // It grows out of its picture, which one that's gone has none of.
-    let style = tried.window.update(|_, cx| cx.global::<Style>().clone());
-    assert!(tried.has(|launcher| launcher.grows(None, &page, false, &style).is_some()));
+    assert!(tried.has(|launcher| launcher.grows(None, &page, false).is_some()));
     let gone = Page::World(id.clone(), "Gone".into());
-    assert!(tried.has(|launcher| launcher.grows(None, &gone, false, &style).is_none()));
+    assert!(tried.has(|launcher| launcher.grows(None, &gone, false).is_none()));
     assert!(tried.offers("Play"), "from its page");
     tried.press("escape");
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
@@ -286,6 +285,47 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
             .as_ref()
             .is_some_and(|game| game.place == place)
     }));
+}
+
+/// What a world has to say is beside its picture, as tall, and under it on a
+/// phone. An installation has none.
+#[skaera::test]
+fn numbers_are_beside_what_was_played_last(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    for mode in [Mode::Survival, Mode::Hardcore, Mode::Creative] {
+        let new = Change::NewWorld("Pond".into(), mode);
+        crate::holds::change(&tried.store, &one, new, 5).unwrap();
+        let mut holds = crate::holds::look(&tried.store, &one);
+        holds.opens = true;
+        holds.worlds.truncate(1);
+        tried.hear(News::Holds([(id.clone(), holds)].into()));
+        for (wide, beside) in [(1100., true), (760., true), (640., false), (360., false)] {
+            tried.window.simulate_resize(size(px(wide), px(700.)));
+            tried.window.run_until_parked();
+            let card = tried.window.debug_bounds("hero-spot").unwrap();
+            let numbers = tried.window.debug_bounds("numbers").unwrap();
+            if beside {
+                assert_eq!(
+                    (card.top(), card.bottom()),
+                    (numbers.top(), numbers.bottom())
+                );
+                assert!(numbers.left() > card.right() && numbers.right() < px(wide));
+            } else {
+                assert!(numbers.top() > card.bottom(), "{wide}");
+                assert_eq!(
+                    (card.left(), card.right()),
+                    (numbers.left(), numbers.right())
+                );
+            }
+        }
+    }
+    tried.hear(News::Holds([(id, Holds::default())].into()));
+    tried.window.simulate_resize(size(px(1100.), px(800.)));
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("numbers").is_none());
 }
 
 #[skaera::test]

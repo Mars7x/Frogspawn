@@ -7,6 +7,7 @@ use frogspawn_core::fetch::Fetcher;
 use frogspawn_core::installation::{self, Installation};
 use frogspawn_core::mods::{self, Added, Before, Removed};
 use frogspawn_core::nbt::Value;
+use frogspawn_core::numbers::{self, Numbers};
 use frogspawn_core::packs;
 use frogspawn_core::pictures::{art, near};
 use frogspawn_core::prepare::opens_worlds;
@@ -46,6 +47,8 @@ const DRAWING: u32 = 1;
 pub struct HeldWorld {
     pub drawn: Option<Drawn>,
     pub world: World,
+    /// What it has to say of whoever plays it.
+    pub numbers: Box<Numbers>,
     pub backups: Vec<Backup>,
     pub view: Option<View>,
 }
@@ -248,6 +251,7 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
             .and_then(|home| draw(&home, &world, &views))
             .inspect_err(|error| log::warn!("A world isn’t drawn: {error}"))
             .unwrap_or_default(),
+        numbers: Box::new(numbers::read(store, one, &world)),
         backups: worlds::backups(store, one, &world.folder),
         view: world
             .picture

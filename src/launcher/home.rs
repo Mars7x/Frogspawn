@@ -1,9 +1,9 @@
-//! The page to play from: the last played installation large at the top, the
-//! others as cards under it.
+//! The page to play from: what was played last large at the top, with its
+//! numbers beside it, then the other worlds, and the installations.
 
 use super::grow::{Looks, Within};
 use super::worlds::Spot;
-use super::{HERO_RADIUS, Launcher, Open, Page, Tab, column, page_room};
+use super::{Launcher, Open, Page, Tab, column, page_room};
 use crate::blocks::{self, Block, block};
 use crate::holds::{Drawn, HeldWorld};
 use frogspawn_core::installation::Installation;
@@ -11,11 +11,9 @@ use frogspawn_core::launch::Place;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Swap};
 use skaera::widgets::navigation::PictureSpot;
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
-use skaera::widgets::press::whole_light;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, PictureCard,
@@ -23,7 +21,7 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
-    Window, div, img, prelude::*, px, rgb, white,
+    Window, div, img, prelude::*, px, rgb,
 };
 use std::time::Duration;
 
@@ -32,6 +30,18 @@ const CARD: f32 = 230.;
 const GAP: f32 = 16.;
 /// A card's picture on a phone.
 const SMALL: (f32, f32) = (104., 65.);
+/// The block on an installation's own colour.
+const BLOCK: f32 = 58.;
+/// Shorter than this, an installation's banner has no room for its name.
+const BANNER: f32 = 270.;
+/// Under the large picture: its name, its line and the button that plays it.
+const WORDS: f32 = 76.;
+/// How wide the card beside what was played last is, and how narrow a page has
+/// no room for it there.
+const BESIDE: f32 = 236.;
+const NO_ROOM: f32 = 700.;
+/// A picture's corners on a card.
+pub(super) const CORNERS: f32 = radius::SURFACE - PictureCard::PADDING;
 
 /// In the order they're shown.
 const TABS: [Tab; 3] = [Tab::Play, Tab::Screenshots, Tab::Skins];
@@ -141,9 +151,19 @@ impl Launcher {
         (there && newest <= *at).then_some((id, place))
     }
 
-    /// How tall the large picture is.
-    fn hero_tall(window: &Window) -> f32 {
-        (f32::from(window.viewport_size().height) * 0.42).clamp(200., 316.)
+    /// How tall the large card is, its picture and its words.
+    fn hero_tall(window: &Window, phone: bool) -> f32 {
+        let part = f32::from(window.viewport_size().height) * 0.42;
+        match phone {
+            true => part.clamp(200., 310.),
+            // No less than what's beside it needs.
+            false => part.clamp(306., 316.),
+        }
+    }
+
+    /// How tall the picture on it is.
+    fn picture_tall(window: &Window, phone: bool) -> f32 {
+        Self::hero_tall(window, phone) - WORDS
     }
 
     fn home_inside(
@@ -183,6 +203,31 @@ impl Launcher {
             Some((one, spot)) => self.spot_hero(one, spot, true, phone, style, window, cx),
             None => self.hero(&first, true, phone, style, window, cx),
         };
+        let under = width < NO_ROOM;
+        let tall = (!under).then(|| Self::hero_tall(window, phone));
+        let beside = match &last {
+            Some((_, Spot::World(held))) => {
+                let (mode, numbers) = (held.world.mode, &held.numbers);
+                Some(Self::numbers_card(mode, numbers, tall, width, style))
+            }
+            // A server keeps its numbers to itself.
+            _ => None,
+        };
+        let top = match under {
+            true => div().flex().flex_col().gap(px(GAP)).child(top),
+            false => div()
+                .flex()
+                .gap(px(GAP))
+                .child(div().flex_1().min_w_0().child(top)),
+        };
+        let beside = beside.map(|beside| match under {
+            true => div().child(beside),
+            false => div()
+                .w(px(card.clamp(BESIDE, 260.)))
+                .flex_none()
+                .child(beside),
+        });
+        let top = top.children(beside);
         spots.truncate(4);
         let others: Vec<Installation> = self
             .all
@@ -250,9 +295,12 @@ impl Launcher {
         }
         buttons.push(add);
         let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
-        let cards = others
-            .iter()
-            .map(|one| self.card(one, card, phone, style, cx));
+        let across = match phone {
+            true => 1.,
+            false => ((width + GAP) / (BANNER + GAP)).floor().clamp(1., 4.),
+        };
+        let long = (width - GAP * (across - 1.)) / across;
+        let cards = others.iter().map(|one| self.banner(one, long, style, cx));
         inside
             .child(section(title, buttons))
             .child(grid().children(cards))
@@ -276,14 +324,14 @@ impl Launcher {
         style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let words = self.spot_hero_line(one, spot);
         // The page and the one it slides over both have one.
         let (id, play, land) = match opens {
             true => ("hero-spot", "play-spot", "land"),
             false => ("hero-its", "play-its", "land-its"),
         };
-        let button = hero_button(play).icon("play");
+        let button = hero_button(play, style).icon("play");
         let action = self.play_spot(play.to_owned(), button, one, spot, style, cx);
         let drawn = match spot {
             Spot::World(held) => held.drawn.clone(),
@@ -297,15 +345,10 @@ impl Launcher {
                 }),
                 Spot::Server(_) => spot.clone(),
             };
-            let shown = spot.picture(!phone, 112., HERO_RADIUS);
-            // Clear of the words, which reach under it there.
-            match phone && !spot.is_drawn() {
-                true => shown.pb(px(110.)),
-                false => shown,
-            }
+            spot.picture(!phone, 112., CORNERS)
         };
         let name = format!("{land}-{}-{}", one.id, spot.key());
-        let shown = Self::land(name, drawn, art, style, window, cx);
+        let shown = Self::land(name, drawn, art, phone, style, window, cx);
         let page = spot.page(one);
         let place = match opens {
             true => self
@@ -321,6 +364,7 @@ impl Launcher {
             action,
             opens.then_some(page),
             phone,
+            style,
             window,
             cx,
         )
@@ -332,15 +376,16 @@ impl Launcher {
         id: String,
         drawn: Option<Drawn>,
         art: impl Fn(Option<Drawn>) -> Div,
+        phone: bool,
         style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tall = Self::hero_tall(window);
+        let tall = Self::picture_tall(window, phone);
         let shown = |drawn| div().relative().w_full().h(px(tall)).child(art(drawn));
         let swap = Swap::new(SharedString::from(id), drawn.clone(), window, cx);
         let old = swap.was().map(|was| shown(was).into_any_element());
-        swap.draw(shown(drawn), old, style.main)
+        swap.draw(shown(drawn), old, style.inset)
             .absolute()
             .inset_0()
     }
@@ -497,10 +542,10 @@ impl Launcher {
     }
 
     /// The button on it, called `name`.
-    pub(super) fn hero_play(&self, name: &'static str, one: &Installation) -> Button {
+    fn hero_play(&self, name: &'static str, one: &Installation, style: &Style) -> Button {
         match self.stopped.contains_key(&one.id) {
-            true => hero_button(name).label("Try again"),
-            false => hero_button(name).icon("play").label("Launch"),
+            true => hero_button(name, style).label("Try again"),
+            false => hero_button(name, style).icon("play").label("Launch"),
         }
     }
 
@@ -514,7 +559,7 @@ impl Launcher {
         style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let id = one.id.clone();
         let action = match self.getting.get(&id) {
             Some(progress) => div()
@@ -522,13 +567,13 @@ impl Launcher {
                 .h(px(40.))
                 .flex()
                 .items_center()
-                .child(self.bar("hero-progress", progress.fraction(), style))
+                .child(Self::bar("hero-progress", progress.fraction(), style))
                 .into_any_element(),
             None => {
                 let stopped = self.stopped.contains_key(&id);
                 // The page and the one it slides over both have one.
                 let name = if opens { "play-last" } else { "play-this" };
-                let button = self.hero_play(name, one);
+                let button = self.hero_play(name, one, style);
                 self.button(
                     name,
                     button,
@@ -543,7 +588,7 @@ impl Launcher {
             }
         };
         let own = Page::Installation(one.id.clone());
-        let shown = picture(one, true, HERO_RADIUS, blocks::LARGE);
+        let shown = picture(one, true, CORNERS, blocks::LARGE);
         let place = match opens {
             true => self
                 .places
@@ -559,12 +604,13 @@ impl Launcher {
             action,
             page,
             phone,
+            style,
             window,
             cx,
         )
     }
 
-    /// A large picture, and the place it's in, with a name and a line on it,
+    /// A large picture, and the place it's in, on a card with a name, a line
     /// and what plays it. All of it opens `page`.
     #[allow(clippy::too_many_arguments)]
     fn hero_frame(
@@ -576,84 +622,52 @@ impl Launcher {
         action: AnyElement,
         page: Option<Page>,
         phone: bool,
+        style: &Style,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let level = if page.is_some() { 2 } else { 1 };
-        let words = hero_words(level, name.clone(), line, phone);
-        let light = cx.global::<Style>().picture_light();
-        let light = page
-            .is_some()
-            .then(|| whole_light(id, light, HERO_RADIUS, Some(place.clone())));
-        let (lit, over) = light.unzip();
-        // nothing-custom: block, a picture with a name on it.
-        let all = div()
-            .relative()
-            .size_full()
-            .rounded(px(HERO_RADIUS))
-            .child(shown)
-            .child(hero_shade(HERO_RADIUS))
-            .children(lit)
-            .children(page.map(|page| self.opener("open-hero", name, page, HERO_RADIUS, cx)))
-            .child(words)
-            .child(hero_action(phone).block_mouse_except_scroll().child(action))
-            .children(over);
-        div()
-            .id(id)
-            .w_full()
-            .h(px(Self::hero_tall(window)))
-            .child(place.holds(all))
+        let shown = div().relative().size_full().child(shown);
+        let card = PictureCard::new(id, name)
+            .large()
+            .heading(level)
+            .picture(place.holds(shown), Self::picture_tall(window, phone))
+            .line(line)
+            .end(action)
+            .focus_ring(&self.ring);
+        let card = match page {
+            Some(page) => {
+                let open = Self::act(cx, move |launcher, window, _| {
+                    launcher.go(page.clone(), window);
+                });
+                let card = card.description("Open its page");
+                card.on_click(move |_, window, cx| open(window, cx))
+            }
+            None => card,
+        };
+        card.build(style, cx).into_any_element()
     }
 
-    fn bar(&self, id: &'static str, fraction: f32, style: &Style) -> Div {
+    fn bar(id: &'static str, fraction: f32, style: &Style) -> Div {
         ProgressBar::new(fraction)
             .id(id)
             .label("Download")
             .height(6.)
-            .track(white().opacity(0.3))
-            .fill(white())
             .glide(ElementId::Name(format!("{id}-glide").into()))
             .build(style)
     }
 
-    /// What opens a page: all of its picture or card, under
-    /// the buttons on it.
-    fn opener(
-        &self,
-        id: impl Into<SharedString>,
-        name: String,
-        page: Page,
-        corners: f32,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let id: SharedString = id.into();
-        let open = Self::act(cx, move |launcher, window, _| {
-            launcher.go(page.clone(), window);
-        });
-        let area = div()
-            .id(ElementId::Name(id.clone()))
-            .size_full()
-            .tab_index(0)
-            .role(Role::Button)
-            .aria_label(name)
-            .aria_description("Open its page")
-            .on_click(move |_, window, cx| open(window, cx));
-        div()
-            .id(ElementId::Name(format!("{id}-place").into()))
-            .absolute()
-            .inset_0()
-            .child(self.ring.control(area, ElementId::Name(id), corners, cx))
-    }
-
-    fn card(
+    /// An installation on its block's colour.
+    fn banner(
         &self,
         one: &Installation,
         width: f32,
-        phone: bool,
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = one.id.clone();
+        let colour = rgb(block(&one.block).colour());
+        let style = &PictureCard::inside_of(colour, style);
         let line = match self.getting.get(&id) {
             Some(progress) => div()
                 .h(text::SECONDARY.line_px())
@@ -663,16 +677,15 @@ impl Launcher {
                     ProgressBar::new(progress.fraction())
                         .id(ElementId::Name(format!("progress-{id}").into()))
                         .label(format!("Download of {}", one.name))
+                        .track(style.text.opacity(0.3))
+                        .fill(style.text)
                         .build(style),
                 ),
-            None => small(style)
+            None => div()
                 .truncate()
                 .child(match self.stopped.contains_key(&id) {
                     true => "Download stopped".to_owned(),
-                    false => match self.mods_in(&id) {
-                        Some(mods) => format!("{}, {mods}", one.version),
-                        None => one.version.clone(),
-                    },
+                    false => one.version.clone(),
                 }),
         };
         let stopped = self.stopped.contains_key(&id);
@@ -683,11 +696,10 @@ impl Launcher {
             let button = Button::new(name.clone())
                 .size(ButtonSize::Medium)
                 .label(words);
-            let style = PictureCard::inside(style);
             self.button(
                 name,
                 button,
-                &style,
+                style,
                 cx,
                 move |launcher, window, cx| match stopped {
                     true => launcher.get_ready(&id, cx),
@@ -696,18 +708,33 @@ impl Launcher {
             )
             .into_any_element()
         });
-        self.card_frame(
-            &id,
-            one.name.clone(),
-            picture(one, false, 0., blocks::CARD),
-            line,
-            action,
-            Page::Installation(id.clone()),
-            width,
-            phone.then_some(SMALL),
-            style,
-            cx,
-        )
+        let page = Page::Installation(one.id.clone());
+        let looks = Looks {
+            size: BLOCK,
+            corners: CORNERS,
+            wide: false,
+            within: Within::Banner,
+        };
+        let place = self.places.opens(None, page.clone(), looks);
+        let open = Self::act(cx, move |launcher, window, _| {
+            launcher.go(page.clone(), window);
+        });
+        let shown = small_picture(&one.block, CORNERS);
+        let card = PictureCard::new(format!("open-{}", one.id), one.name.clone())
+            .description("Open its page")
+            .fill(colour)
+            .picture_beside(place.holds(shown), (BLOCK, BLOCK))
+            .line(line)
+            .focus_ring(&self.ring)
+            .on_click(move |_, window, cx| open(window, cx));
+        let card = match action {
+            Some(action) => card.end(action),
+            None => card,
+        };
+        div()
+            .w(px(width))
+            .child(card.build(style, cx))
+            .into_any_element()
     }
 
     /// A picture, a name and a line under it, and a button, opening `page`. The
@@ -728,7 +755,7 @@ impl Launcher {
     ) -> AnyElement {
         let looks = Looks {
             size: if beside.is_some() { 40. } else { 72. },
-            corners: radius::SURFACE - PictureCard::PADDING,
+            corners: CORNERS,
             wide: false,
             within: Within::Card,
         };
@@ -760,53 +787,14 @@ impl Launcher {
     }
 }
 
-/// The button on a large picture.
-pub(super) fn hero_button(name: &'static str) -> Button {
-    Button::new(name).white().pill().size(ButtonSize::Large)
-}
-
-/// Where it is.
-pub(super) fn hero_action(phone: bool) -> Div {
-    let action = div().absolute().bottom(px(24.));
-    match phone {
-        true => action.left(px(24.)),
-        false => action.right(px(24.)),
+/// The button on the large card.
+fn hero_button(name: &'static str, style: &Style) -> Button {
+    let button = Button::new(name).pill().size(ButtonSize::Large);
+    // White is lost on a light card.
+    match style.light {
+        true => button.primary(),
+        false => button.white(),
     }
-}
-
-/// The shade under the name on a large picture, to read it by.
-pub(super) fn hero_shade(corners: f32) -> impl IntoElement {
-    picture_shade(corners, 0.3, 0.86)
-}
-
-/// The name on a large picture, and the line under it.
-pub(super) fn hero_words(level: usize, name: String, line: AnyElement, phone: bool) -> Div {
-    // Clear of the button beside them.
-    let clear = if phone { 24. } else { 210. };
-    div()
-        .absolute()
-        .left(px(24.))
-        .right(px(clear))
-        .bottom(px(if phone { 80. } else { 22. }))
-        .text_color(white())
-        .child(
-            div()
-                .id("hero-name")
-                .role(Role::Heading)
-                .aria_level(level)
-                .aria_label(name.clone())
-                .text_size(text::TITLE_1.px())
-                .line_height(text::TITLE_1.line_px())
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(name),
-        )
-        .child(
-            div()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(white().opacity(0.86))
-                .child(line),
-        )
 }
 
 /// A heading over part of a page.
@@ -859,7 +847,7 @@ pub(super) fn small_picture(id: &str, corners: f32) -> Div {
     on_colour(block, corners).children(shown(block, blocks::SMALL))
 }
 
-fn on_colour(block: &Block, corners: f32) -> Div {
+pub(super) fn on_colour(block: &Block, corners: f32) -> Div {
     // nothing-custom: block, a picture of a block on its colour.
     div()
         .absolute()

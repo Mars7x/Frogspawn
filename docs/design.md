@@ -22,6 +22,7 @@ All are in the app's data folder.
   A game can read it and never change it.
 - `installations/NAME/` is one installation. `installation.json` is what it is,
   `game/` has its worlds and settings, and `log.txt` is what the game last said.
+  `deaths.json` is how its hardcore worlds ended.
 - `settings.json` is for the whole launcher.
 
 Every download is checked against the sum its publisher gives, and comes only from
@@ -126,3 +127,17 @@ next colour round, to be seen.
 A world's picture is drawn from its save (`pictures/`): the land where the player was
 last, the buildings and animals near it, the time and the weather. All of it is shapes
 of our own, with none of Minecraft's pictures.
+
+## A world's numbers
+
+Beside what was played last is what its world says of the player (`numbers.rs` in the
+core), read from the game's own count, wherever the version keeps it. Survival has the
+time played, creative the blocks placed and hardcore the days survived. A server doesn't
+share its numbers.
+
+The game counts which mob killed a player, but not what else did. It only says so, once,
+in the log. So after a hardcore world is played, its end is looked for there, in the
+game's language, and kept.
+
+The pictures are drawn from the game's files as they're wanted, like the blocks. A mob is
+shown by its spawn egg.

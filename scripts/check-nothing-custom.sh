@@ -28,13 +28,15 @@
 #   block       The picture of a block an installation is shown as, large or
 #               on its card, with the shade its name is read by.
 #   game        What the running game draws.
+#   number      What a world has to say of whoever plays it: a large number,
+#               and pictures of the game's on tiles, with nothing to press.
 #
 # Run with the tests (`cargo test` runs it: src/launcher/tests.rs),
 # or alone: scripts/check-nothing-custom.sh
 set -eu
 cd "$(dirname "$0")/.."
 
-ALLOWED="block game"
+ALLOWED="block game number"
 
 find src -name '*.rs' \
     ! -path '*/tests.rs' | sort |

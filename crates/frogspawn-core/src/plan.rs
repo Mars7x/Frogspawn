@@ -331,6 +331,11 @@ impl Asset {
 }
 
 impl AssetIndex {
+    /// Where the one the game calls `name` is.
+    pub fn file(&self, store: &Store, name: &str) -> Option<PathBuf> {
+        self.objects.get(name).map(|asset| asset.path(store))
+    }
+
     pub fn read(index: &[u8]) -> Result<AssetIndex> {
         serde_json::from_slice(index).map_err(|error| Error::Unknown(error.to_string()))
     }

@@ -3,6 +3,7 @@
 //!
 //! - [`installation`]: the installations and where they're kept
 //! - [`worlds`]: their worlds, the backups of those, and their servers
+//! - [`numbers`]: how long and how far those were played
 //! - [`land`]: a piece of a world, for its picture
 //! - [`nbt`]: the form the game describes those in
 //! - [`version`]: Mojang's description of each version
@@ -32,6 +33,7 @@ pub mod loader;
 pub mod modrinth;
 pub mod mods;
 pub mod nbt;
+pub mod numbers;
 pub mod old;
 pub mod packs;
 pub mod pictures;

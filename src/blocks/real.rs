@@ -13,8 +13,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 const GAME: &str = "assets/minecraft/";
 /// What says how each is shown in the game's lists, since 1.21.4.
@@ -51,6 +50,10 @@ enum Shape {
 pub struct Real {
     pub blocks: Vec<Block>,
     shapes: HashMap<&'static str, Shape>,
+    /// What the game calls its mobs, by id.
+    mobs: HashMap<String, String>,
+    /// For what's drawn only once it's wanted.
+    files: Mutex<Files>,
 }
 
 /// The game's blocks, as they look now: out of the newest version that's here,
@@ -103,10 +106,14 @@ fn from_jar(jar: Jar) -> Result<Option<Real>> {
         let key = |id| place(id).unwrap_or(usize::MAX);
         key(id).cmp(&key(of)).then_with(|| name.cmp(other))
     });
-    let mut real = Real {
-        blocks: Vec::new(),
-        shapes: HashMap::new(),
-    };
+    let mobs = words.as_object().into_iter().flatten();
+    let mobs = mobs.filter_map(|(key, name)| {
+        let id = key.strip_prefix("entity.minecraft.")?;
+        Some((id.to_owned(), plain(name.as_str()?)))
+    });
+    let mobs = mobs.collect();
+    let mut blocks = Vec::new();
+    let mut shapes = HashMap::new();
     let mut seen = HashSet::new();
     for (name, id) in named {
         if seen.contains(&name) {
@@ -118,21 +125,29 @@ fn from_jar(jar: Jar) -> Result<Option<Real>> {
         seen.insert(name.clone());
         let ours = place(id).map(|at| &BLOCKS[at]);
         // They're there as long as Frogspawn is open.
+        let game: &'static str = String::leak(id.to_owned());
         let id: &'static str = match ours {
             Some(ours) => ours.id,
             // Ours has the name of another of theirs: snow, for one.
             None if BLOCKS.iter().any(|block| block.id == id) => String::leak(format!("{id}-")),
-            None => String::leak(id.to_owned()),
+            None => game,
         };
-        real.blocks.push(Block {
+        blocks.push(Block {
             id,
             name: String::leak(name),
-            game: id,
+            game,
             tint: ours.map_or_else(|| shape.colour(), |ours| ours.tint),
             order: ours.and_then(|ours| ours.order),
         });
-        real.shapes.insert(id, shape);
+        shapes.insert(id, shape);
     }
+    files.models.clear();
+    let real = Real {
+        blocks,
+        shapes,
+        mobs,
+        files: Mutex::new(files),
+    };
     Ok((!real.blocks.is_empty()).then_some(real))
 }
 
@@ -152,7 +167,7 @@ fn plain(name: &str) -> String {
 
 struct Files {
     jar: Jar,
-    models: HashMap<String, Option<Rc<Value>>>,
+    models: HashMap<String, Option<Arc<Value>>>,
     textures: HashMap<String, Option<Arc<RgbaImage>>>,
 }
 
@@ -205,11 +220,13 @@ impl Files {
         serde_json::from_slice(&part(&mut self.jar, path).ok()?).ok()
     }
 
-    fn one_model(&mut self, name: &str) -> Option<Rc<Value>> {
+    fn one_model(&mut self, name: &str) -> Option<Arc<Value>> {
         if let Some(known) = self.models.get(name) {
             return known.clone();
         }
-        let found = self.json(&format!("{GAME}models/{name}.json")).map(Rc::new);
+        let found = self
+            .json(&format!("{GAME}models/{name}.json"))
+            .map(Arc::new);
         self.models.insert(name.to_owned(), found.clone());
         found
     }
@@ -309,6 +326,15 @@ impl Files {
         });
         let layers: Vec<_> = layers.collect();
         (!layers.is_empty()).then_some(Shape::Flat(layers))
+    }
+
+    /// A block as it's placed, by its model's name.
+    fn placed(&mut self, id: &str) -> Option<Shape> {
+        let model = self.model(&format!("block/{id}"))?;
+        let mut sides = Vec::new();
+        self.sides(&model, &Shown::default(), &mut sides);
+        let sides = seen(sides, model.turned);
+        (!sides.is_empty()).then_some(Shape::Solid(sides))
     }
 
     fn sides(&mut self, model: &Model, shown: &Shown, sides: &mut Vec<Side>) {
@@ -882,13 +908,91 @@ impl Real {
 
     /// The picture of the block called `id`, `size` across.
     pub fn draw(&self, id: &str, size: u32) -> Option<Vec<u8>> {
-        let mut bytes = Cursor::new(Vec::new());
-        let picture = self.shapes.get(id)?.draw(size);
-        let quickly =
-            PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Sub);
-        picture.write_with_encoder(quickly).ok()?;
-        Some(bytes.into_inner())
+        packed(&self.shapes.get(id)?.draw(size))
     }
+
+    /// What the game calls the mob `id`.
+    pub fn mob(&self, id: &str) -> Option<&str> {
+        self.mobs.get(id).map(String::as_str)
+    }
+
+    /// Another of the game's pictures: a mob's egg (`egg/zombie`), a block
+    /// nobody has as one (`model/cactus`) or a texture (`item/feather`).
+    pub fn icon(&self, name: &str, size: u32) -> Option<Vec<u8>> {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let (kind, id) = name.split_once('/')?;
+        let shape = match kind {
+            "egg" => {
+                let egg = files.texture(&format!("item/{id}_spawn_egg"));
+                // Not every mob has one, nor every version one for each.
+                let one = egg.or_else(|| files.texture("item/bone"))?;
+                drop(files);
+                return packed(&whole(&[(one, [1.; 3])], size));
+            }
+            "model" => files.placed(id)?,
+            _ => {
+                let layers: Option<Vec<_>> = tinted(name)
+                    .iter()
+                    .map(|(name, colour)| Some((files.texture(name)?, *colour)))
+                    .collect();
+                drop(files);
+                return packed(&whole(&layers?, size));
+            }
+        };
+        drop(files);
+        packed(&shape.draw(size))
+    }
+}
+
+fn packed(picture: &RgbaImage) -> Option<Vec<u8>> {
+    let mut bytes = Cursor::new(Vec::new());
+    let quickly = PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Sub);
+    picture.write_with_encoder(quickly).ok()?;
+    Some(bytes.into_inner())
+}
+
+/// The textures a picture is made of, with their colours: the game keeps some
+/// grey.
+fn tinted(name: &str) -> Vec<(&str, [f32; 3])> {
+    const PLAIN: [f32; 3] = [1.; 3];
+    match name {
+        "item/splash_potion" => vec![
+            ("item/potion_overlay", [0.9, 0.2, 0.25]),
+            ("item/splash_potion", PLAIN),
+        ],
+        "block/vine" => vec![(name, [0.42, 0.75, 0.28])],
+        // Too dark to be seen on what they're on.
+        "block/wither_rose" => vec![(name, [2.2; 3])],
+        _ => vec![(name, PLAIN)],
+    }
+}
+
+/// Textures over each other, filling `size` as far as whole pixels go.
+fn whole(layers: &[(Arc<RgbaImage>, [f32; 3])], size: u32) -> RgbaImage {
+    let (wide, tall) = layers.first().map_or((1, 1), |layer| layer.0.dimensions());
+    let each = (size / wide.max(tall).max(1)).max(1);
+    let (left, top) = (
+        size.saturating_sub(wide * each) / 2,
+        size.saturating_sub(tall * each) / 2,
+    );
+    RgbaImage::from_fn(size, size, |x, y| {
+        let of = |part: u32, edge: u32| part.checked_sub(edge).map(|part| part / each);
+        let (Some(x), Some(y)) = (of(x, left), of(y, top)) else {
+            return Rgba([0; 4]);
+        };
+        let mut out = [0.; 4];
+        for (texture, colour) in layers {
+            let Some(dot) = texture.get_pixel_checked(x, y) else {
+                continue;
+            };
+            let [r, g, b, a] = dot.0.map(|part| f32::from(part) / 255.);
+            let new = [r * colour[0], g * colour[1], b * colour[2], 1.];
+            for (part, new) in out.iter_mut().zip(new) {
+                *part = new * a + *part * (1. - a);
+            }
+        }
+        pixel(out)
+    })
 }
 
 #[cfg(test)]

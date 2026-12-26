@@ -114,3 +114,37 @@ fn all_on_one_picture() {
     eprintln!("drawn in {:?}", start.elapsed());
     all.save(std::env::var_os("BLOCKS_TO").unwrap()).unwrap();
 }
+
+/// Every picture a world's card can show, on one picture:
+/// `BLOCKS_OF=client.jar ICONS_TO=icons.png`.
+#[test]
+#[ignore = "only for looking at"]
+fn icons_on_one_picture() {
+    let jar = std::env::var_os("BLOCKS_OF").unwrap();
+    let real = from_jar(open(std::path::Path::new(&jar)).unwrap());
+    let real = real.unwrap().unwrap();
+    let mut names: Vec<String> = crate::launcher::icons();
+    let mut mobs: Vec<&String> = real.mobs.keys().collect();
+    mobs.sort_unstable();
+    names.extend(mobs.into_iter().map(|mob| format!("egg/{mob}")));
+    let (size, across) = (160, 12);
+    let down = names.len().div_ceil(across) as u32;
+    let mut all = RgbaImage::from_pixel(size * across as u32, size * down, Rgba([30, 30, 31, 255]));
+    let start = std::time::Instant::now();
+    for (at, name) in names.iter().enumerate() {
+        let drawn = match name.strip_prefix("block:") {
+            Some(id) => {
+                let block = real.blocks.iter().find(|block| block.game == id);
+                block.and_then(|block| real.draw(block.id, size))
+            }
+            None => real.icon(name, size),
+        };
+        let drawn = drawn.unwrap_or_else(|| panic!("{name} isn’t there"));
+        let picture = image::load_from_memory(&drawn).unwrap().into_rgba8();
+        assert!(picture.pixels().any(|dot| dot.0[3] > 0), "{name} is empty");
+        let (x, y) = ((at % across) as u32 * size, (at / across) as u32 * size);
+        image::imageops::overlay(&mut all, &picture, x.into(), y.into());
+    }
+    eprintln!("{} drawn in {:?}", names.len(), start.elapsed());
+    all.save(std::env::var_os("ICONS_TO").unwrap()).unwrap();
+}

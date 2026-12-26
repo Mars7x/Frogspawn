@@ -87,6 +87,22 @@ pub fn free(all: &[Installation]) -> &'static str {
         .map_or(BLOCKS[0].id, |block| block.id)
 }
 
+/// The name of another of the game's pictures among the app's assets, once the
+/// game's are here: `item/feather`, or `egg/zombie`.
+pub fn icon(name: &str) -> Option<String> {
+    are_real().then(|| format!("blocks/icon/{SMALL}/{name}"))
+}
+
+/// The block the game calls `id`.
+pub fn of_game(id: &str) -> Option<&'static Block> {
+    all().iter().find(|block| block.game == id)
+}
+
+/// What the game calls the mob `id`.
+pub fn mob(id: &str) -> Option<&'static str> {
+    REAL.get()?.mob(id)
+}
+
 /// How large the game's are drawn, in pixels: where there are many, on a card,
 /// in a large picture, and as large as a window.
 pub const SMALL: u32 = 160;
@@ -153,6 +169,13 @@ fn large(real: &Real, id: &str, size: u32) -> Option<Vec<u8>> {
 pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
     if let Some(rest) = path.strip_prefix("blocks/behind/") {
         return behind::load(rest).ok_or_else(|| std::io::ErrorKind::NotFound.into());
+    }
+    if let Some(rest) = path.strip_prefix("blocks/icon/") {
+        let drawn = rest.split_once('/').and_then(|(size, name)| {
+            let size = size.parse().ok().filter(|size| *size <= LARGE)?;
+            REAL.get()?.icon(name, size)
+        });
+        return drawn.ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }
     let real = path.strip_prefix("blocks/real/").and_then(|rest| {
         let (size, id) = rest.split_once('/')?;

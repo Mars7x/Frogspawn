@@ -18,6 +18,7 @@ use frogspawn_core::launch::Place;
 use frogspawn_core::loader::{Loader, Offered};
 use frogspawn_core::modrinth::{self, Search};
 use frogspawn_core::mods::Added;
+use frogspawn_core::numbers;
 use frogspawn_core::packs::{self, Coming, Source};
 use frogspawn_core::prepare::{manifest, prepare};
 use frogspawn_core::signin::{self, Door, Member, Refused};
@@ -597,7 +598,8 @@ fn game(
         let _ = asking.try_send(News::Wants(sense));
     });
     let uses = (may, asks as Box<_>);
-    play::run(
+    let began = frogspawn_core::installation::now();
+    let ended = play::run(
         store,
         one,
         &ready,
@@ -606,7 +608,18 @@ fn game(
         (display, size),
         uses,
         progress,
-    )
+    );
+    // Its words, where the game isn't played in English.
+    let words = numbers::language(store, one).and_then(|code| {
+        let name = format!("minecraft/lang/{code}");
+        let of = |end| ready.assets.file(store, &format!("{name}.{end}"));
+        of("json").or_else(|| of("lang"))
+    });
+    let kept = numbers::keep_deaths(store, one, &player.name, words.as_deref(), began);
+    if let Err(error) = kept {
+        log::warn!("How a world ended isn’t noted down: {error}");
+    }
+    ended
 }
 
 #[cfg(test)]

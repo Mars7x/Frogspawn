@@ -483,6 +483,7 @@ impl Launcher {
     }
 
     /// Whether it has been asked to close.
+    #[cfg(test)]
     pub(super) fn is_closing(&self) -> bool {
         let game = self.game.as_ref();
         game.is_some_and(|game| game.then != Then::Nothing)
@@ -602,15 +603,11 @@ impl Launcher {
         let small = from.map_or(HERO_RADIUS, |origin| origin.corners());
         let large = if floating { HERO_RADIUS } else { 0. };
         let corners = small + (large - small) * eased;
-        let phone = breakpoints::available_width(window) < 550.;
         // Gone once the block has taken over, and back as it goes back.
         let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
-        let left = from.filter(|_| left > 0.).and_then(|origin| {
-            Some(
-                self.origin_looks(origin, corners, phone, style)?
-                    .opacity(left),
-            )
-        });
+        let left = from
+            .filter(|_| left > 0.)
+            .and_then(|origin| Some(self.origin_looks(origin, corners)?.opacity(left)));
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
             let playing = self.playing(game, shown, corners, window, cx);
