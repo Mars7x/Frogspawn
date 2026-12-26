@@ -560,7 +560,7 @@ final class LinuxDisplay implements DisplayImplementation {
         return buttons.length;
     }
 
-    /** Only the first versions are given one: they look around by hiding the pointer behind an empty one and
+    /** Only versions before alpha are given one: they look around by hiding the pointer behind an empty one and
      * putting it back in the middle each time. The window holds it meanwhile, as it does when it's grabbed. */
     public void setNativeCursor(Object cursor) {
         boolean hide = cursor == EMPTY;
@@ -573,7 +573,7 @@ final class LinuxDisplay implements DisplayImplementation {
 
     /** That a pixel can be left out. */
     public int getNativeCursorCapabilities() {
-        return Boolean.getBoolean("frogspawn.fixed") ? 1 : 0;
+        return Boolean.getBoolean("frogspawn.pointer") ? 1 : 0;
     }
 
     public int getMinCursorSize() {

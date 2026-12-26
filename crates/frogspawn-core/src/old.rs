@@ -131,9 +131,14 @@ pub(crate) fn words(
         "-Dawt.toolkit=frogspawn.Windows".into(),
         "-Djava.awt.graphicsenv=frogspawn.Screen".into(),
     ];
+    let among = |kinds: &[&str]| kinds.iter().any(|kind| version.starts_with(kind));
     // The first ones never look at their size again.
-    if version.starts_with("rd-") || version.starts_with("c0.") {
+    if among(&["rd-", "c0."]) {
         words.push("-Dfrogspawn.fixed=true".into());
+    }
+    // Till alpha they look around with a pointer that isn't seen.
+    if among(&["rd-", "c0.", "in-", "inf-"]) {
+        words.push("-Dfrogspawn.pointer=true".into());
     }
     (words, ("FROGSPAWN_GLFW", window_library.into()))
 }
