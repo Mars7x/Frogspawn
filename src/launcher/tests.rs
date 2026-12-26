@@ -900,6 +900,10 @@ fn what_was_played_stays_at_the_top_as_it_closes(cx: &mut TestAppContext) {
             launcher.play_at(&id, place.clone(), window, cx);
         });
     });
+    tried.window.run_until_parked();
+    // The world's picture is behind the bar meanwhile, over all there is.
+    let behind = tried.window.debug_bounds("starting-picture").unwrap();
+    assert_eq!(behind.size, size(px(1100.), px(800.)));
     tried.hear(game_picture());
     let played = Some((id, place));
     assert_eq!(top(&mut tried), played);

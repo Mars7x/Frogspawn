@@ -701,7 +701,10 @@ impl Launcher {
             };
             let spot = page.is_some();
             let behind = match page.and_then(|page| self.spot(&page)) {
-                Some((_, spot)) => div().child(full_picture(&spot, corners)),
+                Some((_, spot)) => div()
+                    .size_full()
+                    .debug_selector(|| "starting-picture".into())
+                    .child(full_picture(&spot, corners)),
                 None => {
                     let room = self.room().map_or(room, |room| room.size);
                     let from = from.and_then(|origin| Some(origin.stand()?.at(game.was?.size)));
