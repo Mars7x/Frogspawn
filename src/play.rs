@@ -9,7 +9,7 @@
 use frogspawn_core::Error;
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::Installation;
-use frogspawn_core::launch::{Place, Player, command, in_a_file};
+use frogspawn_core::launch::{Place, Player, command};
 use frogspawn_core::loader::Step;
 use frogspawn_core::prepare::Ready;
 use frogspawn_core::store::Store;
@@ -64,11 +64,10 @@ pub fn run(
     }
 
     let args = game.natives.join("arguments");
-    if game.reads_args {
-        let mut make = std::fs::OpenOptions::new();
-        let mut file = make.write(true).create_new(true).mode(0o600).open(&args)?;
-        file.write_all(&in_a_file(&game.args))?;
-    }
+    let mut make = std::fs::OpenOptions::new();
+    let mut file = make.write(true).create_new(true).mode(0o600).open(&args)?;
+    file.write_all(&game.hidden.words)?;
+    drop(file);
 
     let path = |option: &str, path: &Path| {
         let mut words = std::ffi::OsString::from(option);
@@ -95,10 +94,7 @@ pub fn run(
         boxed.arg(path(&format!("--env={name}="), Path::new(value)));
     }
     boxed.arg(BOX).arg(&game.program);
-    match game.reads_args {
-        true => boxed.arg(path("@", &args)),
-        false => boxed.args(&game.args),
-    };
+    boxed.args(&game.args).arg(path(game.hidden.mark, &args));
     boxed
         // It goes to the game, and to nothing else that starts meanwhile.
         .stdin(display)

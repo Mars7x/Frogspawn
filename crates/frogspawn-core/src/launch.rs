@@ -37,9 +37,35 @@ pub struct Command {
     pub folder: PathBuf,
     /// What it unpacks as it starts, and its temporary files.
     pub natives: PathBuf,
-    /// Whether its Java can read `args` from a file: see [`in_a_file`].
-    pub reads_args: bool,
+    /// What goes in a file only the player can open, in place of `args`:
+    /// everyone who uses the computer can see those a program is started with,
+    /// and the player's pass is one.
+    pub hidden: Hidden,
     pub reads: PathBuf,
+}
+
+/// The words a game is started with that others don't see.
+#[derive(Clone, Debug)]
+pub struct Hidden {
+    /// What the file has.
+    pub words: Vec<u8>,
+    /// What's put before the file's name.
+    pub mark: &'static str,
+}
+
+/// Reads the words for Java 8: `native/start/build.sh` makes this from what's
+/// beside it.
+const START: &[u8] = include_bytes!("../../../native/start/start.jar");
+
+/// Puts it where the game can read it. Its name changes with what's in it.
+fn start(store: &Store) -> Result<PathBuf> {
+    let sum = crate::sum::sum(crate::sum::Kind::Sha1, START);
+    let path = store.shared().join("start");
+    let path = path.join(format!("start-{}.jar", &sum[..12]));
+    if !path.exists() {
+        crate::store::write(&path, START)?;
+    }
+    Ok(path)
 }
 
 /// Where the game goes as it opens.
@@ -82,10 +108,14 @@ pub fn command(
     let version = &ready.version;
     let folder = installation.game_folder(store);
     let natives = installation.folder(store).join("natives");
+    // Java 9 and later read their words from a file by themselves.
+    let old = version.java() < 9;
+    let start = old.then(|| start(store)).transpose()?;
     let classpath = ready
         .plan
         .classpath
         .iter()
+        .chain(&start)
         .map(|jar| jar.to_string_lossy())
         .collect::<Vec<_>>()
         .join(":");
@@ -181,6 +211,7 @@ pub fn command(
     let start = of(|all| &all.jvm).into_iter();
     args.extend(start.map(|word| fill(word, "client")));
     let main = ready.loader.as_ref().map(|loader| &loader.main_class);
+    let seen = args.len();
     args.push(main.unwrap_or(&version.main_class).into());
     let rest = of(|all| &all.game).into_iter();
     args.extend(rest.map(|word| fill(word, &version.id)));
@@ -188,20 +219,37 @@ pub fn command(
     if ready.assets.map_to_resources {
         old::name_assets(store, &ready.assets, &named_assets)?;
     }
+    let hidden = match old {
+        true => {
+            let game = args.split_off(seen);
+            args.push("frogspawn.Start".into());
+            let each = game.iter().flat_map(|word| {
+                let word = word.as_encoded_bytes().iter();
+                word.copied().filter(|byte| *byte != 0).chain([0])
+            });
+            Hidden {
+                words: each.collect(),
+                mark: "",
+            }
+        }
+        false => Hidden {
+            words: in_a_file(&std::mem::take(&mut args)),
+            mark: "@",
+        },
+    };
     Ok(Command {
         program: java::program(store, version.java()),
         args,
         env,
-        reads_args: version.java() >= 9,
+        hidden,
         natives,
         reads: store.shared(),
         folder,
     })
 }
 
-/// `args` as Java 9 and later read them from a file, which only the player can
-/// open: anyone who uses the computer can see those a program is started with.
-pub fn in_a_file(args: &[OsString]) -> Vec<u8> {
+/// `args` as Java 9 and later read them from a file.
+fn in_a_file(args: &[OsString]) -> Vec<u8> {
     let mut file = Vec::new();
     for arg in args {
         file.push(b'"');
@@ -277,11 +325,11 @@ mod tests {
             Path::new("/lib"),
         )
         .unwrap();
-        let words: Vec<_> = command
-            .args
-            .iter()
-            .map(|arg| arg.to_string_lossy())
-            .collect();
+        assert!(command.args.is_empty());
+        assert_eq!(command.hidden.mark, "@");
+        let words = String::from_utf8(command.hidden.words).unwrap();
+        let words = words.lines().map(|word| word.trim_matches('"'));
+        let words: Vec<_> = words.collect();
         assert_eq!(words[0], "-Xmx4G");
         assert!(words[1].starts_with("-XX:ErrorFile=/"));
         assert_eq!(words[3], "-Dbrand=Frogspawn-");

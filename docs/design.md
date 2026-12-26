@@ -136,6 +136,10 @@ levels there, and has one place for its own, `level.mine` (`frogspawn.fixed`).
 The Java classes are kept compiled, in `lwjgl2.jar`, so that building Frogspawn takes
 no Java. After changing one, run `native/lwjgl2/build.sh`.
 
+The words a game is started with have the player's pass, and everyone who uses the
+computer can see them. So they're in a file only the player can open. Java 9 and later
+read it themselves. For Java 8 it's `native/start`, kept compiled in `start.jar`.
+
 ## Blocks
 
 An installation is shown as one of the game's blocks (`src/blocks/real.rs`). Once a
