@@ -1533,7 +1533,7 @@ impl Launcher {
             let page = modrinth::page(key);
             let row = ActionRow::new("See it on Modrinth")
                 .id("on-modrinth")
-                .suffix(icon("external-link", 16.).text_color(style.muted))
+                .outside(true)
                 .on_click(move |_, _, cx| cx.open_url(&page))
                 .build(style);
             parts.push(

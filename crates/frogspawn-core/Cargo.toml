@@ -16,7 +16,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true
 rustix.workspace = true
-# Downloads, encrypted by rustls.
+# Downloads, encrypted by rustls. Its usual library is slow to build, but the
+# smaller one (ring) has none of the encryption that's safe from quantum
+# computers.
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 # Checking what was downloaded.
 sha1 = "0.10"

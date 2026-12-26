@@ -29,6 +29,7 @@ use frogspawn_core::store::{Store, write};
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -239,7 +240,14 @@ fn in_line(store: &Store, tell: &Sender<News>) -> Sender<Ask> {
                     let (store, tell) = (store.clone(), tell.clone());
                     away("game", move || answer(&store, ask, &tell));
                 }
-                ask => answer(&store, ask, &tell),
+                // Should one fail badly, those after it are still made.
+                ask => {
+                    let work = AssertUnwindSafe(|| answer(&store, ask, &tell));
+                    if catch_unwind(work).is_err() {
+                        let why = "It couldn’t be done".to_owned();
+                        let _ = tell.try_send(News::Changed(Err(why)));
+                    }
+                }
             }
         }
     });

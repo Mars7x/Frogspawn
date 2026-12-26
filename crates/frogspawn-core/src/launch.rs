@@ -19,7 +19,8 @@ pub struct Player {
 
 /// Whether the game takes `name` for a player.
 pub fn is_player_name(name: &str) -> bool {
-    (3..=16).contains(&name.len())
+    // A few of the oldest have fewer than the three it takes now.
+    (1..=16).contains(&name.len())
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
@@ -199,7 +200,7 @@ mod tests {
     #[test]
     fn names_of_players() {
         assert!(is_player_name("Moss_Frog1"));
-        for bad in ["ab", "seventeen_letters", "with space", "é_é", ""] {
+        for bad in ["a-b", "seventeen_letters", "with space", "é_é", ""] {
             assert!(!is_player_name(bad), "{bad}");
         }
     }

@@ -6,8 +6,8 @@ use sha1::{Digest, Sha1};
 use sha2::{Sha256, Sha512};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How many files download at once.
@@ -106,7 +106,12 @@ pub struct Fetcher {
 
 impl Default for Fetcher {
     fn default() -> Self {
-        Fetcher::new(false)
+        // One for all, so that connections that are open are used again.
+        static ALL: OnceLock<ureq::Agent> = OnceLock::new();
+        Fetcher {
+            agent: ALL.get_or_init(|| Fetcher::new(false).agent).clone(),
+            plain: false,
+        }
     }
 }
 
