@@ -231,9 +231,14 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::XL))
-            .child(self.hero(one, false, phone, style, window, cx))
-            .child(tabs)
-            .child(pane)
+            .child(
+                div()
+                    .id("this-top")
+                    .focus_section()
+                    .child(self.hero(one, false, phone, style, window, cx)),
+            )
+            .child(div().id("this-tabs").focus_section().child(tabs))
+            .child(div().id("this-pane").focus_section().child(pane))
             .into_any_element()
     }
 

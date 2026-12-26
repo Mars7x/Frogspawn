@@ -285,6 +285,7 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
     );
     tried.press("escape");
     assert_eq!(tried.has(|launcher| launcher.pages.clone()), [page]);
+    assert_eq!(tried.focused(), "Installation", "where it was");
     tried.press("escape");
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
     assert!(tried.offers("Launch"), "its installation, from its card");
@@ -1110,7 +1111,7 @@ fn mods_from_a_friend_are_listed(cx: &mut TestAppContext) {
     let launcher = tried.launcher.clone();
     tried.window.update(|window, cx| {
         launcher.update(cx, |launcher, cx| {
-            launcher.go(Page::Installation(id), window);
+            launcher.go(Page::Installation(id), window, cx);
             cx.notify();
         });
     });
@@ -1164,4 +1165,192 @@ fn escape_closes_a_form_with_nothing_to_type(cx: &mut TestAppContext) {
         tried.press("escape");
         assert_eq!(tried.has(|launcher| launcher.open.clone()), None);
     }
+}
+
+/// Five installations, one with four worlds and two accounts.
+fn filled(cx: &mut TestAppContext) -> (Tried<'_>, String) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    for name in ["Pond", "Hill", "Cave", "Lake"] {
+        let new = Change::NewWorld(name.into(), Mode::Survival);
+        crate::holds::change(&tried.store, &one, new, 5).unwrap();
+    }
+    for name in ["Building", "Redstone", "Classic", "Friends"] {
+        installation::create(&tried.store, name, "tnt", "1.20.1").unwrap();
+    }
+    let all = installation::list(&tried.store).unwrap();
+    let held = all.iter().map(|one| {
+        let mut holds = crate::holds::look(&tried.store, one);
+        holds.opens = true;
+        (one.id.clone(), holds)
+    });
+    let held = held.collect();
+    let launcher = tried.launcher.clone();
+    tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, _| {
+            launcher.all = all;
+            launcher.settings.accounts.push(player());
+        });
+    });
+    tried.hear(News::Holds(held));
+    (tried, id)
+}
+
+/// The control the keyboard is on: its name, and where it is across, as the
+/// page may have scrolled.
+fn here(tried: &mut Tried) -> Option<(String, i32, i32)> {
+    let node = tried.window.a11y_focused()?;
+    let at = node.bounds()?;
+    let name = node.label().unwrap_or_default().to_owned();
+    Some((name, at.x0 as i32, at.x1 as i32))
+}
+
+#[skaera::test]
+fn the_arrows_reach_everything(cx: &mut TestAppContext) {
+    let (mut tried, id) = filled(cx);
+    let world = vec![Page::World(id.clone(), "Hill".into())];
+    let of = vec![Page::Installation(id)];
+    let views = [
+        (Tab::Play, vec![], Pane::Mods),
+        (Tab::Skins, vec![], Pane::Mods),
+        (Tab::Play, world, Pane::Mods),
+        (Tab::Play, of.clone(), Pane::Mods),
+        (Tab::Play, of.clone(), Pane::Holds),
+        (Tab::Play, of, Pane::Settings),
+    ];
+    for wide in [1100., 400.] {
+        tried.window.simulate_resize(size(px(wide), px(760.)));
+        for (tab, pages, pane) in &views {
+            let go = |tried: &mut Tried, keys: &[&str]| {
+                let launcher = tried.launcher.clone();
+                tried.window.update(|window, cx| {
+                    launcher.update(cx, |launcher, cx| {
+                        launcher.show_tab(*tab, cx);
+                        launcher.pages = pages.clone();
+                        launcher.pane = *pane;
+                        launcher.home_scroll.to_top();
+                        launcher.page_scroll.to_top();
+                        launcher.spot_scroll.to_top();
+                        window.focus(&launcher.surface);
+                        cx.notify();
+                    });
+                });
+                tried.window.run_until_parked();
+                for key in keys {
+                    tried.press(key);
+                }
+                here(tried)
+            };
+            go(&mut tried, &[]);
+            let mut every = Vec::new();
+            loop {
+                tried.window.update(|window, _| window.focus_next());
+                tried.window.run_until_parked();
+                let Some(at) = here(&mut tried) else { continue };
+                if every.contains(&at) {
+                    break;
+                }
+                every.push(at);
+            }
+            assert!(every.len() > 4, "{every:?}");
+            // On from each by every arrow, the shortest way there first.
+            let mut found = Vec::new();
+            let mut ways = std::collections::VecDeque::from([Vec::new()]);
+            while let Some(way) = ways.pop_front() {
+                for key in ["down", "up", "left", "right"] {
+                    let mut way: Vec<&str> = way.clone();
+                    way.push(key);
+                    let Some(at) = go(&mut tried, &way) else {
+                        continue;
+                    };
+                    if !found.contains(&at) {
+                        found.push(at);
+                        ways.push_back(way);
+                    }
+                }
+            }
+            for one in every {
+                assert!(
+                    found.contains(&one),
+                    "{one:?} in {pages:?} {pane:?} at {wide}"
+                );
+            }
+        }
+    }
+}
+
+/// Back on a page, the keyboard is on what it was on, and a page opens with it
+/// on what the page is for.
+#[skaera::test]
+fn the_keyboard_is_where_it_was(cx: &mut TestAppContext) {
+    let (mut tried, _) = filled(cx);
+    tried.choose("Building");
+    assert_eq!(tried.focused(), "Launch");
+    tried.press("escape");
+    assert_eq!(tried.focused(), "Building");
+    tried.press("down");
+    assert_eq!(tried.focused(), "Launch", "the button on it");
+    // The same for one that's pressed.
+    let card = tried.window.debug_bounds("hero-spot").unwrap();
+    let modifiers = Modifiers::default();
+    let middle = card.origin + point(px(60.), px(60.));
+    tried.window.simulate_click(middle, modifiers);
+    tried.window.run_until_parked();
+    assert_eq!(tried.has(|launcher| launcher.pages.len()), 1);
+    let name = tried.has(|launcher| match &launcher.pages[0] {
+        Page::World(_, name) => name.clone(),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(tried.focused(), "Play");
+    tried.press("escape");
+    assert_eq!(tried.focused(), name);
+}
+
+/// A page is as it was when it's seen again under the one that goes, and
+/// closes the way it opened.
+#[skaera::test]
+fn a_page_is_the_same_from_wherever_its_seen(cx: &mut TestAppContext) {
+    let (mut tried, id) = filled(cx);
+    cx_animates(&mut tried);
+    let world = Page::World(id.clone(), "Hill".into());
+    let of = Page::Installation(id);
+    let go = |tried: &mut Tried, page: &Page| {
+        let (launcher, page) = (tried.launcher.clone(), page.clone());
+        tried.window.update(|window, cx| {
+            launcher.update(cx, |launcher, cx| {
+                launcher.go(page, window, cx);
+                cx.notify();
+            });
+        });
+        tried.window.run_until_parked();
+    };
+    let row = |tried: &mut Tried| tried.window.debug_bounds("spot-installation").is_some();
+    go(&mut tried, &world);
+    assert!(row(&mut tried));
+    go(&mut tried, &of);
+    assert!(row(&mut tried), "as it's left");
+    let launcher = tried.launcher.clone();
+    tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.pane = Pane::Holds;
+            cx.notify();
+        });
+    });
+    tried.window.run_until_parked();
+    // From there, over its installation.
+    go(&mut tried, &world);
+    let left = |launcher: &Launcher| launcher.left.as_ref().map(|left| (left.at, left.under));
+    assert_eq!(tried.has(left), Some((2, true)));
+    tried.press("escape");
+    assert_eq!(tried.has(left), Some((3, false)));
+    // Not back into the picture it has there: it isn't what goes.
+    tried.press("escape");
+    assert_eq!(tried.has(left), Some((2, false)));
+    assert!(row(&mut tried));
+}
+
+fn cx_animates(tried: &mut Tried) {
+    tried.window.update(|_, cx| cx.set_animations_enabled(true));
 }

@@ -266,8 +266,8 @@ impl Launcher {
             };
             let on = Some(Page::Installation(one.id.clone()));
             let place = self.places.opens(on, page.clone(), looks);
-            let open = Self::act(cx, move |launcher, window, _| {
-                launcher.go(page.clone(), window);
+            let open = Self::act(cx, move |launcher, window, cx| {
+                launcher.go(page.clone(), window, cx);
             });
             let key = spot.key().to_owned();
             let words = match &spot {
@@ -358,11 +358,13 @@ impl Launcher {
             .children(servers)
     }
 
-    /// One world's or server's own page.
+    /// One world's or server's own page, over its installation's if it's
+    /// `within` that.
     pub(super) fn spot_page(
         &self,
         one: &Installation,
         spot: &Spot,
+        within: bool,
         room: f32,
         style: &Style,
         cx: &mut Context<Self>,
@@ -373,10 +375,14 @@ impl Launcher {
         let (of, shown) = (one.clone(), spot.clone());
         let inside = Self::still(
             cx,
-            "spot-still",
+            if within {
+                "spot-still-within"
+            } else {
+                "spot-still"
+            },
             same,
             move |launcher, style, window, cx| {
-                launcher.spot_inside(&of, &shown, phone, style, window, cx)
+                launcher.spot_inside(&of, &shown, within, phone, style, window, cx)
             },
         );
         let name = spot.name().to_owned();
@@ -394,10 +400,12 @@ impl Launcher {
             ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spot_inside(
         &self,
         one: &Installation,
         spot: &Spot,
+        within: bool,
         phone: bool,
         style: &Style,
         window: &mut Window,
@@ -405,10 +413,10 @@ impl Launcher {
     ) -> AnyElement {
         let shown = self.spot_hero(one, spot, false, phone, style, window, cx);
         // Which installation, where that isn't the page before.
-        let of = (self.pages.len() < 2).then(|| {
+        let of = (!within).then(|| {
             let page = Page::Installation(one.id.clone());
-            let open = Self::act(cx, move |launcher, window, _| {
-                launcher.go(page.clone(), window);
+            let open = Self::act(cx, move |launcher, window, cx| {
+                launcher.go(page.clone(), window, cx);
             });
             let row = ActionRow::new("Installation")
                 .id("spot-installation")
@@ -425,9 +433,17 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::XL))
-            .child(shown)
-            .children(of)
-            .children(parts)
+            .child(div().id("its-top").focus_section().child(shown))
+            .child(
+                div()
+                    .id("its-rest")
+                    .focus_section()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XL))
+                    .children(of)
+                    .children(parts),
+            )
             .into_any_element()
     }
 

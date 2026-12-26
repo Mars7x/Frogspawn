@@ -76,13 +76,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     messages::start();
     // Asked for first, to be answered while the GPU starts.
     let desktop = skaera::widgets::Desktop::request();
-    let store = Store::new(folder().ok_or("There’s no home folder to keep games in")?);
+    let folder = folder().ok_or("There’s no home folder to keep games in")?;
+    // The copy just closed may still be writing what this one is to read.
+    let turn = skaera::SaveTurn::wait_in(&folder);
+    let store = Store::new(folder);
     let (asks, news, first) = work::start(store.clone());
     let last = asks.clone();
     Application::new()
         .with_assets(Pictures)
+        .with_save_turn(turn)
         .run(move |cx: &mut App| {
             skaera::widgets::init(cx, desktop.wait());
+            cx.on_app_quit(move |cx| {
+                let last = last.clone();
+                cx.background_spawn(async move { work::finish(&last) })
+            })
+            .detach();
             let bounds = Bounds::centered(None, size(px(1120.), px(760.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -101,6 +110,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cx.quit();
             }
         });
-    work::finish(&last);
     Ok(())
 }

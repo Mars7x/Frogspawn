@@ -53,7 +53,7 @@ use mods::{Arrived, Finds, Job};
 pub use numbers::icons;
 pub use signin::Step;
 use signin::{First, Signing};
-use skaera::widgets::focus::Ring;
+use skaera::widgets::focus::{FocusPlace, Ring};
 use skaera::widgets::motion::{self, Presence};
 use skaera::widgets::navigation::SwipeState;
 use skaera::widgets::navigation::breakpoints;
@@ -69,6 +69,7 @@ use skaera::{
     UniformListScrollHandle, Window, div, kept, prelude::*, px,
 };
 use skins::{Drawn, Figure};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -211,7 +212,13 @@ pub struct Launcher {
     pages: Vec<Page>,
     pane: Pane,
     /// The page left, while they move, and whether it was under the new one.
-    left: Option<(Option<Page>, Instant)>,
+    left: Option<Left>,
+    /// Where the keyboard was on what each of them opened over.
+    were: Vec<Option<FocusPlace>>,
+    /// What the keyboard is on next, once the page shown is drawn.
+    next: Option<Next>,
+    /// Whether the first page is yet to say what the keyboard starts on.
+    starts: Cell<bool>,
     /// The pictures that pages grow out of.
     places: Places,
     holds: AllHolds,
@@ -421,6 +428,9 @@ impl Launcher {
             pages: Vec::new(),
             pane: Pane::Holds,
             left: None,
+            were: Vec::new(),
+            next: None,
+            starts: Cell::new(true),
             places: Places::default(),
             heard: 0,
             holds: AllHolds::new(),
@@ -823,11 +833,17 @@ impl Launcher {
     }
 
     /// Opens `page` over the one shown.
-    fn go(&mut self, page: Page, window: &mut Window) {
+    fn go(&mut self, page: Page, window: &mut Window, cx: &App) {
         if self.pages.last() == Some(&page) {
             return;
         }
-        self.left = Some((self.pages.last().cloned(), motion::now()));
+        self.left = Some(Left {
+            page: self.pages.last().cloned(),
+            at: self.pages.len(),
+            under: true,
+            since: motion::now(),
+        });
+        self.next = self.main_control(&page).map(Next::To);
         match &page {
             Page::Installation(id) => {
                 self.pane = Pane::Mods;
@@ -840,13 +856,31 @@ impl Launcher {
             _ => self.spot_scroll.to_top(),
         }
         self.pages.push(page);
+        self.were.push(self.ring.place(window, cx));
         window.focus(&self.surface);
+    }
+
+    /// What `page` is for, which the keyboard starts on.
+    fn main_control(&self, page: &Page) -> Option<&'static str> {
+        match page {
+            Page::Installation(id) => (!self.getting.contains_key(id)).then_some("play-this"),
+            Page::World(id, _) | Page::Server(id, _) => {
+                (!self.getting.contains_key(id)).then_some("play-its")
+            }
+            _ => None,
+        }
     }
 
     /// Back to the page under the one shown.
     fn back(&mut self, window: &mut Window) {
         if let Some(was) = self.pages.pop() {
-            self.left = Some((Some(was), motion::now()));
+            self.left = Some(Left {
+                page: Some(was),
+                at: self.pages.len() + 1,
+                under: false,
+                since: motion::now(),
+            });
+            self.next = self.were.pop().flatten().map(Next::Back);
             window.focus(&self.surface);
         }
     }
@@ -854,13 +888,22 @@ impl Launcher {
     /// Back from `page`, which is no more: it isn't under another either.
     fn back_for_good(&mut self, page: &Page, window: &mut Window) {
         self.back(window);
-        self.pages.retain(|one| one != page);
+        let mut were = std::mem::take(&mut self.were).into_iter();
+        self.pages.retain(|one| {
+            let was = were.next().flatten();
+            let stays = one != page;
+            if stays {
+                self.were.push(was);
+            }
+            stays
+        });
     }
 
     /// Back to the page to play from.
     fn go_home(&mut self, window: &mut Window) {
         self.back(window);
         self.pages.clear();
+        self.were.clear();
     }
 
     /// Says something was deleted, and how to take that back.
@@ -1099,7 +1142,7 @@ impl Launcher {
                 let to = self.with.as_deref().and_then(|id| self.one(id)).cloned();
                 if let (Some(from), Some(to)) = (self.one(&from).cloned(), to) {
                     self.alter(&from, Change::Move(world, to.clone()));
-                    self.go(Page::Installation(to.id), window);
+                    self.go(Page::Installation(to.id), window, cx);
                 }
             }
             _ => return,
@@ -1309,6 +1352,11 @@ impl Focusable for Launcher {
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ring.begin();
+        match self.next.take() {
+            Some(Next::To(id)) => window.focus(&self.ring.handle(id.into(), cx)),
+            Some(Next::Back(place)) => self.ring.give_back(&place, window, cx),
+            None => {}
+        }
         self.follow_origin();
         let style = cx.global::<Style>().clone();
         let floating = window::floating(window);
@@ -1318,31 +1366,32 @@ impl Render for Launcher {
         // The page left is drawn as long as it's seen.
         let left = self
             .left
-            .take_if(|(_, since)| !motion::page_progress(*since).1);
+            .take_if(|left| !motion::page_progress(left.since).1);
         drop(left);
-        let leaving = self.left.as_ref().map(|(page, _)| page.clone());
-        let leaving = leaving.filter(|_| motion::animate(cx));
+        let leaving = self.left.clone().filter(|_| motion::animate(cx));
         let phone = room < 550.;
+        // The ring goes at once, and is back once what it's round is in place.
+        let moving = leaving.is_some();
         let grows = leaving.as_ref().and_then(|left| {
+            // Out of its picture as it opens, and back into that as it closes.
             let shown = self.pages.last();
-            let opened = shown.and_then(|page| self.grows(left.as_ref(), page, phone, &style));
-            opened.or_else(|| self.grows(shown, left.as_ref()?, phone, &style))
+            match left.under {
+                true => self.grows(left.page.as_ref(), shown?, phone, &style),
+                false => self.grows(shown, left.page.as_ref()?, phone, &style),
+            }
         });
-        let leaving = leaving.map(|page| {
-            let page = self.page_of(page.as_ref(), room, &style, window, cx);
+        let leaving = leaving.map(|left| {
+            let page = self.page_of(left.page.as_ref(), left.at, room, &style, window, cx);
             NavigationView::new("left").page(page).into_any_element()
         });
         let under = !self.pages.is_empty() && self.swipe.uncovered() > 0.;
         let under = under.then(|| {
-            let below = self
-                .pages
-                .len()
-                .checked_sub(2)
-                .map(|at| self.pages[at].clone());
-            self.page_of(below.as_ref(), room, &style, window, cx)
+            let at = self.pages.len() - 1;
+            let below = at.checked_sub(1).map(|below| self.pages[below].clone());
+            self.page_of(below.as_ref(), at, room, &style, window, cx)
         });
         let shown = self.pages.last().cloned();
-        let page = self.page_of(shown.as_ref(), room, &style, window, cx);
+        let page = self.page_of(shown.as_ref(), self.pages.len(), room, &style, window, cx);
         let pages = NavigationView::new("pages")
             .page(page)
             .depth(self.pages.len())
@@ -1395,12 +1444,31 @@ impl Render for Launcher {
                         })),
                 ),
             )
-            .child(
-                self.ring
-                    .overlay(window.focus_visible(), cx.animations_enabled()),
-            );
+            .child(self.ring.overlay(
+                window.focus_visible() && !moving,
+                cx.animations_enabled() && !moving,
+            ));
         window::frame(window::surface(surface, floating, &style), floating, &style)
     }
+}
+
+/// The page gone from, seen for as long as it takes.
+#[derive(Clone)]
+struct Left {
+    page: Option<Page>,
+    /// How many pages in it is: none for the first.
+    at: usize,
+    /// Whether the one shown opened over it, rather than was under it.
+    under: bool,
+    since: Instant,
+}
+
+/// What the keyboard goes to.
+enum Next {
+    /// The control of this name.
+    To(&'static str),
+    /// Where it was before.
+    Back(FocusPlace),
 }
 
 /// Where something that scrolls has got to, and its bar.

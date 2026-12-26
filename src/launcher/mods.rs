@@ -360,7 +360,7 @@ impl Launcher {
         };
         self.words.update(cx, |words, cx| words.clear(cx));
         self.browse_scroll.to_top();
-        self.go(id.map_or(Page::Packs, Page::Browse), window);
+        self.go(id.map_or(Page::Packs, Page::Browse), window, cx);
         window.focus(&skaera::Focusable::focus_handle(&self.words, cx));
         self.seek(false, cx);
     }
@@ -658,8 +658,8 @@ impl Launcher {
         let others = of.filter(|_| !results.others.is_empty()).map(|one| {
             let rows = results.others.iter().map(|hit| {
                 let page = Page::Project(Some(one.id.clone()), hit.id.clone());
-                let open = Self::act(cx, move |launcher, window, _| {
-                    launcher.go(page.clone(), window);
+                let open = Self::act(cx, move |launcher, window, cx| {
+                    launcher.go(page.clone(), window, cx);
                 });
                 ActionRow::new(hit.title.clone())
                     .id(format!("other-{}", hit.id))
@@ -1139,8 +1139,8 @@ impl Launcher {
     ) -> impl IntoElement + use<> {
         let key = key_of(added);
         let page = Page::Project(Some(one.id.clone()), key.clone());
-        let open = Self::act(cx, move |launcher, window, _| {
-            launcher.go(page.clone(), window);
+        let open = Self::act(cx, move |launcher, window, cx| {
+            launcher.go(page.clone(), window, cx);
         });
         let (words, wrong) = self.mod_words(one, added);
         let symbol = match added.sort {

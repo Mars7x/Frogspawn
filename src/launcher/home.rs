@@ -47,10 +47,11 @@ pub(super) const CORNERS: f32 = radius::SURFACE - PictureCard::PADDING;
 const TABS: [Tab; 3] = [Tab::Play, Tab::Screenshots, Tab::Skins];
 
 impl Launcher {
-    /// `page`, or the one to play from.
+    /// `page`, or the one to play from, `at` so many pages in.
     pub(super) fn page_of(
         &mut self,
         page: Option<&Page>,
+        at: usize,
         room: f32,
         style: &Style,
         window: &mut Window,
@@ -71,7 +72,12 @@ impl Launcher {
                 self.project_page(one.as_ref(), key, room, style, cx)
             }
             Some(page) => match self.spot(page) {
-                Some((one, spot)) => self.spot_page(&one, &spot, room, style, cx),
+                Some((one, spot)) => {
+                    // From its installation's page, that's the one before.
+                    let before = at.checked_sub(2).and_then(|under| self.pages.get(under));
+                    let within = before == Some(&Page::Installation(one.id.clone()));
+                    self.spot_page(&one, &spot, within, room, style, cx)
+                }
                 None => self.gone_page(style, cx),
             },
             None if self.settings.accounts.is_empty() => self.welcome_page(room, style, window, cx),
@@ -207,6 +213,15 @@ impl Launcher {
             Some((one, spot)) => self.spot_hero(one, spot, true, phone, style, window, cx),
             None => self.hero(&first, true, phone, style, window, cx),
         };
+        // The keyboard starts on what's likely wanted, not on the header.
+        if self.starts.take() && self.surface.is_focused(window) {
+            let id = if last.is_some() {
+                "hero-spot"
+            } else {
+                "hero-last"
+            };
+            window.focus(&self.ring.handle(id.into(), cx));
+        }
         let under = width < NO_ROOM;
         let tall = (!under).then(|| Self::hero_tall(window, phone));
         let beside = match &last {
@@ -287,6 +302,8 @@ impl Launcher {
                 .child(div().flex().flex_wrap().gap(px(space::S)).children(buttons))
         };
         let grid = || div().flex().flex_wrap().gap(px(GAP));
+        // Tab goes from one part to the next.
+        let top = top.id("latest").focus_section();
         let mut inside = div().flex().flex_col().child(top);
         let mut buttons: Vec<Stateful<Div>> = news.collect();
         if !spots.is_empty() {
@@ -295,8 +312,12 @@ impl Launcher {
                 .iter()
                 .map(|(one, spot)| self.spot_card(one, spot, card, phone, style, cx));
             inside = inside
-                .child(section(title, std::mem::take(&mut buttons)))
-                .child(grid().children(cards));
+                .child(
+                    section(title, std::mem::take(&mut buttons))
+                        .id("add-worlds")
+                        .focus_section(),
+                )
+                .child(grid().children(cards).id("worlds").focus_section());
         }
         buttons.push(add);
         let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
@@ -307,8 +328,17 @@ impl Launcher {
         let long = (width - GAP * (across - 1.)) / across;
         let cards = others.iter().map(|one| self.banner(one, long, style, cx));
         inside
-            .child(section(title, buttons))
-            .child(grid().children(cards))
+            .child(
+                section(title, buttons)
+                    .id("add-installations")
+                    .focus_section(),
+            )
+            .child(
+                grid()
+                    .children(cards)
+                    .id("installations-all")
+                    .focus_section(),
+            )
             .into_any_element()
     }
 
@@ -658,8 +688,8 @@ impl Launcher {
         };
         let card = match page {
             Some(page) => {
-                let open = Self::act(cx, move |launcher, window, _| {
-                    launcher.go(page.clone(), window);
+                let open = Self::act(cx, move |launcher, window, cx| {
+                    launcher.go(page.clone(), window, cx);
                 });
                 let card = card.description("Open its page");
                 card.on_click(move |_, window, cx| open(window, cx))
@@ -778,8 +808,8 @@ impl Launcher {
             within: Within::Banner,
         };
         let place = self.places.opens(None, page.clone(), looks);
-        let open = Self::act(cx, move |launcher, window, _| {
-            launcher.go(page.clone(), window);
+        let open = Self::act(cx, move |launcher, window, cx| {
+            launcher.go(page.clone(), window, cx);
         });
         let stand = Stand::SMALL;
         let shown = stand.holds(block(&one.block), style);
@@ -824,8 +854,8 @@ impl Launcher {
         };
         let place = self.places.opens(None, page.clone(), looks);
         let picture = place.holds(picture);
-        let open = Self::act(cx, move |launcher, window, _| {
-            launcher.go(page.clone(), window);
+        let open = Self::act(cx, move |launcher, window, cx| {
+            launcher.go(page.clone(), window, cx);
         });
         let card = PictureCard::new(format!("open-{id}"), name)
             .description("Open its page")

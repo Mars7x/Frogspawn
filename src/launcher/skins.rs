@@ -263,10 +263,9 @@ impl Figure {
         }
         let turning = &mut self.stand.borrow_mut().turning;
         match event.keystroke.key.as_str() {
+            // Up and down go on to what's over and under it.
             "left" => turning.turn(-1., 0.),
             "right" => turning.turn(1., 0.),
-            "up" => turning.turn(0., 1.),
-            "down" => turning.turn(0., -1.),
             "home" => turning.face(false),
             _ => return,
         }
@@ -673,7 +672,7 @@ impl Launcher {
         let phone = room < 600.;
         let (wide, tall) = if phone { (width, 270.) } else { (250., 400.) };
         self.dress(cx);
-        let label = format!("{} in 3D. The arrow keys turn it", me.name);
+        let label = format!("{} in 3D. Left and Right turn it", me.name);
         let focus = self.figure.read(cx).focus.clone();
         let figure = self.figure.clone();
         // nothing-custom: game, what the figure stands on.
@@ -745,8 +744,12 @@ impl Launcher {
             .when(phone, |all| all.flex_col())
             .items_start()
             .gap(px(BESIDE))
-            .child(stage)
-            .child(rest.when(phone, |rest| rest.w_full()));
+            .child(stage.focus_section())
+            .child(
+                rest.when(phone, |rest| rest.w_full())
+                    .id("skins-rest")
+                    .focus_section(),
+            );
         page.scroll(&self.skins_scroll.0).content(self.comes(
             column("skins", &self.skins_scroll, side, width, inside, style),
             style,
