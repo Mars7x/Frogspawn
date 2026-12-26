@@ -123,6 +123,11 @@ impl Game {
         self.picture.is_none()
     }
 
+    #[cfg(test)]
+    pub fn has_keyboard(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     /// Whether its first picture waits for the bar.
     #[cfg(test)]
     pub fn waits(&self) -> bool {
@@ -415,6 +420,10 @@ impl Launcher {
                         }
                     });
                     installation::sort(&mut self.all);
+                    // The keyboard may be on Cancel, which goes.
+                    if let (Some(game), None) = (&self.game, &self.open) {
+                        window.focus(&game.focus);
+                    }
                     self.tell_focus(window);
                 }
             }
@@ -475,11 +484,17 @@ impl Launcher {
             Some(one) => self.look_at(&one.id),
             None => {}
         }
+        if self.shots.is_some() {
+            self.ask(Ask::Screenshots);
+        }
+        for (one, undo) in std::mem::take(&mut self.undo_after) {
+            self.alter(&one, Change::Undo(undo));
+        }
         let (id, place) = (game.id.clone(), game.place.clone());
         if game.picture.is_some() {
             self.played = Some((id.clone(), place.clone(), now()));
         }
-        let (began, last) = (game.began, game.last);
+        let (began, last, filled) = (game.began, game.last, game.filled);
         let then = std::mem::replace(&mut game.then, Then::Stay);
         if !matches!(then, Then::Quit | Then::Play(..)) && motion::animate(cx) {
             // Back into the page it came out of.
@@ -491,7 +506,15 @@ impl Launcher {
             // Once what was played is backed up.
             Then::Quit if backs_up => self.quit_when_kept(cx),
             Then::Quit => cx.quit(),
-            Then::Play(next, place) => self.play_at(&next, place, window, cx),
+            Then::Play(next, place) => {
+                self.play_at(&next, place, window, cx);
+                // The window is full for the next one, if there is one.
+                match &mut self.game {
+                    Some(next) => next.filled |= filled,
+                    None if filled && window.is_fullscreen() => window.toggle_fullscreen(),
+                    None => {}
+                }
+            }
             Then::Stay => {}
             Then::Nothing => match ended {
                 Ok(true) => {}
@@ -538,21 +561,29 @@ impl Launcher {
         };
         let asked = game.then != Then::Nothing;
         game.then = then;
-        if game.stage.is_none() || game.picture.is_none() {
+        if game.picture.is_none() {
             // Nothing to save yet.
             game.progress.stop.store(true, Ordering::Relaxed);
         } else if !asked {
             game.tell(Input::Close);
             let began = game.began;
+            // Asked again each time it was given longer.
             cx.spawn(async move |launcher, cx| {
-                cx.background_executor().timer(PATIENCE).await;
-                let _ = launcher.update(cx, |launcher, cx| {
-                    let there = launcher.game.as_ref();
-                    if there.is_some_and(|game| game.began == began) && launcher.open.is_none() {
-                        launcher.open = Some(Open::Frozen);
-                        cx.notify();
+                loop {
+                    cx.background_executor().timer(PATIENCE).await;
+                    let there = launcher.update(cx, |launcher, cx| {
+                        let there = launcher.game.as_ref();
+                        let there = there.is_some_and(|game| game.began == began);
+                        if there && launcher.open.is_none() {
+                            launcher.open = Some(Open::Frozen);
+                            cx.notify();
+                        }
+                        there
+                    });
+                    if !matches!(there, Ok(true)) {
+                        return;
                     }
-                });
+                }
             })
             .detach();
         }

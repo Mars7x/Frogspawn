@@ -177,7 +177,8 @@ fn run_alone(
             sort,
             anyway,
         } => {
-            let mut all = mods::identify(&fetcher, store, &one)?;
+            let was = mods::identify(&fetcher, store, &one)?;
+            let mut all = was.clone();
             let offered = match one.loader {
                 Some(_) => Offered::default(),
                 None => offered(&fetcher, store)?,
@@ -195,6 +196,7 @@ fn run_alone(
             let new = wanted.new.iter().map(|new| new.added.clone());
             all.splice(0..0, new);
             let next = Next {
+                was,
                 version: one.version.clone(),
                 loader: wanted.loader.or(one.loader.clone()),
                 all,
@@ -216,7 +218,7 @@ fn run_alone(
                 1 => "1 mod updated".to_owned(),
                 _ => format!("{count} mods updated"),
             };
-            let next = replaced(&one, all, updates.ready);
+            let next = replaced(&one, all.clone(), all, updates.ready);
             ready(&next.version, next.loader.as_ref())?;
             mods::apply(&fetcher, store, &mut one, next, Some(&why), progress)?;
         }
@@ -252,7 +254,7 @@ fn run_alone(
             let all = mods::identify(&fetcher, store, &one)?;
             let fits = mods::fits(&fetcher, &all, &version, loader.as_ref())?;
             let mut new = Vec::new();
-            let mut stay = all;
+            let mut stay = all.clone();
             for (file, fit) in fits {
                 match fit {
                     Fit::Works(next) => new.push((file, *next)),
@@ -291,7 +293,7 @@ fn run_alone(
             let next = Next {
                 version,
                 loader,
-                ..replaced(&one, stay, new)
+                ..replaced(&one, all, stay, new)
             };
             ready(&next.version, next.loader.as_ref())?;
             mods::apply(&fetcher, store, &mut one, next, Some(&why), progress)?;
@@ -322,12 +324,20 @@ fn run_alone(
 }
 
 /// `all` with each of `new` in the place of its file.
-fn replaced(one: &Installation, all: Vec<Added>, new: Vec<(String, mods::New)>) -> Next {
+fn replaced(
+    one: &Installation,
+    was: Vec<Added>,
+    all: Vec<Added>,
+    new: Vec<(String, mods::New)>,
+) -> Next {
     let all = all.into_iter().map(|there| {
-        let next = new.iter().find(|(file, _)| *file == there.file);
+        let next = new
+            .iter()
+            .find(|(file, new)| (new.added.sort, file) == (there.sort, &there.file));
         next.map_or(there, |(_, new)| new.added.clone())
     });
     Next {
+        was,
         version: one.version.clone(),
         loader: one.loader.clone(),
         all: all.collect(),
@@ -344,9 +354,16 @@ pub struct Newer {
     pub pack: Option<String>,
 }
 
+/// All that `one` has, with what Modrinth knows of it. Other changes to it
+/// only wait while that's written down, not while it's asked.
+fn known(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<Vec<Added>> {
+    let found = mods::look_up(fetcher, store, one)?;
+    crate::holds::alone(&[&one.id], || mods::note(store, one, &found))
+}
+
 pub fn newer(store: &Store, one: &Installation) -> Result<Newer> {
     let fetcher = Fetcher::default();
-    let all = mods::identify(&fetcher, store, one)?;
+    let all = known(&fetcher, store, one)?;
     let mut newer = Newer {
         mods: mods::updates(&fetcher, one, &all)?,
         pack: None,
@@ -465,7 +482,7 @@ pub fn waits(store: &Store, one: &Installation) -> Result<Vec<String>> {
             None => return Ok(vec![loader.kind.name().to_owned()]),
         },
     };
-    let all = mods::identify(&fetcher, store, one)?;
+    let all = known(&fetcher, store, one)?;
     let on: Vec<Added> = all.into_iter().filter(|added| added.on).collect();
     let (out, _) = left_out(&on, version, loader.as_ref())?;
     let names = on.into_iter().filter(|added| out.contains(&added.file));

@@ -232,9 +232,12 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (of, place) = (one.id.clone(), spot.place());
+        // Older ones open worlds from their own menu alone.
+        let opens = matches!(spot, Spot::Server(_)) || self.holds_of(&one.id).opens;
+        let does = if opens { "Play" } else { "Launch" };
         self.button(
             id,
-            button.label("Play"),
+            button.label(does),
             style,
             cx,
             move |launcher, window, cx| launcher.play_at(&of, place.clone(), window, cx),

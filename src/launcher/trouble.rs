@@ -2,6 +2,7 @@
 
 use super::{Launcher, Open};
 use frogspawn_core::launch::Place;
+use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::{self, Trouble};
 use skaera::widgets::motion::Phase;
 use skaera::widgets::style::space;
@@ -67,7 +68,7 @@ impl Launcher {
             launcher.close_dialog();
             if let Some(one) = launcher.one(&id).cloned() {
                 for file in &files {
-                    launcher.turn(&one, file, false);
+                    launcher.turn(&one, Sort::Mod, file, false);
                 }
                 launcher.play_at(&id, place.clone(), window, cx);
             }

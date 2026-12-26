@@ -393,6 +393,34 @@ fn deaths(store: &Store, one: &Installation) -> BTreeMap<String, Death> {
     serde_json::from_slice(&text).unwrap_or_default()
 }
 
+fn put_deaths(
+    store: &Store,
+    one: &Installation,
+    all: &BTreeMap<String, Death>,
+) -> crate::Result<()> {
+    let text = serde_json::to_vec_pretty(all).map_err(std::io::Error::other)?;
+    write(&deaths_file(store, one), &text)
+}
+
+/// Forgets how the life in `world` ended: another can come by that name.
+/// How it did, for [`remember_death`].
+pub(crate) fn forget_death(store: &Store, one: &Installation, world: &str) -> Option<Death> {
+    let mut all = deaths(store, one);
+    let death = all.remove(world)?;
+    let put = put_deaths(store, one, &all);
+    put.inspect_err(|error| log::warn!("A death isn\u{2019}t forgotten: {error}"))
+        .ok()?;
+    Some(death)
+}
+
+pub(crate) fn remember_death(store: &Store, one: &Installation, world: &str, death: Death) {
+    let mut all = deaths(store, one);
+    all.insert(world.to_owned(), death);
+    if let Err(error) = put_deaths(store, one, &all) {
+        log::warn!("A death isn\u{2019}t remembered: {error}");
+    }
+}
+
 /// The most of a log that's read, from its end.
 const LOG: u64 = 4 << 20;
 
@@ -439,8 +467,7 @@ pub fn keep_deaths(
         };
         all.insert(world, death);
     }
-    let text = serde_json::to_vec_pretty(&all).map_err(std::io::Error::other)?;
-    write(&deaths_file(store, one), &text)
+    put_deaths(store, one, &all)
 }
 
 /// The language `one` is played in, as the game has it.
@@ -678,5 +705,24 @@ mod tests {
             assert_eq!(of(other), None, "{other}");
         }
         assert_eq!(said(b"death.fell.accident.vines=%1$s fell\nx=y\n").len(), 1);
+    }
+
+    /// Another world can come by the name of one that's gone.
+    #[test]
+    fn a_death_goes_with_its_world() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = crate::installation::create(&store, "One", "hill", "26.4.1").unwrap();
+        let world = one.game_folder(&store).join("saves/Lake");
+        std::fs::create_dir_all(&world).unwrap();
+        let lava = Death {
+            cause: Some("attack.lava".into()),
+            by: None,
+        };
+        remember_death(&store, &one, "Lake", lava.clone());
+        let place = worlds::delete(&store, &one, "Lake").unwrap();
+        assert!(deaths(&store, &one).is_empty());
+        worlds::undelete(&store, &one, "Lake", &place).unwrap();
+        assert_eq!(deaths(&store, &one).remove("Lake"), Some(lava));
     }
 }

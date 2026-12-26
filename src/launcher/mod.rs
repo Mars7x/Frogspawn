@@ -29,7 +29,7 @@ mod worlds;
 use crate::blocks::free;
 use crate::enlarged;
 use crate::finds::{About, Newer, Reach, Sent, Task};
-use crate::holds::{AllHolds, Change, Done, Undo, View, new_for};
+use crate::holds::{AllHolds, Change, Done, Undo, View};
 use crate::screenshots::Screenshot;
 use crate::settings::Settings;
 use crate::work::{Ask, News, Wanted};
@@ -55,7 +55,7 @@ pub use numbers::icons;
 pub use signin::Step;
 use signin::{First, Signing};
 use skaera::widgets::focus::{FocusPlace, Ring};
-use skaera::widgets::motion::{self, Presence};
+use skaera::widgets::motion::{self, Presence, layer};
 use skaera::widgets::navigation::SwipeState;
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::style::{radius, text};
@@ -259,6 +259,11 @@ pub struct Launcher {
     signs: Option<Arc<Progress>>,
     /// What takes back the last thing deleted, while its message shows.
     undo: Option<(ToastId, Undo)>,
+    /// What was taken back while its installation was played, till it isn’t.
+    undo_after: Vec<(Installation, Undo)>,
+    /// The cape others see of each account, by who it is, as far as is known:
+    /// kept as another’s asked for.
+    capes_seen: HashMap<String, Option<String>>,
     /// Why the last game stopped, and what's played once a change that may
     /// mend it is made.
     crashed: Option<Crashed>,
@@ -269,8 +274,6 @@ pub struct Launcher {
     watching: Cell<bool>,
     /// Whether the window is as narrow as a phone's.
     phone: bool,
-    /// How often what others see has been chosen: only the last is sent.
-    shows: u64,
     /// The mods each was played with though they won't work, by file.
     dared: HashMap<String, Vec<String>>,
     /// What those waiting for a version still wait for.
@@ -466,12 +469,13 @@ impl Launcher {
             first: First::default(),
             signs: None,
             undo: None,
+            undo_after: Vec::new(),
             crashed: None,
             then_play: None,
             waiting: VecDeque::new(),
             watching: Cell::new(false),
             phone: false,
-            shows: 0,
+            capes_seen: HashMap::new(),
             dared: HashMap::new(),
             waits: HashMap::new(),
             with_worlds: false,
@@ -634,7 +638,11 @@ impl Launcher {
         };
         change(one);
         let one = one.clone();
-        match installation::written(&self.store, &one) {
+        self.keep(&one, cx);
+    }
+
+    fn keep(&mut self, one: &Installation, cx: &mut Context<Self>) {
+        match installation::written(&self.store, one) {
             Ok((path, bytes)) => self.ask(Ask::Keep(path, bytes)),
             Err(error) => self.fail("That couldn’t be saved", error, cx),
         }
@@ -777,8 +785,12 @@ impl Launcher {
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
                 self.dress(cx);
             }
-            News::Shown(_, Ok(())) => {}
-            News::Shown(kind, Err(why)) => {
+            News::Shown(_, _, Ok(())) => {}
+            News::Shown(kind, member, Err(why)) => {
+                // What others see is as it was, and can be tried again.
+                if kind == frogspawn_core::skins::Kind::Cape {
+                    self.cape_unseen(&member, cx);
+                }
                 let what = match kind {
                     frogspawn_core::skins::Kind::Skin => "Others still see your old skin",
                     frogspawn_core::skins::Kind::Cape => "Others still see your old cape",
@@ -1013,7 +1025,12 @@ impl Launcher {
             Undo::Accounts(all, me) => return self.accounts_back(all.clone(), *me, cx),
             Undo::Look(kind, bytes, all, me) => {
                 self.look_back(*kind, bytes, cx);
-                return self.accounts_back(all.clone(), *me, cx);
+                let was = self.me().skin;
+                self.accounts_back(all.clone(), *me, cx);
+                if self.me().skin != was {
+                    self.show_everyone(*kind, cx);
+                }
+                return;
             }
             Undo::Installation(one, _) => {
                 // Its worlds' pictures went with it, and are drawn anew.
@@ -1024,7 +1041,11 @@ impl Launcher {
             }
             Undo::World(one, ..) | Undo::Servers(one, _) | Undo::Mods(one, _) => one.clone(),
         };
-        self.alter(&one, Change::Undo(undo));
+        // The game wouldn’t have its files change under it.
+        match self.plays(&one.id) {
+            true => self.undo_after.push((one, undo)),
+            false => self.alter(&one, Change::Undo(undo)),
+        }
     }
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -1140,8 +1161,9 @@ impl Launcher {
                     return;
                 };
                 let block = free(&self.all);
-                match installation::create(&self.store, &typed, block, &version) {
+                match installation::make(&self.store, &typed, block, &version) {
                     Ok(one) => {
+                        self.keep(&one, cx);
                         let id = one.id.clone();
                         self.all.insert(0, one);
                         self.get_ready(&id, cx);
@@ -1234,7 +1256,12 @@ impl Launcher {
             Some(Open::MoveWorld(from, world)) => {
                 let to = self.with.as_deref().and_then(|id| self.one(id)).cloned();
                 if let (Some(from), Some(to)) = (self.one(&from).cloned(), to) {
-                    self.alter(&from, Change::Move(world, to.clone()));
+                    self.alter(&from, Change::Move(world.clone(), to.clone()));
+                    // Its page goes with it.
+                    let page = Page::World(from.id, world);
+                    if self.pages.last() == Some(&page) {
+                        self.back_for_good(&page, window);
+                    }
                     self.go(Page::Installation(to.id), window, cx);
                 }
             }
@@ -1310,8 +1337,10 @@ impl Launcher {
             self.fail("It couldn’t be made", "The versions aren’t known yet.", cx);
             return None;
         };
-        match new_for(&self.store, &self.all, &newest) {
+        let name = installation::free_name("Minecraft", &self.all);
+        match installation::make(&self.store, &name, free(&self.all), &newest) {
             Ok(one) => {
+                self.keep(&one, cx);
                 self.all.insert(0, one.clone());
                 self.get_ready(&one.id, cx);
                 Some(one)
@@ -1358,6 +1387,7 @@ impl Launcher {
         if self.may_close() {
             cx.quit();
         }
+        cx.notify();
     }
 
     /// A handler that changes the launcher.
@@ -1422,7 +1452,7 @@ impl Launcher {
         }
         match event.keystroke.key.as_str() {
             "w" | "q" if !modifiers.shift => self.quit(cx),
-            _ if self.open.is_some() => return,
+            _ if self.open.is_some() || covered => return,
             "1" if self.pages.is_empty() => self.show_tab(Tab::Play, cx),
             "2" if self.pages.is_empty() => self.show_tab(Tab::Screenshots, cx),
             "3" if self.pages.is_empty() => self.show_tab(Tab::Skins, cx),
@@ -1504,6 +1534,8 @@ impl Render for Launcher {
         self.tell_focus(window);
         self.hold(window, cx);
         let game = self.game_view(floating, &style, window, cx);
+        // Nothing under a game is reached.
+        let covered = self.game.as_ref().is_some_and(Game::is_shown);
         let shown = self
             .dialog
             .shown()
@@ -1521,7 +1553,7 @@ impl Render for Launcher {
             .font_weight(FontWeight::MEDIUM)
             .on_key_down(cx.listener(Self::keys))
             .child(self.places.room())
-            .child(pages)
+            .child(layer(pages).inert(covered))
             .children(game)
             .children(dialog)
             .child(

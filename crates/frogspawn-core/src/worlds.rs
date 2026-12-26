@@ -8,7 +8,7 @@ use crate::installation::{Installation, now};
 use crate::loader::{open, part};
 use crate::nbt::{self, Value};
 use crate::store::{Store, inside, move_if_there, write};
-use crate::{Error, Result};
+use crate::{Error, Result, numbers};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD as BASE64;
 use flate2::Compression;
@@ -372,12 +372,19 @@ fn described(name: &str, mode: Mode, seed: i64, form: Option<i32>, version: &str
     map(all)
 }
 
+/// How the life in a world in the trash ended.
+const DEATH: &str = "death.json";
+
 /// Puts a world and its backups in the trash. Where it's kept there.
 pub fn delete(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
     let from = home(store, one, world)?;
     let place = store.trash_place()?;
     std::fs::rename(from, place.join("world"))?;
     move_if_there(&kept(store, one, world)?, &place.join("backups"))?;
+    if let Some(death) = numbers::forget_death(store, one, world) {
+        let text = serde_json::to_vec(&death).map_err(std::io::Error::other)?;
+        write(&place.join(DEATH), &text)?;
+    }
     Ok(place)
 }
 
@@ -389,7 +396,12 @@ pub fn undelete(store: &Store, one: &Installation, world: &str, place: &Path) ->
         return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
     }
     std::fs::rename(place.join("world"), to)?;
-    move_if_there(&place.join("backups"), &kept(store, one, world)?)
+    move_if_there(&place.join("backups"), &kept(store, one, world)?)?;
+    let death = std::fs::read(place.join(DEATH)).ok();
+    if let Some(death) = death.and_then(|text| serde_json::from_slice(&text).ok()) {
+        numbers::remember_death(store, one, world, death);
+    }
+    Ok(())
 }
 
 // ---- backups
@@ -475,6 +487,11 @@ pub fn go_back(
     if let Err(error) = std::fs::rename(fresh.path().join("world"), &to) {
         std::fs::rename(&old, &to)?;
         return Err(error.into());
+    }
+    // Alive again, it can end in another way.
+    let now = list(store, one).into_iter().find(|now| now.folder == world);
+    if now.is_some_and(|now| numbers::read(store, one, &now).death.is_none()) {
+        numbers::forget_death(store, one, world);
     }
     prune(store, one, world, keep)
 }

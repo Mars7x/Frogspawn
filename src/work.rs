@@ -31,8 +31,8 @@ use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 /// The pack to make an installation from.
 #[derive(Clone, Debug)]
@@ -53,7 +53,7 @@ pub enum Ask {
     /// disk takes seconds where it's busy, so the window never does.
     Keep(PathBuf, Vec<u8>),
     /// To be told once all that was to be kept is.
-    Kept(std::sync::mpsc::Sender<()>),
+    Kept(mpsc::Sender<()>),
     Versions,
     /// All an installation needs, downloaded.
     GetReady(Installation, Arc<Progress>),
@@ -154,7 +154,8 @@ pub enum News {
     Looks(Vec<String>, Vec<String>),
     LookAdded(Kind, Result<String, String>),
     /// Whether everyone sees it now.
-    Shown(Kind, Result<(), String>),
+    /// By whom, too: their name at Mojang.
+    Shown(Kind, String, Result<(), String>),
     Picture(String, Option<View>),
     /// A change to mods is over.
     Tasked(u64, Result<Outcome, Stopped>),
@@ -185,6 +186,7 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     away("work", move || {
         let mut next = None;
         let mut lines = HashMap::new();
+        let mut looks: HashMap<String, mpsc::Sender<Ask>> = HashMap::new();
         while let Some(ask) = next.take().or_else(|| asked.recv_blocking().ok()) {
             match ask {
                 Ask::Keep(path, bytes) => {
@@ -203,6 +205,18 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                         let line: &Sender<Ask> = line;
                         let _ = line.try_send(Ask::Kept(done.clone()));
                     }
+                    for line in looks.values() {
+                        let _ = line.send(Ask::Kept(done.clone()));
+                    }
+                }
+                ask @ (Ask::ShowSkin(..) | Ask::ShowCape(..)) => {
+                    let (Ask::ShowSkin(member, ..) | Ask::ShowCape(member, _)) = &ask else {
+                        continue;
+                    };
+                    let line = looks
+                        .entry(member.id.clone())
+                        .or_insert_with(|| looks_in_line(&store, &tell));
+                    let _ = line.send(ask);
                 }
                 ask @ (Ask::Change(..) | Ask::Play { .. }) => {
                     let (Ask::Change(one, ..)
@@ -285,9 +299,34 @@ impl First {
     }
 }
 
+/// Shows others what one account wears, one after another. A skin is shown once
+/// no other has been chosen for a moment, or the app goes.
+fn looks_in_line(store: &Store, tell: &Sender<News>) -> mpsc::Sender<Ask> {
+    let (ask, asked) = mpsc::channel();
+    let (store, tell) = (store.clone(), tell.clone());
+    away("looks", move || {
+        let mut next = None;
+        while let Some(ask) = next.take().or_else(|| asked.recv().ok()) {
+            if matches!(ask, Ask::ShowSkin(..)) {
+                next = asked.recv_timeout(SETTLED).ok();
+            }
+            let again = matches!((&ask, &next), (Ask::ShowSkin(..), Some(Ask::ShowSkin(..))));
+            match ask {
+                Ask::Kept(done) => drop(done),
+                _ if again => {}
+                ask => answer(&store, ask, &tell),
+            }
+        }
+    });
+    ask
+}
+
+/// How long a skin is worn before others see it: some try a few on.
+const SETTLED: Duration = Duration::from_millis(1500);
+
 /// Waits till all that was to be kept is, before the app goes.
 pub fn finish(asks: &Sender<Ask>) {
-    let (done, kept) = std::sync::mpsc::channel();
+    let (done, kept) = mpsc::channel();
     if asks.try_send(Ask::Kept(done)).is_ok() {
         // Nobody says anything: it's done when nobody could any more.
         let _ = kept.recv();
@@ -384,11 +423,11 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let picture = std::fs::read(picture).unwrap_or_default();
             let door = Door::open();
             let shown = door.wear_skin(store, &member, &picture, slim);
-            News::Shown(Kind::Skin, shown.map_err(|why| why.to_string()))
+            News::Shown(Kind::Skin, member.id, shown.map_err(|why| why.to_string()))
         }
         Ask::ShowCape(member, cape) => {
             let shown = Door::open().wear_cape(store, &member, cape.as_deref());
-            News::Shown(Kind::Cape, shown.map_err(|why| why.to_string()))
+            News::Shown(Kind::Cape, member.id, shown.map_err(|why| why.to_string()))
         }
         Ask::Screenshots => News::Screenshots(screenshots::list(store)),
         Ask::Look(all) => News::Holds(holds::all(store, all)),

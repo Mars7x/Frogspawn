@@ -156,7 +156,7 @@ impl Launcher {
             .focus_ring(&self.ring)
             .on_activate(cx.listener(move |launcher, _, _, cx| {
                 if let Some(file) = &used {
-                    launcher.turn(&of, file, false);
+                    launcher.turn(&of, sort, file, false);
                     cx.notify();
                 }
             }))
@@ -217,7 +217,7 @@ impl Launcher {
             .gap(px(space::S))
             .children((free && !self.phone).then(|| self.remove_button(one, added, style, cx)))
             .child(about);
-        let (of, file) = (one.clone(), added.file.clone());
+        let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
         let mut row = RadioRow::new(
             format!("use-{key}"),
             added.name.clone(),
@@ -236,7 +236,7 @@ impl Launcher {
             row = row.subtitle_colour(skaera::widgets::feedback::warning(style));
         }
         row.on_activate(cx.listener(move |launcher, _, _, cx| {
-            launcher.turn(&of, &file, true);
+            launcher.turn(&of, sort, &file, true);
             cx.notify();
         }))
         .build(style, cx)

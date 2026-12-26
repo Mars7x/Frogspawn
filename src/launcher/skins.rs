@@ -27,10 +27,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-/// How long after the last skin chosen it's sent to Mojang.
-const SETTLED: Duration = Duration::from_millis(1500);
 /// A skin or a cape to choose.
 const CHOICE: (f32, f32) = (78., 112.);
 /// Between the figure and what's beside it.
@@ -504,8 +502,9 @@ impl Launcher {
     }
 
     pub(super) fn look_back(&mut self, kind: Kind, bytes: &[u8], cx: &mut Context<Self>) {
-        if let Err(error) = skins::add(&self.store, kind, bytes) {
-            self.fail("That couldn’t be put back", error, cx);
+        match skins::kept_at(&self.store, kind, bytes) {
+            Ok((_, path)) => self.ask(Ask::Keep(path, bytes.to_owned())),
+            Err(error) => self.fail("That couldn’t be put back", error, cx),
         }
         self.ask(Ask::Looks);
     }
@@ -550,7 +549,7 @@ impl Launcher {
     /// Has Mojang show others the skin or the cape that's worn now, once
     /// nothing else has been chosen for a moment. A cape they don't own is
     /// theirs alone to see: what others see stays.
-    fn show_everyone(&mut self, kind: Kind, cx: &mut Context<Self>) {
+    pub(super) fn show_everyone(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if kind == Kind::Cape {
             let Some(me) = self.settings.account_mut() else {
                 return;
@@ -564,20 +563,11 @@ impl Launcher {
             self.seen(worn.as_deref(), cx);
             return;
         }
-        self.shows += 1;
-        let (shows, me) = (self.shows, self.me());
-        cx.spawn(async move |launcher, cx| {
-            cx.background_executor().timer(SETTLED).await;
-            let _ = launcher.update(cx, |launcher, _| {
-                let path = skins::skin(&launcher.store, &me.skin, me.slim);
-                if let (true, Some(member), Some(path)) =
-                    (launcher.shows == shows, member(&me), path)
-                {
-                    launcher.ask(Ask::ShowSkin(member, path, me.slim));
-                }
-            });
-        })
-        .detach();
+        let me = self.me();
+        let path = skins::place(&self.store, &me.skin, me.slim);
+        if let (Some(member), Some(path)) = (member(&me), path) {
+            self.ask(Ask::ShowSkin(member, path, me.slim));
+        }
     }
 
     /// Has others see the cape with this picture, or none.
@@ -595,7 +585,24 @@ impl Launcher {
         let id = me.capes.iter().find(|cape| cape.worn);
         let id = id.map(|cape| cape.id.clone());
         if let Some(member) = member(me) {
+            let worn = was.into_iter().find(|cape| cape.worn).map(|cape| cape.id);
+            self.capes_seen.insert(member.id.clone(), worn);
             self.ask(Ask::ShowCape(member, id));
+        }
+        self.dressed_anew(None, cx);
+    }
+
+    /// Others still see the cape that `member` had before.
+    pub(super) fn cape_unseen(&mut self, member: &str, cx: &mut Context<Self>) {
+        let Some(was) = self.capes_seen.remove(member) else {
+            return;
+        };
+        let mut all = self.settings.accounts.iter_mut();
+        let Some(who) = all.find(|who| who.member.as_deref() == Some(member)) else {
+            return;
+        };
+        for cape in &mut who.capes {
+            cape.worn = Some(&cape.id) == was.as_ref();
         }
         self.dressed_anew(None, cx);
     }

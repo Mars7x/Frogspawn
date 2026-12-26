@@ -8,7 +8,7 @@ use frogspawn_core::crash::{Cause, Crash};
 use frogspawn_core::modrinth::{Found, Sort};
 use frogspawn_core::mods::Added;
 use frogspawn_core::packs::Coming;
-use frogspawn_core::signin::Refused;
+use frogspawn_core::signin::{Owned, Refused};
 use frogspawn_core::skins::{self, Kind};
 use frogspawn_core::store::write;
 use frogspawn_sound::Sense;
@@ -140,6 +140,11 @@ fn one_is_made_and_gets_ready(cx: &mut TestAppContext) {
     let id = tried.make();
     assert!(tried.has(|launcher| launcher.open.is_none()));
     let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    // Kept before anything else is asked about it.
+    let Some(Ask::Keep(path, bytes)) = asked.find(|ask| matches!(ask, Ask::Keep(..))) else {
+        panic!("it isn’t kept");
+    };
+    write(&path, &bytes).unwrap();
     let Some(Ask::GetReady(one, _)) = asked.find(|ask| matches!(ask, Ask::GetReady(..))) else {
         panic!("it isn’t being downloaded");
     };
@@ -461,6 +466,18 @@ fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     assert!(skins::own(&tried.store, Kind::Skin).is_empty());
     tried.choose("Undo");
     assert_eq!(tried.has(|launcher| launcher.me().skin), id);
+    // Others see it again as well.
+    let asked = std::iter::from_fn(|| tried.asked.try_recv().ok()).collect::<Vec<_>>();
+    let mut shown = asked.iter().filter_map(|ask| match ask {
+        Ask::ShowSkin(_, picture, _) => picture.file_stem()?.to_str(),
+        _ => None,
+    });
+    assert_eq!(shown.next_back(), Some(&*id));
+    for ask in asked {
+        if let Ask::Keep(path, bytes) = ask {
+            write(&path, &bytes).unwrap();
+        }
+    }
     assert_eq!(skins::own(&tried.store, Kind::Skin), [id]);
 }
 
@@ -1230,6 +1247,7 @@ fn filled(cx: &mut TestAppContext) -> (Tried<'_>, String) {
     for name in ["Building", "Redstone", "Classic", "Friends"] {
         installation::create(&tried.store, name, "tnt", "1.20.1").unwrap();
     }
+    tried.settings();
     let all = installation::list(&tried.store).unwrap();
     let held = all.iter().map(|one| {
         let mut holds = crate::holds::look(&tried.store, one);
@@ -1489,4 +1507,103 @@ fn looks_are_as_they_were_chosen(cx: &mut TestAppContext) {
     tried.hear(kept());
     heard(&mut tried);
     assert_eq!(shown(&mut tried), "Dusk+ Rays Bright+ Smooth Plain+");
+}
+
+/// While a game's in front, the keyboard gets nowhere under it, and the game
+/// has it once it shows itself.
+#[skaera::test]
+fn the_keyboard_is_the_games(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Launch");
+    for _ in 0..5 {
+        tried.press("tab");
+        assert!(["", "Cancel"].contains(&&*tried.focused()));
+    }
+    tried.press("ctrl-n");
+    assert!(tried.has(|launcher| launcher.open.is_none()));
+    assert!(tried.offers("Cancel"));
+    tried.hear(game_picture());
+    let launcher = tried.launcher.clone();
+    assert!(tried.window.update(|window, cx| {
+        let game = launcher.read(cx).game.as_ref().unwrap();
+        game.has_keyboard(window)
+    }));
+}
+
+/// Someone who gives a game longer is asked again.
+#[skaera::test]
+fn a_game_that_never_closes_can_be_stopped(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Launch");
+    tried.hear(game_picture());
+    let launcher = tried.launcher.clone();
+    tried
+        .window
+        .update(|_, cx| launcher.update(cx, Launcher::exit));
+    for _ in 0..3 {
+        tried
+            .window
+            .executor()
+            .advance_clock(Duration::from_secs(21));
+        tried.window.run_until_parked();
+        assert!(tried.has(|launcher| launcher.open == Some(Open::Frozen)));
+        tried.press("escape");
+        assert!(tried.has(|launcher| launcher.open.is_none()));
+    }
+}
+
+/// Files aren't put back in an installation while it's played.
+#[skaera::test]
+fn whats_taken_back_waits_for_the_game(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let undo = Undo::World(one, "Lake".into(), "/none".into());
+    tried.hear(News::Changed(Ok(Done::Deleted("Removed".into(), undo))));
+    tried.choose("Launch");
+    tried.choose("Undo");
+    let undoes = |tried: &mut Tried| {
+        std::iter::from_fn(|| tried.asked.try_recv().ok())
+            .any(|ask| matches!(ask, Ask::Change(_, Change::Undo(_), _)))
+    };
+    assert!(!undoes(&mut tried));
+    tried.hear(News::Ended(Ok(true)));
+    assert!(undoes(&mut tried));
+}
+
+/// A cape others don't see after all can be chosen again.
+#[skaera::test]
+fn a_cape_can_be_tried_again(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let cape = |id: &str, worn| Owned {
+        id: id.into(),
+        name: id.into(),
+        picture: format!("{id}-picture"),
+        worn,
+    };
+    let launcher = tried.launcher.clone();
+    let member = tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, cx| {
+            let me = launcher.settings.account_mut().unwrap();
+            me.capes = vec![cape("old", true), cape("new", false)];
+            me.cape = Some("new-picture".into());
+            launcher.show_everyone(Kind::Cape, cx);
+            launcher.me().member.unwrap()
+        })
+    });
+    let worn = |tried: &mut Tried| {
+        let me = tried.has(|launcher| launcher.me());
+        me.capes
+            .into_iter()
+            .find(|cape| cape.worn)
+            .map(|cape| cape.id)
+    };
+    assert_eq!(worn(&mut tried).as_deref(), Some("new"));
+    tried.hear(News::Shown(Kind::Cape, member, Err("No internet".into())));
+    assert_eq!(worn(&mut tried).as_deref(), Some("old"));
 }

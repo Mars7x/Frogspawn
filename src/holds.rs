@@ -1,10 +1,10 @@
 //! What each installation holds, its worlds and servers, with a picture of
 //! each; and the changes made to them, away from the window.
 
-use crate::blocks::free;
 use crate::settings::Account;
 use frogspawn_core::fetch::Fetcher;
 use frogspawn_core::installation::{self, Installation};
+use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::{self, Added, Before, Removed};
 use frogspawn_core::nbt::Value;
 use frogspawn_core::numbers::{self, Numbers};
@@ -91,10 +91,10 @@ pub enum Change {
     AddServer(Server),
     RemoveServer(Server),
     AddFile(PathBuf),
-    Turn(String, bool),
+    Turn(Sort, String, bool),
     /// Its packs in this order, the one on top first.
     Order(Vec<String>),
-    RemoveMod(String),
+    RemoveMod(Sort, String),
     /// The last change to its mods stays: no more way back.
     Keep,
     /// The game has closed: what was played since then is backed up.
@@ -209,17 +209,17 @@ fn changed(store: &Store, one: &Installation, change: Change, keep: usize) -> Re
             let name = mod_name(store, one, &file);
             return Ok(Done::Say(format!("{name} added")));
         }
-        Change::Turn(file, on) => {
-            mods::turn(store, one, &file, on)?;
+        Change::Turn(sort, file, on) => {
+            mods::turn(store, one, sort, &file, on)?;
             return Ok(Done::Chosen(one.id.clone()));
         }
         Change::Order(files) => {
             mods::reorder(store, one, &files)?;
             return Ok(Done::Chosen(one.id.clone()));
         }
-        Change::RemoveMod(file) => {
+        Change::RemoveMod(sort, file) => {
             let name = mod_name(store, one, &file);
-            let removed = mods::remove(store, one, &file)?;
+            let removed = mods::remove(store, one, sort, &file)?;
             let undo = Undo::Mods(one.clone(), removed);
             return Ok(Done::Deleted(format!("{name} removed"), undo));
         }
@@ -263,13 +263,6 @@ fn seed(name: &str) -> i64 {
     let mut hasher = DefaultHasher::new();
     (name, std::time::SystemTime::now(), std::process::id()).hash(&mut hasher);
     hasher.finish().cast_signed()
-}
-
-/// An installation for a world or server that's to have a new one: its name
-/// and block are free, and its version is the newest.
-pub fn new_for(store: &Store, all: &[Installation], version: &str) -> Result<Installation> {
-    let name = installation::free_name("Minecraft", all);
-    installation::create(store, &name, free(all), version)
 }
 
 /// What's in all of these, read at the same time.

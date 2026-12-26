@@ -555,11 +555,6 @@ impl State {
 
     fn input(&mut self, input: Input) {
         let time = self.time();
-        let done = |pointer: &wl_pointer::WlPointer| {
-            if pointer.version() >= 5 {
-                pointer.frame();
-            }
-        };
         match input {
             // Keys and buttons still are.
             Input::Motion(x, y) if self.is_busy() => self.missed = Some((x, y)),
@@ -599,34 +594,7 @@ impl State {
                     keyboard.modifiers(serial, held, latched, locked, layout);
                 }
             }
-            Input::Motion(x, y) => {
-                let Some(surface) = self.surface.clone().filter(|_| self.shown) else {
-                    return;
-                };
-                let (dx, dy) = (x - self.at.0, y - self.at.1);
-                self.at = (x, y);
-                if !self.entered {
-                    self.entered = true;
-                    let serial = self.serial();
-                    for pointer in &self.pointers {
-                        pointer.enter(serial, &surface, x, y);
-                        // Old GLFW takes the place only from a move.
-                        pointer.motion(time, x, y);
-                        done(pointer);
-                    }
-                    return;
-                }
-                let now = self.start.elapsed().as_micros() as u64;
-                for relative in &self.relatives {
-                    relative.relative_motion((now >> 32) as u32, now as u32, dx, dy, dx, dy);
-                }
-                for pointer in &self.pointers {
-                    if self.lock.is_none() {
-                        pointer.motion(time, x, y);
-                    }
-                    done(pointer);
-                }
-            }
+            Input::Motion(x, y) => self.moved(x, y),
             Input::Turn { by, raw } => {
                 let now = self.start.elapsed().as_micros() as u64;
                 for relative in &self.relatives {
@@ -636,6 +604,10 @@ impl State {
                 self.pointers.iter().for_each(done);
             }
             Input::Button(button, down) => {
+                // Where it's pressed, even while the game hasn't answered.
+                if let Some((x, y)) = self.missed.take() {
+                    self.moved(x, y);
+                }
                 let serial = self.serial();
                 let state = match down {
                     true => wl_pointer::ButtonState::Pressed,
@@ -669,6 +641,37 @@ impl State {
                     toplevel.close();
                 }
             }
+        }
+    }
+
+    /// The pointer is at another place of the game's.
+    fn moved(&mut self, x: f64, y: f64) {
+        let time = self.time();
+        let Some(surface) = self.surface.clone().filter(|_| self.shown) else {
+            return;
+        };
+        let (dx, dy) = (x - self.at.0, y - self.at.1);
+        self.at = (x, y);
+        if !self.entered {
+            self.entered = true;
+            let serial = self.serial();
+            for pointer in &self.pointers {
+                pointer.enter(serial, &surface, x, y);
+                // Old GLFW takes the place only from a move.
+                pointer.motion(time, x, y);
+                done(pointer);
+            }
+            return;
+        }
+        let now = self.start.elapsed().as_micros() as u64;
+        for relative in &self.relatives {
+            relative.relative_motion((now >> 32) as u32, now as u32, dx, dy, dx, dy);
+        }
+        for pointer in &self.pointers {
+            if self.lock.is_none() {
+                pointer.motion(time, x, y);
+            }
+            done(pointer);
         }
     }
 
@@ -1230,6 +1233,13 @@ fn modifier_keys(held: u32, keys: &HashSet<u32>) -> Vec<(u32, bool)> {
         .map(|(mask, key)| (key, held & mask != 0))
         .filter(|(key, down)| keys.contains(key) != *down)
         .collect()
+}
+
+/// That's all for now.
+fn done(pointer: &wl_pointer::WlPointer) {
+    if pointer.version() >= 5 {
+        pointer.frame();
+    }
 }
 
 #[cfg(test)]

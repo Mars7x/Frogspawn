@@ -6,6 +6,7 @@ use crate::work::Ask;
 use frogspawn_core::crash::{Cause, Crash};
 use frogspawn_core::installation::MEMORY;
 use frogspawn_core::launch::Place;
+use frogspawn_core::modrinth::Sort;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::style::{space, text};
 use skaera::widgets::{AlertDialog, Button, ButtonSize, Dialog, ResponseAppearance, Style};
@@ -157,7 +158,7 @@ impl Launcher {
             }
             // It's played once these are done.
             Mend::TurnOff(file) => {
-                self.turn(&one, file, false);
+                self.turn(&one, Sort::Mod, file, false);
                 self.play_at(&id, place, window, cx);
             }
             Mend::Memory(memory) => {

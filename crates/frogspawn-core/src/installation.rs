@@ -120,7 +120,14 @@ pub fn sort(all: &mut [Installation]) {
 
 /// Makes a new one, with a folder that's its own.
 pub fn create(store: &Store, name: &str, block: &str, version: &str) -> Result<Installation> {
-    let made = Installation {
+    let made = make(store, name, block, version)?;
+    save(store, &made)?;
+    Ok(made)
+}
+
+/// The same, but for writing down what it is.
+pub fn make(store: &Store, name: &str, block: &str, version: &str) -> Result<Installation> {
+    Ok(Installation {
         id: new_folder(store, name)?,
         name: name.to_owned(),
         block: block.to_owned(),
@@ -138,9 +145,7 @@ pub fn create(store: &Store, name: &str, block: &str, version: &str) -> Result<I
         played: None,
         joined: BTreeMap::new(),
         added: BTreeMap::new(),
-    };
-    save(store, &made)?;
-    Ok(made)
+    })
 }
 
 /// Makes a folder for an installation called `name`. Its name.

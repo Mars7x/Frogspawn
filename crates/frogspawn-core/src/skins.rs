@@ -99,19 +99,20 @@ fn named(id: &str) -> bool {
 
 /// The picture of a skin, if it's here.
 pub fn skin(store: &Store, id: &str, slim: bool) -> Option<PathBuf> {
-    let path = match BUILT_IN.contains(&id) {
+    place(store, id, slim).filter(|path| path.is_file())
+}
+
+/// Where the picture of a skin is, or will be.
+pub fn place(store: &Store, id: &str, slim: bool) -> Option<PathBuf> {
+    match BUILT_IN.contains(&id) {
         true => {
             let arms = if slim { "slim" } else { "wide" };
-            store
-                .looks()
-                .join("game")
-                .join(arms)
-                .join(format!("{id}.png"))
+            let all = store.looks().join("game").join(arms);
+            Some(all.join(format!("{id}.png")))
         }
-        false if named(id) => Kind::Skin.folder(store).join(format!("{id}.png")),
-        false => return None,
-    };
-    path.is_file().then_some(path)
+        false if named(id) => Some(Kind::Skin.folder(store).join(format!("{id}.png"))),
+        false => None,
+    }
 }
 
 /// The picture of a cape, if it's here.
@@ -136,6 +137,13 @@ fn size(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// Keeps a skin or a cape of the player's, and gives its name.
 pub fn add(store: &Store, kind: Kind, bytes: &[u8]) -> Result<String> {
+    let (id, path) = kept_at(store, kind, bytes)?;
+    write(&path, bytes)?;
+    Ok(id)
+}
+
+/// What a picture is called and where it's kept, if it's one of `kind`.
+pub fn kept_at(store: &Store, kind: Kind, bytes: &[u8]) -> Result<(String, PathBuf)> {
     let fits = bytes.len() <= LIMIT
         && matches!(
             (kind, size(bytes)),
@@ -148,8 +156,8 @@ pub fn add(store: &Store, kind: Kind, bytes: &[u8]) -> Result<String> {
         });
     }
     let id = sum::sum(sum::Kind::Sha256, bytes);
-    write(&kind.folder(store).join(format!("{id}.png")), bytes)?;
-    Ok(id)
+    let path = kind.folder(store).join(format!("{id}.png"));
+    Ok((id, path))
 }
 
 /// The player's own, those added last first.

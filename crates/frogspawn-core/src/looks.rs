@@ -198,7 +198,8 @@ pub fn used_in(game: &Path, version: &str, sort: Sort) -> Vec<String> {
 pub fn choose(store: &Store, one: &Installation, all: &[Added]) -> Result<()> {
     let of = |sort: Sort| all.iter().filter(move |added| added.sort == sort);
     let on = |sort: Sort| of(sort).filter(|added| added.on);
-    choose_packs(store, one, &mut on(Sort::Textures))?;
+    let listed: Vec<&str> = of(Sort::Textures).map(|added| &*added.file).collect();
+    choose_packs(store, one, &listed, &mut on(Sort::Textures))?;
     let path = iris(store, one);
     let was = read(store, one, &path)?.unwrap_or_default();
     let text = match on(Sort::Shaders).next() {
@@ -206,7 +207,13 @@ pub fn choose(store: &Store, one: &Installation, all: &[Added]) -> Result<()> {
             let text = with(&was, SHADER, &escaped(&shader.file));
             with(&text, SHADES, "true")
         }
-        None if !used(store, one, Sort::Shaders).is_empty() => with(&was, SHADES, "false"),
+        // One that isn't in the list, such as a folder, is the player's own.
+        None if used(store, one, Sort::Shaders)
+            .iter()
+            .any(|used| of(Sort::Shaders).any(|there| there.file == *used)) =>
+        {
+            with(&was, SHADES, "false")
+        }
         None => return Ok(()),
     };
     put(store, one, &path, &was, &text)
@@ -215,6 +222,7 @@ pub fn choose(store: &Store, one: &Installation, all: &[Added]) -> Result<()> {
 fn choose_packs(
     store: &Store,
     one: &Installation,
+    all: &[&str],
     on: &mut dyn Iterator<Item = &Added>,
 ) -> Result<()> {
     let path = options(store, one);
@@ -222,7 +230,14 @@ fn choose_packs(
     let was = read(store, one, &path)?.unwrap_or_default();
     if one_at_a_time(Sort::Textures, &one.version) {
         let file = on.next().map(|added| added.file.as_str());
-        return match file.or_else(|| value(&was, PACK).map(|_| "Default")) {
+        let place = folder(store, one, Sort::Textures);
+        // One in a folder isn't in the list, and stays.
+        let off = |used: &str| all.contains(&used) || is_zip(used) || !place.join(used).exists();
+        return match file.or_else(|| {
+            value(&was, PACK)
+                .filter(|used| off(used))
+                .map(|_| "Default")
+        }) {
             Some(file) => put(store, one, &path, &was, &with(&was, PACK, file)),
             None => Ok(()),
         };
@@ -468,14 +483,14 @@ mod tests {
             "resourcePacks:[\"vanilla\",\"file/A.zip\",\"file/B.zip\",\"file/C.zip\"]\n"
         );
         // One that's off keeps its place.
-        mods::turn(&store, &one, "B.zip", false).unwrap();
+        mods::turn(&store, &one, Sort::Textures, "B.zip", false).unwrap();
         assert_eq!(there(&store, &one), [on("C"), off("B"), on("A")]);
         assert!(!text().contains("B.zip"));
         let order = ["A.zip", "C.zip", "B.zip"].map(str::to_owned);
         mods::reorder(&store, &one, &order).unwrap();
-        mods::turn(&store, &one, "B.zip", true).unwrap();
+        mods::turn(&store, &one, Sort::Textures, "B.zip", true).unwrap();
         assert_eq!(there(&store, &one), [on("A"), on("C"), on("B")]);
-        let removed = mods::remove(&store, &one, "C.zip").unwrap();
+        let removed = mods::remove(&store, &one, Sort::Textures, "C.zip").unwrap();
         assert_eq!(there(&store, &one), [on("A"), on("B")]);
         mods::put_back(&store, &one, &removed).unwrap();
         assert_eq!(there(&store, &one), [on("A"), on("C"), on("B")]);
@@ -507,11 +522,11 @@ mod tests {
             let (_folder, store, one) = with_packs(version, &["A.zip", "B.zip"]);
             assert!(one.game_folder(&store).join(place).join("A.zip").exists());
             assert_eq!(there(&store, &one), [on("B"), off("A")]);
-            mods::turn(&store, &one, "A.zip", true).unwrap();
+            mods::turn(&store, &one, Sort::Textures, "A.zip", true).unwrap();
             assert_eq!(there(&store, &one), [off("B"), on("A")]);
             let text = || std::fs::read_to_string(options(&store, &one)).unwrap();
             assert_eq!(text(), "skin:A.zip\n");
-            mods::turn(&store, &one, "A.zip", false).unwrap();
+            mods::turn(&store, &one, Sort::Textures, "A.zip", false).unwrap();
             assert_eq!(text(), "skin:Default\n");
         }
         let (_folder, store, one) = with_packs("1.12.2", &["A.zip"]);
@@ -529,6 +544,7 @@ mod tests {
         let all = mods::list(&store, &one);
         assert!(place.join("A.zip").exists());
         let next = mods::Next {
+            was: all.clone(),
             version: "1.20.1".into(),
             loader: None,
             all: all.clone(),
@@ -558,18 +574,57 @@ mod tests {
             mods::add_file(&store, &one, &from).unwrap();
         }
         assert_eq!(there(&store, &one), [on("B"), off("Été")]);
-        mods::turn(&store, &one, "Été.zip", true).unwrap();
+        mods::turn(&store, &one, Sort::Shaders, "Été.zip", true).unwrap();
         assert_eq!(there(&store, &one), [off("B"), on("Été")]);
         let text = || std::fs::read_to_string(iris(&store, &one)).unwrap();
         assert_eq!(
             text(),
             "shaderPack=\\u00C9t\\u00E9.zip\nenableShaders=true\n"
         );
-        mods::turn(&store, &one, "Été.zip", false).unwrap();
+        mods::turn(&store, &one, Sort::Shaders, "Été.zip", false).unwrap();
         assert_eq!(there(&store, &one), [off("B"), off("Été")]);
         assert!(text().ends_with("enableShaders=false\n"));
         assert_eq!(plain(&escaped(" a\\b 🐸.zip")), " a\\b 🐸.zip");
         assert_eq!(plain("Sky\\: v1\\=2.zip"), "Sky: v1=2.zip");
+    }
+
+    /// A pack or a shader in a folder isn't in the list, and is still used.
+    #[test]
+    fn what_isnt_listed_stays_used() {
+        let (_folder, store, one) = with_packs("1.5.2", &["A.zip"]);
+        let place = folder(&store, &one, Sort::Textures).join("Mine");
+        std::fs::create_dir_all(place).unwrap();
+        std::fs::write(options(&store, &one), "skin:Mine\n").unwrap();
+        std::fs::create_dir_all(iris(&store, &one).parent().unwrap()).unwrap();
+        let shader = "shaderPack=Mine\nenableShaders=true\n";
+        std::fs::write(iris(&store, &one), shader).unwrap();
+        choose(&store, &one, &mods::list(&store, &one)).unwrap();
+        let read = |path| std::fs::read_to_string(path).unwrap();
+        assert_eq!(read(options(&store, &one)), "skin:Mine\n");
+        assert_eq!(read(iris(&store, &one)), shader);
+    }
+
+    /// A pack and a shader can have the same name.
+    #[test]
+    fn a_pack_isnt_a_shader() {
+        let (folder, store, one) = with_packs("1.20.1", &["A.zip"]);
+        let from = folder.path().join("other/A.zip");
+        std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+        zip(&from, &[("shaders/a.fsh", "")]);
+        mods::add_file(&store, &one, &from).unwrap();
+        let sorts = || {
+            let all = mods::list(&store, &one).into_iter();
+            let mut all: Vec<_> = all.map(|one| (one.sort == Sort::Shaders, one.on)).collect();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(sorts(), [(false, true), (true, true)]);
+        mods::turn(&store, &one, Sort::Shaders, "A.zip", false).unwrap();
+        assert_eq!(sorts(), [(false, true), (true, false)]);
+        let removed = mods::remove(&store, &one, Sort::Textures, "A.zip").unwrap();
+        assert_eq!(sorts(), [(true, false)]);
+        mods::put_back(&store, &one, &removed).unwrap();
+        assert_eq!(sorts(), [(false, true), (true, false)]);
     }
 
     /// The game's own settings are never lost to what can't be read.
@@ -579,7 +634,7 @@ mod tests {
         let path = options(&store, &one);
         let own = b"name:\xff\nfov:0.5\n";
         std::fs::write(&path, own).unwrap();
-        assert!(mods::turn(&store, &one, "A.zip", true).is_err());
+        assert!(mods::turn(&store, &one, Sort::Textures, "A.zip", true).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), own);
     }
 

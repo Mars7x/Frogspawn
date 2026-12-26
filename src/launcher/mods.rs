@@ -1196,13 +1196,13 @@ impl Launcher {
             let remove =
                 (!needed && !self.phone).then(|| self.remove_button(one, added, style, cx));
             let id = format!("turn-{key}");
-            let (of, file) = (one.clone(), added.file.clone());
+            let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
             let launcher = cx.entity().downgrade();
             let switch = Switch::new(id.clone(), added.on)
                 .label(added.name.clone())
                 .on_toggle(move |on, _, cx| {
                     let _ = launcher.update(cx, |launcher, cx| {
-                        launcher.turn(&of, &file, *on);
+                        launcher.turn(&of, sort, &file, *on);
                         cx.notify();
                     });
                 })
@@ -1247,7 +1247,7 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (of, file) = (one.clone(), added.file.clone());
+        let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
         let id = format!("remove-{}", self.key_among(&one.id, added));
         self.button(
             id.clone(),
@@ -1258,16 +1258,16 @@ impl Launcher {
                 .label(format!("Remove {}", added.name)),
             style,
             cx,
-            move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(file.clone())),
+            move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(sort, file.clone())),
         )
     }
 
     /// Shown at once, before it's done.
-    pub(super) fn turn(&mut self, one: &Installation, file: &str, on: bool) {
+    pub(super) fn turn(&mut self, one: &Installation, sort: Sort, file: &str, on: bool) {
         if let Some(holds) = self.holds.get_mut(&one.id) {
-            turned(&mut holds.mods, file, on, &one.version);
+            turned(&mut holds.mods, sort, file, on, &one.version);
         }
-        self.choose(one, Change::Turn(file.to_owned(), on));
+        self.choose(one, Change::Turn(sort, file.to_owned(), on));
     }
 
     /// A change that's shown already: what's heard of an earlier one doesn't
@@ -1411,7 +1411,7 @@ impl Launcher {
             if needed || self.plays(&one.id) || self.busy(&one.id) {
                 return None;
             }
-            let (of, file) = (one.clone(), added.file.clone());
+            let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
             let button = Button::new("remove-it").label("Remove");
             let button = self.button(
                 "remove-it",
@@ -1420,7 +1420,7 @@ impl Launcher {
                 cx,
                 move |launcher, window, _| {
                     launcher.back(window);
-                    launcher.alter(&of, Change::RemoveMod(file.clone()));
+                    launcher.alter(&of, Change::RemoveMod(sort, file.clone()));
                 },
             );
             return Some(button.into_any_element());

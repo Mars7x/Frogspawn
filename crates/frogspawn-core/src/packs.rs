@@ -321,6 +321,7 @@ pub fn install(
     }
     all.extend(new.iter().map(|new| new.added.clone()));
     let next = Next {
+        was,
         version: pack.version,
         loader: pack.loader,
         all,
