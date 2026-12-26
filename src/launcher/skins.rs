@@ -21,7 +21,7 @@ use skaera::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, ElementId, FileType, FocusHandle,
     FontWeight, HitboxBehavior, Hsla, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Path, PathPromptOptions, Pixels, Point, RenderImage, Role,
-    Shapes, SharedString, Window, canvas, deferred, div, img, point, prelude::*, px, rgba,
+    Shapes, SharedString, Size, Window, canvas, deferred, div, img, point, prelude::*, px, rgba,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -157,8 +157,8 @@ pub(super) struct Figure {
 struct Stand {
     turning: Turning,
     dressed: Option<Dressed>,
-    /// Its shadow, and where that was looked at from.
-    shadow: Option<(doll::Pose, Shadow)>,
+    /// Its shadow, where that was looked at from and the room it was in.
+    shadow: Option<(doll::Pose, Size<Pixels>, Shadow)>,
     /// When it was last painted, while it moves by itself.
     last: Option<Instant>,
 }
@@ -176,16 +176,19 @@ impl Stand {
         }
         let (wide, tall) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let pose = self.turning.pose();
-        // Only looking from elsewhere changes its shadow.
-        let same = |was: &doll::Pose| (was.yaw, was.pitch) == (pose.yaw, pose.pitch);
-        if self.shadow.as_ref().is_none_or(|(was, _)| !same(was)) {
+        // Only looking from elsewhere changes its shadow, or other room.
+        let same = |was: &doll::Pose, room: &Size<Pixels>| {
+            (was.yaw, was.pitch, *room) == (pose.yaw, pose.pitch, bounds.size)
+        };
+        let old = self.shadow.as_ref();
+        if old.is_none_or(|(was, room, _)| !same(was, room)) {
             let shadow = doll::shadow(pose, wide, tall);
-            let shadow = shadow.map(|(picture, over)| (pose, (shown(picture), over)));
-            if let Some((_, (old, _))) = std::mem::replace(&mut self.shadow, shadow) {
+            let shadow = shadow.map(|(picture, over)| (pose, bounds.size, (shown(picture), over)));
+            if let Some((_, _, (old, _))) = std::mem::replace(&mut self.shadow, shadow) {
                 shapes.drop_image(&old);
             }
         }
-        if let Some((_, (picture, [across, down]))) = &self.shadow {
+        if let Some((_, _, (picture, [across, down]))) = &self.shadow {
             let ends = |x, y| bounds.origin + point(px(x), px(y));
             let over =
                 Bounds::from_corners(ends(across.start, down.start), ends(across.end, down.end));
