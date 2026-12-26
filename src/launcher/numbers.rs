@@ -1,8 +1,13 @@
-//! The card beside the world played last: what it has to say of whoever plays
-//! it.
+//! The card beside what was played last: what a world has to say of whoever
+//! plays it, and what's in an installation.
 
 use super::Launcher;
 use crate::blocks;
+use crate::holds::Holds;
+use frogspawn_core::installation::Installation;
+use frogspawn_core::loader::Kind;
+use frogspawn_core::modrinth::Sort;
+use frogspawn_core::mods::Added;
 use frogspawn_core::numbers::{Death, Numbers};
 use frogspawn_core::worlds::Mode;
 use skaera::widgets::Style;
@@ -22,7 +27,7 @@ const LESS: f32 = 40.;
 /// Narrower than this, four tiles beside each other have no room for words.
 const FOUR: f32 = 420.;
 
-/// One thing a world has to say.
+/// One thing a card says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Fact {
     /// A picture of the game's, by its name in [`blocks::icon`], or a block's
@@ -179,6 +184,56 @@ fn said(mode: Mode, numbers: &Numbers) -> Said {
             }
         }
     }
+}
+
+/// What's in an installation: its mods first, then its worlds, then its
+/// servers. Nothing where it has none of them.
+fn inside(one: &Installation, holds: &Holds) -> Option<Said> {
+    let added = |sort| {
+        let all = holds.mods.iter();
+        all.filter(|added| added.on && added.sort == sort).count()
+    };
+    let (mods, worlds, servers) = (added(Sort::Mod), holds.worlds.len(), holds.servers.len());
+    let (many, words) = match (mods, worlds, servers) {
+        (0, 0, 0) => return None,
+        (0, 0, 1) => (1, "server"),
+        (0, 0, _) => (servers, "servers"),
+        (0, 1, _) => (1, "world"),
+        (0, ..) => (worlds, "worlds"),
+        (1, ..) => (1, "mod"),
+        _ => (mods, "mods"),
+    };
+    let number = |of: usize| count(of as u64);
+    let loader = one.loader.as_ref().map(|loader| {
+        let icon = match loader.kind {
+            Kind::Fabric => "item/string",
+            Kind::NeoForge => "model/anvil",
+            Kind::Quilt => "block:magenta_wool",
+        };
+        fact(icon, loader.kind.name(), loader.version.clone())
+    });
+    let version = fact("block:grass_block", "Version", one.version.clone());
+    // What the large number says isn't said again.
+    let other = [
+        (!words.starts_with("world")).then(|| fact("item/map", "Worlds", number(worlds))),
+        Some(fact(
+            "item/painting",
+            "Texture packs",
+            number(added(Sort::Textures)),
+        )),
+        (!words.starts_with("server")).then(|| fact("item/compass_00", "Servers", number(servers))),
+        Some(fact(
+            "item/redstone",
+            "Memory",
+            format!("{} GB", one.memory),
+        )),
+    ];
+    let facts = [Some(version), loader].into_iter().chain(other);
+    Some(Said {
+        number: number(many),
+        words,
+        facts: facts.flatten().take(4).collect(),
+    })
 }
 
 /// What somebody died of, by the game's names for it: what it's called here,
@@ -345,7 +400,29 @@ impl Launcher {
         width: f32,
         style: &Style,
     ) -> Stateful<Div> {
-        let said = said(mode, numbers);
+        Self::card(said(mode, numbers), tall, width, style)
+    }
+
+    /// The same for what's in `one`, if there's anything.
+    pub(super) fn inside_card(
+        &self,
+        one: &Installation,
+        tall: Option<f32>,
+        width: f32,
+        style: &Style,
+    ) -> Option<Stateful<Div>> {
+        let said = inside(one, self.holds_of(&one.id))?;
+        Some(Self::card(said, tall, width, style))
+    }
+
+    /// Whether there's anything to say of what's in `id`.
+    pub(super) fn holds_any(&self, id: &str) -> bool {
+        let holds = self.holds_of(id);
+        let on = |added: &Added| added.on && added.sort == Sort::Mod;
+        !holds.worlds.is_empty() || !holds.servers.is_empty() || holds.mods.iter().any(on)
+    }
+
+    fn card(said: Said, tall: Option<f32>, width: f32, style: &Style) -> Stateful<Div> {
         let mut label = format!("{} {}", said.number, said.words);
         for fact in &said.facts {
             label.push_str(&format!(", {}: {}", fact.name, fact.value));
@@ -462,6 +539,7 @@ pub fn icons() -> Vec<String> {
     let modes = [Mode::Survival, Mode::Hardcore, Mode::Creative];
     let facts = modes.iter().flat_map(|mode| said(*mode, &numbers).facts);
     let facts = facts.chain(said(Mode::Survival, &old).facts);
+    let facts = facts.chain(tests::insides().into_iter().flat_map(|said| said.facts));
     let causes = CAUSES.iter().map(|(.., icon)| (*icon).to_owned());
     let mut all: Vec<String> = facts.map(|fact| fact.icon).chain(causes).collect();
     all.retain(|icon| icon != crate::HEAD);
@@ -473,6 +551,9 @@ pub fn icons() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::holds::{HeldServer, HeldWorld};
+    use frogspawn_core::loader::Loader;
+    use frogspawn_core::worlds::{Server, World};
 
     fn names(said: &Said) -> Vec<(&str, &str)> {
         let all = said.facts.iter();
@@ -556,6 +637,116 @@ mod tests {
             ("Played", "12 hours")
         );
         assert_eq!(said(Mode::Creative, &numbers).facts.len(), 4);
+    }
+
+    /// An installation with `kind` to run its mods, and what's in it.
+    fn made(kind: Option<Kind>, worlds: usize, servers: usize) -> (Installation, Holds) {
+        let one = Installation {
+            id: "mine".into(),
+            name: "Mine".into(),
+            block: "grass".into(),
+            version: "26.4.1".into(),
+            loader: kind.map(|kind| Loader {
+                kind,
+                version: "0.17.2".into(),
+            }),
+            pack: None,
+            shared: None,
+            sent: None,
+            coming: None,
+            wants: None,
+            memory: 4,
+            hears: false,
+            sees: false,
+            created: 0,
+            played: None,
+            joined: Default::default(),
+            added: Default::default(),
+        };
+        let world = HeldWorld {
+            drawn: None,
+            world: World {
+                folder: "Pond".into(),
+                name: "Pond".into(),
+                mode: Mode::Survival,
+                played: 0,
+                fresh: false,
+                version: None,
+                picture: None,
+            },
+            numbers: Box::default(),
+            backups: Vec::new(),
+            view: None,
+        };
+        let server = HeldServer {
+            server: Server {
+                name: "Friends".into(),
+                address: "example.org".into(),
+                picture: None,
+            },
+            view: None,
+        };
+        let holds = Holds {
+            worlds: vec![world; worlds],
+            servers: vec![server; servers],
+            ..Holds::default()
+        };
+        (one, holds)
+    }
+
+    /// One with each loader, and one without.
+    pub fn insides() -> Vec<Said> {
+        let kinds = [None].into_iter().chain(Kind::ALL.map(Some));
+        let all = kinds.map(|kind| made(kind, 2, 1));
+        all.filter_map(|(one, holds)| inside(&one, &holds))
+            .collect()
+    }
+
+    #[test]
+    fn an_installation_says_whats_in_it() {
+        let added = |sort, on| Added {
+            sort,
+            file: "one.jar".into(),
+            name: "One".into(),
+            on,
+            sha1: String::new(),
+            size: 0,
+            from: None,
+            helper: false,
+            packed: false,
+        };
+        let (one, mut holds) = made(Some(Kind::Fabric), 2, 1);
+        holds.mods = vec![
+            added(Sort::Mod, true),
+            added(Sort::Mod, true),
+            added(Sort::Mod, false),
+            added(Sort::Textures, true),
+        ];
+        let modded = inside(&one, &holds).unwrap();
+        assert_eq!((modded.number.as_str(), modded.words), ("2", "mods"));
+        let wanted = [
+            ("Version", "26.4.1"),
+            ("Fabric", "0.17.2"),
+            ("Worlds", "2"),
+            ("Texture packs", "1"),
+        ];
+        assert_eq!(names(&modded), wanted);
+        // Without mods it has worlds, and those aren't said twice.
+        let (one, holds) = made(None, 1, 3);
+        let plain = inside(&one, &holds).unwrap();
+        assert_eq!((plain.number.as_str(), plain.words), ("1", "world"));
+        let wanted = [
+            ("Version", "26.4.1"),
+            ("Texture packs", "0"),
+            ("Servers", "3"),
+            ("Memory", "4 GB"),
+        ];
+        assert_eq!(names(&plain), wanted);
+        let (one, holds) = made(None, 0, 1);
+        assert_eq!(inside(&one, &holds).unwrap().words, "server");
+        assert_eq!(names(&inside(&one, &holds).unwrap())[1], ("Worlds", "0"));
+        let (one, holds) = made(Some(Kind::Quilt), 0, 0);
+        assert_eq!(inside(&one, &holds), None);
     }
 
     #[test]

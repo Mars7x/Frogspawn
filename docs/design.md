@@ -128,12 +128,14 @@ A world's picture is drawn from its save (`pictures/`): the land where the playe
 last, the buildings and animals near it, the time and the weather. All of it is shapes
 of our own, with none of Minecraft's pictures.
 
-## A world's numbers
+## The card beside what was played last
 
 Beside what was played last is what its world says of the player (`numbers.rs` in the
 core), read from the game's own count, wherever the version keeps it. Survival has the
 time played, creative the blocks placed and hardcore the days survived. A server doesn't
 share its numbers.
+
+Beside an installation is what's in it: its mods, or its worlds where it has none.
 
 The game counts which mob killed a player, but not what else did. It only says so, once,
 in the log. So after a hardcore world is played, its end is looked for there, in the

@@ -211,7 +211,8 @@ impl Launcher {
                 Some(Self::numbers_card(mode, numbers, tall, width, style))
             }
             // A server keeps its numbers to itself.
-            _ => None,
+            Some(_) => None,
+            None => self.inside_card(&first, tall, width, style),
         };
         let top = match under {
             true => div().flex().flex_col().gap(px(GAP)).child(top),
@@ -529,14 +530,19 @@ impl Launcher {
         }
     }
 
-    /// The line on `one`, large: what's happening to it.
-    pub(super) fn hero_line(&self, one: &Installation) -> AnyElement {
+    /// The line on `one`, large: what's happening to it. The first page has what's
+    /// in it on a card beside that.
+    fn hero_line(&self, one: &Installation, first: bool) -> AnyElement {
         let line: SharedString = if self.getting.contains_key(&one.id) {
             "Getting it ready".into()
         } else if let Some(why) = self.stopped.get(&one.id) {
             format!("Download stopped. {why}").into()
         } else {
-            self.about(one).into()
+            match one.played {
+                _ if !first || !self.holds_any(&one.id) => self.about(one).into(),
+                Some(at) => format!("Played {}", day_of(at)).into(),
+                None => "Not played yet".into(),
+            }
         };
         div().truncate().child(line).into_any_element()
     }
@@ -600,7 +606,7 @@ impl Launcher {
             if opens { "hero-last" } else { "hero-this" },
             one.name.clone(),
             (shown, place),
-            self.hero_line(one),
+            self.hero_line(one, opens),
             action,
             page,
             phone,
