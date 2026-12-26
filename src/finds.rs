@@ -159,7 +159,7 @@ fn run_alone(
         .into_iter()
         .find(|now| now.id == one.id)
         .ok_or(Error::Stopped)?;
-    let back_up = |one: &Installation, why: &str| -> Result<()> {
+    let back_up = |one: &Installation, why: &str, keep: usize| -> Result<()> {
         for world in worlds::list(store, one).iter().filter(|world| !world.fresh) {
             progress.check()?;
             worlds::back_up(store, one, &world.folder, why, keep)?;
@@ -213,7 +213,7 @@ fn run_alone(
             if count == 0 {
                 return Ok(Outcome::Done(one));
             }
-            back_up(&one, "Before updating mods")?;
+            back_up(&one, "Before updating mods", keep)?;
             let why = match count {
                 1 => "1 mod updated".to_owned(),
                 _ => format!("{count} mods updated"),
@@ -232,7 +232,7 @@ fn run_alone(
             }
             let pack = packs::read(&fetcher, store, &release, progress)?;
             ready(&pack.version, pack.loader.as_ref())?;
-            back_up(&one, "Before updating the pack")?;
+            back_up(&one, "Before updating the pack", keep)?;
             let why = format!("{} updated to {}", from.name, release.version_number);
             let from = packs::From {
                 version: release.id.clone(),
@@ -245,7 +245,7 @@ fn run_alone(
         Task::Friend(file) => {
             let pack = packs::read_file(&file)?;
             ready(&pack.version, pack.loader.as_ref())?;
-            back_up(&one, "Before updating")?;
+            back_up(&one, "Before updating", keep)?;
             let why = format!("{} updated", one.name);
             let from = Source::File(one.shared.clone());
             packs::install(&fetcher, store, &mut one, pack, from, Some(&why), progress)?;
@@ -287,7 +287,7 @@ fn run_alone(
                     format!("Changed from {} to {version}", one.version),
                 ),
             };
-            back_up(&one, before)?;
+            back_up(&one, before, keep)?;
             // Nothing more to wait for.
             one.wants.take_if(|wanted| *wanted == version);
             let next = Next {
@@ -302,20 +302,25 @@ fn run_alone(
             let Some(before) = mods::before(store, &one) else {
                 return Ok(Outcome::Done(one));
             };
-            back_up(&one, "Before going back")?;
             let changed = before.version != one.version;
+            // Found first: with one more there may be no room for those.
+            let mut then = Vec::new();
+            for world in worlds::list(store, &one) {
+                if changed && !world.fresh && world.played >= before.at {
+                    let backups = worlds::backups(store, &one, &world.folder);
+                    let last = backups.into_iter().find(|one| one.made <= before.at);
+                    then.extend(last.map(|backup| (world.folder, backup)));
+                }
+            }
+            back_up(&one, "Before going back", usize::MAX)?;
             mods::go_back(store, &mut one)?;
             // A world the newer version has been in may not open in the
             // older: it goes back as well. How it is now was backed up above.
+            for (world, backup) in &then {
+                worlds::go_back(store, &one, world, backup, keep)?;
+            }
             for world in worlds::list(store, &one) {
-                if !changed || world.fresh || world.played < before.at {
-                    continue;
-                }
-                let backups = worlds::backups(store, &one, &world.folder);
-                let then = backups.iter().find(|backup| backup.made <= before.at);
-                if let Some(then) = then {
-                    worlds::go_back(store, &one, &world.folder, then, keep)?;
-                }
+                worlds::prune(store, &one, &world.folder, keep)?;
             }
         }
     }

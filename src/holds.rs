@@ -255,9 +255,11 @@ fn changed(store: &Store, one: &Installation, change: Change, keep: usize) -> Re
             let played = worlds::list(store, one)
                 .into_iter()
                 .filter(|world| !world.fresh && world.played >= since);
-            for world in played {
-                worlds::back_up(store, one, &world.folder, "After playing", keep)?;
-            }
+            // One that can't be doesn't keep the others from it.
+            let backed_up = played.map(|world| {
+                worlds::back_up(store, one, &world.folder, "After playing", keep).map(|_| ())
+            });
+            backed_up.fold(Ok(()), Result::and)?;
         }
         Change::Undo(Undo::Installation(one, place)) => {
             installation::undelete(store, &one, &place)?;

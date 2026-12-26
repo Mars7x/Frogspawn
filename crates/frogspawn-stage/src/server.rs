@@ -838,9 +838,12 @@ impl State {
         self.shown = false;
         self.entered = false;
         self.fills = false;
-        self.finishing.clear();
-        self.passed.clear();
-        self.callbacks.clear();
+        // All of it goes back, or a window that's under this one would wait
+        // for it once it's in front again.
+        for waiting in self.finishing.drain(..).chain(self.passed.drain(..)) {
+            waiting.buffer.release();
+        }
+        self.go_on();
     }
 }
 

@@ -135,7 +135,9 @@ fn controls(lines: &str, written: impl Fn(&str) -> Option<String>) -> Vec<String
         }
         ALSO.contains(&name).then(|| line.to_owned())
     };
-    let lines = lines.lines().filter(|line| line.len() <= LONGEST);
+    // Java ends a line at more than Rust does, and another could hide after it.
+    let plain = |line: &&str| line.len() <= LONGEST && !line.contains(char::is_control);
+    let lines = lines.lines().filter(plain);
     lines.filter_map(line).take(MOST).collect()
 }
 
@@ -259,6 +261,20 @@ mod tests {
         write(&options(&second), old.as_bytes()).unwrap();
         give(&store, &second).unwrap();
         assert_eq!(std::fs::read_to_string(options(&second)).unwrap(), old);
+    }
+
+    /// Java would read what's after a lone return as a line of its own.
+    #[test]
+    fn nothing_hides_in_a_line() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "One", "hill", "1.21").unwrap();
+        let options = one.game_folder(&store).join("options.txt");
+        let bad = "key_key.jump:key.keyboard.j\nmouseSensitivity:0.7\rlastServer:bad\n";
+        write(&options, bad.as_bytes()).unwrap();
+        keep(&store, &one).unwrap();
+        let kept = std::fs::read_to_string(store.controls()).unwrap();
+        assert!(kept.contains("jump") && !kept.contains("lastServer"));
     }
 
     #[test]

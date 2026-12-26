@@ -7,8 +7,8 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
-    wl_registry, wl_seat, wl_surface,
+    wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+    wl_data_source, wl_registry, wl_seat, wl_surface,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
@@ -25,6 +25,21 @@ struct Game {
     offer: Option<wl_data_offer::WlDataOffer>,
     /// Which windows were told their size.
     told: Vec<xdg_toplevel::XdgToplevel>,
+    /// How often it was told to draw again.
+    draws: usize,
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Game {
+    fn event(
+        game: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        game.draws += 1;
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Game {
@@ -204,8 +219,13 @@ fn a_window_is_back_once_the_one_over_it_closes() {
         role.destroy();
         surface.destroy();
     };
-    let (first, second, third) = (open(), open(), open());
+    let first = open();
+    // It waits to be told to draw again as another opens over it.
+    first.0.frame(&handle, ());
+    first.0.commit();
+    let (second, third) = (open(), open());
     playing.listen();
+    assert_eq!(playing.game.draws, 1);
     let told = |playing: &mut Playing| -> Vec<u32> {
         playing.listen();
         let told = std::mem::take(&mut playing.game.told);

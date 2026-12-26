@@ -7,13 +7,14 @@
 use crate::installation::{Installation, now};
 use crate::loader::{chosen, open, part};
 use crate::nbt::{self, Value};
-use crate::store::{Store, inside, move_if_there, write};
+use crate::store::{ADDING, GOING_BACK, OLD, Store, inside, move_if_there, save_to, write};
 use crate::{Error, Result, numbers};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD as BASE64;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::fs::File;
 use std::io::{Cursor, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -381,11 +382,19 @@ const DEATH: &str = "death.json";
 pub fn delete(store: &Store, one: &Installation, world: &str) -> Result<PathBuf> {
     let from = home(store, one, world)?;
     let place = store.trash_place()?;
-    std::fs::rename(from, place.join("world"))?;
-    move_if_there(&kept(store, one, world)?, &place.join("backups"))?;
+    let backups = kept(store, one, world)?;
+    std::fs::rename(&from, place.join("world"))?;
+    if let Err(error) = move_if_there(&backups, &place.join("backups")) {
+        // Not in the trash without a way out of it.
+        std::fs::rename(place.join("world"), from)?;
+        return Err(error);
+    }
     if let Some(death) = numbers::forget_death(store, one, world) {
-        let text = serde_json::to_vec(&death).map_err(std::io::Error::other)?;
-        write(&place.join(DEATH), &text)?;
+        let text = serde_json::to_vec(&death).map_err(std::io::Error::other);
+        let kept = text.map_err(Error::from);
+        if let Err(error) = kept.and_then(|text| write(&place.join(DEATH), &text)) {
+            log::warn!("How a deleted world ended isn’t noted down: {error}");
+        }
     }
     Ok(place)
 }
@@ -462,7 +471,8 @@ pub fn back_up(
     })
 }
 
-fn prune(store: &Store, one: &Installation, world: &str, keep: usize) -> Result<()> {
+/// Deletes all but a world's newest `keep` backups.
+pub fn prune(store: &Store, one: &Installation, world: &str, keep: usize) -> Result<()> {
     for old in backups(store, one, world).iter().skip(keep.max(1)) {
         std::fs::remove_file(&old.path)?;
     }
@@ -479,17 +489,12 @@ pub fn go_back(
 ) -> Result<()> {
     let to = home(store, one, world)?;
     let fresh = tempfile::Builder::new()
-        .prefix(".going-back-")
+        .prefix(GOING_BACK)
         .tempdir_in(saves(store, one))?;
     unpack(&backup.path, fresh.path())?;
     // The one gone back to may be too many, but only once it's in place.
     back_up(store, one, world, "Before going back", usize::MAX)?;
-    let old = fresh.path().join(".old");
-    std::fs::rename(&to, &old)?;
-    if let Err(error) = std::fs::rename(fresh.path().join("world"), &to) {
-        std::fs::rename(&old, &to)?;
-        return Err(error.into());
-    }
+    change_places(fresh, &to)?;
     // Alive again, it can end in another way.
     let now = list(store, one).into_iter().find(|now| now.folder == world);
     if now.is_some_and(|now| numbers::read(store, one, &now).death.is_none()) {
@@ -498,14 +503,30 @@ pub fn go_back(
     prune(store, one, world, keep)
 }
 
+/// Puts the world in `fresh` at `to`, and what's there in its place.
+fn change_places(fresh: tempfile::TempDir, to: &Path) -> Result<()> {
+    let world = fresh.path().join("world");
+    // In one step, so that there's always a world there.
+    if renameat_with(CWD, &world, CWD, to, RenameFlags::EXCHANGE).is_ok() {
+        return Ok(());
+    }
+    // Not every disk can.
+    let old = fresh.path().join(OLD);
+    std::fs::rename(to, &old)?;
+    if let Err(error) = std::fs::rename(world, to) {
+        if std::fs::rename(&old, to).is_err() {
+            // It isn't deleted with the rest.
+            let _ = fresh.keep();
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 /// Saves a world as a file another launcher or player can use.
 pub fn save_as(store: &Store, one: &Installation, world: &str, to: &Path) -> Result<()> {
     let from = home(store, one, world)?;
-    let mut file = File::create(to)?;
-    pack(&one.game_folder(store), &from, world, &mut file).inspect_err(|_| {
-        // Half a world is no use to anyone.
-        let _ = std::fs::remove_file(to);
-    })
+    save_to(to, |file| pack(&one.game_folder(store), &from, world, file))
 }
 
 /// Adds the world in a file, which can come from anywhere. Its folder's name.
@@ -515,9 +536,7 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
     if !folder(&saves) {
         return Err(Error::Damaged("saves".to_owned()));
     }
-    let fresh = tempfile::Builder::new()
-        .prefix(".adding-")
-        .tempdir_in(&saves)?;
+    let fresh = tempfile::Builder::new().prefix(ADDING).tempdir_in(&saves)?;
     unpack(file, fresh.path())?;
     let from = fresh.path().join("world");
     description(&from)?;
@@ -564,12 +583,13 @@ pub fn move_to(
         })
         .find(|name| !taken(name))
         .unwrap_or_else(|| world.to_owned());
-    std::fs::rename(from, to.join(&free))?;
-    let backups = kept(store, other, &free)?;
-    if let Some(parent) = backups.parent() {
-        std::fs::create_dir_all(parent)?;
+    let (old, backups) = (kept(store, one, world)?, kept(store, other, &free)?);
+    std::fs::rename(&from, to.join(&free))?;
+    if let Err(error) = move_if_there(&old, &backups) {
+        // Both or neither.
+        std::fs::rename(to.join(&free), from)?;
+        return Err(error);
     }
-    std::fs::rename(kept(store, one, world)?, backups)?;
     Ok(free)
 }
 
@@ -642,10 +662,8 @@ pub(crate) fn put(
         let next = || packed.recv().unwrap_or_else(|_| stopped());
         let mut away = 0;
         crate::guard::walk(game, from, &mut |path, file| {
-            let Some(own) = path.to_str() else {
-                return Ok(());
-            };
-            let name = format!("{top}/{own}");
+            // One no zip can name is kept all the same, under nearly its name.
+            let name = format!("{top}/{}", path.to_string_lossy());
             let Some(mut file) = file else {
                 return zip.add_directory(name + "/", options).map_err(packing);
             };
@@ -675,10 +693,14 @@ pub(crate) fn put(
 }
 
 /// Whether what's in `zip` fits where `to` is, with some room to spare.
-pub(crate) fn fits<R: Read + std::io::Seek>(zip: &zip::ZipArchive<R>, to: &Path) -> Result<()> {
+pub(crate) fn fits<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, to: &Path) -> Result<()> {
+    let mut whole: u128 = 256 << 20;
+    for at in 0..zip.len() {
+        whole += u128::from(zip.by_index_raw(at).map_err(packing)?.size());
+    }
     let free = rustix::fs::statvfs(to).map_err(std::io::Error::from)?;
     let free = u128::from(free.f_bavail) * u128::from(free.f_frsize);
-    match zip.decompressed_size().unwrap_or(0) + (256 << 20) > free {
+    match whole > free {
         true => Err(Error::Full),
         false => Ok(()),
     }
@@ -695,7 +717,7 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
         .min_by_key(|top| top.len())
         .ok_or(Error::NotAWorld)?
         .to_owned();
-    fits(&zip, to)?;
+    fits(&mut zip, to)?;
     let world = to.join("world");
     std::fs::create_dir(&world)?;
     for at in 0..zip.len() {
@@ -899,6 +921,31 @@ mod tests {
             .map(|one| one.name)
             .collect();
         assert_eq!(names, ["a", "b", "c", "d"]);
+    }
+
+    /// What can't be done leaves all as it was.
+    #[test]
+    fn nothing_is_lost_where_a_step_fails() {
+        let (folder, store, one) = some();
+        let home = world(&store, &one, "Home", 5);
+        back_up(&store, &one, "Home", "By hand", 5).unwrap();
+        // A file that says it's huge: it can't be packed.
+        let hollow = File::create(home.join("hollow")).unwrap();
+        hollow.set_len(1 << 42).unwrap();
+        let last = folder.path().join("last.zip");
+        std::fs::write(&last, "last month's").unwrap();
+        assert!(save_as(&store, &one, "Home", &last).is_err());
+        assert_eq!(std::fs::read(&last).unwrap(), b"last month's");
+        std::fs::remove_file(home.join("hollow")).unwrap();
+        save_as(&store, &one, "Home", &last).unwrap();
+        assert!(std::fs::metadata(&last).unwrap().len() > 100);
+        // Its backups can't go to the other: neither does the world.
+        let other = install(&store, "Two", "hill", "26.4.1").unwrap();
+        std::fs::write(store.backups().join(&other.id), "").unwrap();
+        assert!(move_to(&store, &one, "Home", &other, 5).is_err());
+        assert_eq!(list(&store, &one).len(), 1);
+        assert!(list(&store, &other).is_empty());
+        assert!(!backups(&store, &one, "Home").is_empty());
     }
 
     /// Large files are packed side by side, and come back as they were.

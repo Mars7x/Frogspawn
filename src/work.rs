@@ -191,6 +191,7 @@ pub enum News {
 pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
+    frogspawn_core::mods::undo_unfinished(&store);
     let first = First::read(&store, &tell);
     away("work", move || {
         // Before anything can be played.
@@ -652,10 +653,13 @@ fn pack(
     tell: &Sender<News>,
 ) -> frogspawn_core::Result<Installation> {
     let fetcher = Fetcher::default();
-    let make = |name: &str, version: &str, coming: Coming| {
+    let make = |name: &str, version: &str, coming: Coming, file: Option<_>| {
         let all = installation::list(store)?;
         let name = installation::free_name(name, &all);
         let mut one = installation::create(store, &name, free(&all), version)?;
+        if let Some(file) = file {
+            packs::wait_with(store, &one, file)?;
+        }
         one.coming = Some(coming);
         installation::save(store, &one)?;
         Ok::<_, Error>(one)
@@ -665,9 +669,9 @@ fn pack(
         Wanted::Project(project) => (Some(project), None),
         Wanted::Sent(sent) => {
             let pack = packs::read_file(&sent.file)?;
-            let one = make(&sent.name, &pack.version, Coming::File)?;
             // It's there to go on with, wherever it came from.
-            std::fs::copy(&sent.file, packs::waiting(store, &one))?;
+            let here = packs::bring(store, &sent.file)?;
+            let one = make(&sent.name, &pack.version, Coming::File, Some(here))?;
             let _ = tell.try_send(News::Made(number, one.clone()));
             (None, Some(one))
         }
@@ -685,7 +689,7 @@ fn pack(
                 Some(one) => one,
                 None => {
                     let coming = Coming::Project(about.id.clone());
-                    let one = make(&about.title, &pack.version, coming)?;
+                    let one = make(&about.title, &pack.version, coming, None)?;
                     let _ = tell.try_send(News::Made(number, one.clone()));
                     one
                 }

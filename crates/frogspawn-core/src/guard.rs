@@ -95,10 +95,15 @@ pub fn open(root: &Path, path: &Path) -> Result<File> {
     let (Some(over), Some(name)) = (inner.parent(), inner.file_name()) else {
         return Err(no_place(path));
     };
-    open_in(&folder(root, over, false)?, name.as_ref()).map_err(|error| match error {
+    let file = open_in(&folder(root, over, false)?, name.as_ref());
+    let file = file.map_err(|error| match error {
         Some(error) => std::io::Error::from(error).into(),
         None => no_place(path),
-    })
+    })?;
+    match is_hollow(&file) {
+        true => Err(no_place(path)),
+        false => Ok(file),
+    }
 }
 
 fn open_in(folder: &OwnedFd, name: &Path) -> std::result::Result<File, Option<Errno>> {
@@ -289,6 +294,7 @@ mod tests {
             assert_eq!(walked.is_ok(), right);
         }
         assert_eq!(read, 1);
+        assert!(open(temp.path(), &temp.path().join("a")).is_err());
     }
 
     #[test]

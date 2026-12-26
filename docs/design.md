@@ -28,6 +28,11 @@ All are in the app's data folder.
   advancements each version has, and the pictures drawn of its blocks. All of it can be
   deleted, and is made again.
 
+A change to an installation's mods or version takes what it moves away to `changing/` in
+the installation's folder, with how it all was. Once it's done, that becomes `before/`,
+the way back. If `changing/` is there as Frogspawn opens, the change was cut short, and is
+undone.
+
 Every download is checked against the sum its publisher gives, and comes only from
 the hosts listed in `fetch.rs`.
 

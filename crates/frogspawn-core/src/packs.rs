@@ -8,7 +8,7 @@ use crate::loader::{Kind, Loader, chosen, open, part};
 use crate::looks;
 use crate::modrinth::{self, Release, Sort, best};
 use crate::mods::{self, Added, New, Next};
-use crate::store::{Store, inside};
+use crate::store::{Store, inside, save_to};
 use crate::worlds::{self, packing, put};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,22 @@ pub enum Coming {
 /// Where the file an installation is being made from waits.
 pub fn waiting(store: &Store, one: &Installation) -> PathBuf {
     one.folder(store).join("coming.mrpack")
+}
+
+/// Brings the pack in `file` here, for an installation that's yet to be made.
+pub fn bring(store: &Store, file: &Path) -> Result<tempfile::NamedTempFile> {
+    std::fs::create_dir_all(store.making())?;
+    let mut here = tempfile::NamedTempFile::new_in(store.making())?;
+    std::io::copy(&mut std::fs::File::open(file)?, &mut here)?;
+    here.as_file().sync_all()?;
+    Ok(here)
+}
+
+/// Has it wait for `one`, whole from the first.
+pub fn wait_with(store: &Store, one: &Installation, file: tempfile::NamedTempFile) -> Result<()> {
+    file.persist(waiting(store, one))
+        .map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// Where an installation's pack is from.
@@ -351,8 +367,8 @@ fn whole(path: &str) -> Result<String> {
     Ok(parts.unwrap_or_default().join("/"))
 }
 
-/// Tells what a pack never puts anything in place of: worlds, and the
-/// player's own settings and servers.
+/// Tells what a pack never puts anything in place of: worlds, the player's own
+/// settings and servers, and whole folders.
 fn theirs(game: &Path) -> impl Fn(&str) -> bool + use<> {
     let there = |path: PathBuf| std::fs::symlink_metadata(path).is_ok();
     let own = ["options.txt", "servers.dat"].map(|file| (file, there(game.join(file))));
@@ -360,7 +376,12 @@ fn theirs(game: &Path) -> impl Fn(&str) -> bool + use<> {
     let worlds: HashSet<String> = worlds
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect();
+    let game = game.to_owned();
     move |path| {
+        let whole = std::fs::symlink_metadata(game.join(path)).is_ok_and(|there| there.is_dir());
+        if whole || path == "saves" {
+            return true;
+        }
         let world = path.strip_prefix("saves/");
         let world = world.and_then(|path| path.split('/').next());
         own.contains(&(path, true)) || world.is_some_and(|world| worlds.contains(world))
@@ -376,7 +397,7 @@ fn unpack(
 ) -> Result<BTreeMap<String, PathBuf>> {
     let mut zip = open(file)?;
     std::fs::create_dir_all(to)?;
-    worlds::fits(&zip, to)?;
+    worlds::fits(&mut zip, to)?;
     let mut own = BTreeMap::new();
     let names: Vec<String> = zip.file_names().map(str::to_owned).collect();
     // Those for players are later, so they stay on top.
@@ -397,8 +418,8 @@ fn unpack(
             }
             // One that says it's smaller than it is stops there.
             let (size, here) = (from.size(), to.join(&path));
-            let put = guard::put(to, &here, &mut (&mut from).take(size + 1))?;
-            if size > FILE_LIMIT || put != size {
+            if size > FILE_LIMIT || guard::put(to, &here, &mut (&mut from).take(size + 1))? != size
+            {
                 return Err(Error::Damaged(path));
             }
             own.insert(path, here);
@@ -487,11 +508,7 @@ pub fn send(
     let all = mods::identify(fetcher, store, one)?;
     let sums: Vec<String> = all.iter().map(|added| added.sha1.clone()).collect();
     let known = modrinth::known(fetcher, &sums)?;
-    let mut file = std::fs::File::create(to)?;
-    save(store, one, &all, &known, worlds, &mut file).inspect_err(|_| {
-        // Half a pack is no use to anyone.
-        let _ = std::fs::remove_file(to);
-    })
+    save_to(to, |file| save(store, one, &all, &known, worlds, file))
 }
 
 fn save(
@@ -524,6 +541,7 @@ fn save(
                 "downloads": [file.url],
                 "fileSize": file.size,
             })),
+            None if added.size > mods::LARGEST => return Err(Error::Damaged(path)),
             None => own.push((path, mods::folder(store, one, added.sort).join(&added.file))),
         }
     }
@@ -765,6 +783,9 @@ mod tests {
                 ("overrides/saves//Lake/level.dat", "theirs"),
                 ("overrides/saves/./Lake/level.dat", "theirs"),
                 ("overrides/saves/New/level.dat", "theirs"),
+                // Files in the place of folders.
+                ("overrides/saves", "theirs"),
+                ("overrides/config", "theirs"),
                 ("overrides/servers.dat", "theirs"),
                 ("overrides/options.txt", "theirs"),
                 ("overrides/config/a.json", "theirs"),

@@ -261,11 +261,13 @@ pub fn delete(store: &Store, installation: &Installation) -> Result<PathBuf> {
     let place = store.trash_place()?;
     let folder = installation.folder(store);
     std::fs::rename(&folder, place.join("installation"))?;
+    let backups = store.backups().join(&installation.id);
+    if let Err(error) = move_if_there(&backups, &place.join("backups")) {
+        // Not in the trash without a way out of it.
+        std::fs::rename(place.join("installation"), folder)?;
+        return Err(error);
+    }
     deleted().insert(folder);
-    move_if_there(
-        &store.backups().join(&installation.id),
-        &place.join("backups"),
-    )?;
     Ok(place)
 }
 

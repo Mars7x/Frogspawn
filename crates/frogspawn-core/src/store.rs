@@ -86,6 +86,15 @@ impl Store {
                 let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
             }
         }
+        let all = std::fs::read_dir(self.installations())
+            .into_iter()
+            .flatten();
+        for one in all.flatten().map(|one| one.path()) {
+            // What was coming, and worlds that weren't in their places yet. One
+            // that was taken out of its place is kept: see `worlds::go_back`.
+            forget_in(&one, &["coming-"]);
+            forget_in(&one.join("game/saves"), &[ADDING, GOING_BACK]);
+        }
     }
 
     /// Deletes what's in the trash for good.
@@ -128,6 +137,28 @@ impl Store {
     }
 }
 
+/// Worlds on their way into `saves`, in folders whose names start so.
+pub(crate) const ADDING: &str = ".adding-";
+pub(crate) const GOING_BACK: &str = ".going-back-";
+/// What was there before, in one of those.
+pub(crate) const OLD: &str = ".old";
+
+/// Deletes the old folders in `folder` whose names start with any of `starts`.
+fn forget_in(folder: &Path, starts: &[&str]) {
+    let real = std::fs::symlink_metadata(folder).is_ok_and(|about| about.is_dir());
+    let all = real.then(|| std::fs::read_dir(folder).ok()).flatten();
+    for entry in all.into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if starts.iter().any(|start| name.starts_with(start))
+            && is_old(&entry)
+            && !entry.path().join(OLD).exists()
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Whether it's from before today: what isn't may still be going on.
 pub(crate) fn is_old(entry: &std::fs::DirEntry) -> bool {
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
@@ -159,6 +190,23 @@ pub fn move_if_there(from: &Path, to: &Path) -> Result<()> {
     Ok(std::fs::rename(from, to)?)
 }
 
+/// Saves something where the player chose, with `fill`. A file that's there
+/// already is only replaced by a whole one.
+pub(crate) fn save_to(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> Result<()>,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let mut file = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o666))
+        .tempfile_in(folder)?;
+    fill(file.as_file_mut())?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
 /// Writes a file whole or not at all.
 pub fn write(path: &Path, contents: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
@@ -173,6 +221,37 @@ pub fn write(path: &Path, contents: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whats_left_unfinished_goes_but_for_a_world() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = store.installations().join("one");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 60 * 60);
+        let make = |path: &str, aged: bool| {
+            let path = one.join(path);
+            std::fs::create_dir_all(&path).unwrap();
+            if aged {
+                let folder = std::fs::File::open(&path).unwrap();
+                folder.set_modified(old).unwrap();
+            }
+            path
+        };
+        let gone = [
+            make("coming-a", true),
+            make("game/saves/.adding-a", true),
+            make("game/saves/.going-back-a", true),
+        ];
+        make("game/saves/.going-back-b/.old", false);
+        let stays = [
+            make("coming-b", false),
+            make("game/saves/Home", true),
+            make("game/saves/.going-back-b", true),
+        ];
+        store.forget_unfinished();
+        assert!(gone.iter().all(|path| !path.exists()));
+        assert!(stays.iter().all(|path| path.exists()));
+    }
 
     #[test]
     fn the_trash_is_emptied_and_used_again() {

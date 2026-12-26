@@ -11,8 +11,11 @@ use crate::modrinth::{self, Release, Sort, best};
 use crate::store::{Store, inside, write};
 use crate::sum::{self, Sum};
 use crate::{Error, Result};
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 /// On the end of a mod's file that's off, so the game passes over it.
@@ -192,7 +195,10 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
                     ..known.clone()
                 },
                 None => Added {
-                    name: called(guard::open(&one.game_folder(store), &path), &file),
+                    name: match found.len() <= LARGEST {
+                        true => called(guard::open(&one.game_folder(store), &path), &file),
+                        false => file.clone(),
+                    },
                     sort,
                     file,
                     on,
@@ -243,6 +249,10 @@ fn save(store: &Store, one: &Installation, all: &[Added]) -> Result<()> {
         serde_json::to_vec_pretty(all).map_err(|error| Error::Unknown(error.to_string()))?;
     write(&list_file(store, one), &bytes)
 }
+
+/// The largest file that's looked into: none is anywhere near, but a game can
+/// say one of its own is.
+pub(crate) const LARGEST: u64 = 2 << 30;
 
 /// A mod's name, as its jar says it, or else its file's.
 fn called(jar: Result<std::fs::File>, file: &str) -> String {
@@ -316,7 +326,8 @@ pub struct Found {
 pub fn look_up(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<Found> {
     let mut all = list(store, one);
     let mut found = Found::default();
-    for added in all.iter_mut().filter(|added| added.sha1.is_empty()) {
+    let unknown = |added: &&mut Added| added.sha1.is_empty() && added.size <= LARGEST;
+    for added in all.iter_mut().filter(unknown) {
         added.sha1 = sum(guard::open(
             &one.game_folder(store),
             &added.path(store, one),
@@ -326,7 +337,8 @@ pub fn look_up(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<F
     if found.sums.is_empty() {
         return Ok(found);
     }
-    let sums = all.iter().filter(|added| added.from.is_none());
+    let known = |added: &&Added| added.from.is_none() && !added.sha1.is_empty();
+    let sums = all.iter().filter(known);
     let sums: Vec<String> = sums.map(|added| added.sha1.clone()).collect();
     let known = modrinth::known(fetcher, &sums)?;
     let ids: Vec<String> = known.values().map(|one| one.project_id.clone()).collect();
@@ -822,9 +834,62 @@ fn before_folder(store: &Store, one: &Installation) -> PathBuf {
 
 /// How `one` was before the last change that can be taken back.
 pub fn before(store: &Store, one: &Installation) -> Option<Before> {
-    let bytes = std::fs::read(before_folder(store, one).join("before.json")).ok()?;
+    how(&before_folder(store, one))
+}
+
+fn how(kept: &Path) -> Option<Before> {
+    let bytes = std::fs::read(kept.join(HOW)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
+
+/// Where all that a change takes away is till it's done, with how it was: if
+/// it's there, the change was cut short.
+fn changing(store: &Store, one: &Installation) -> PathBuf {
+    one.folder(store).join("changing")
+}
+
+/// Undoes changes that were cut short, as Frogspawn was stopped or the power
+/// went. Nothing else may be at work on the installations.
+pub fn undo_unfinished(store: &Store) {
+    let all = std::fs::read_dir(store.installations())
+        .into_iter()
+        .flatten();
+    for folder in all
+        .flatten()
+        .filter(|one| one.path().join("changing").exists())
+    {
+        let id = folder.file_name().to_string_lossy().into_owned();
+        let undone = installation::read(store, &id).and_then(|mut one| {
+            let kept = changing(store, &one);
+            // Another Frogspawn that's open may be at it still.
+            let Some(_held) = hold(&kept)? else {
+                return Ok(());
+            };
+            // That's written before anything is moved.
+            match kept.join(HOW).exists() {
+                true => back_from(store, &mut one, &kept),
+                false => remove_folder(&kept),
+            }
+        });
+        match undone {
+            Ok(()) => log::info!("A change to {id} isn\u{2019}t half done any more"),
+            Err(error) => log::error!("A change to {id} was cut short: {error}"),
+        }
+    }
+}
+
+/// Holds the folder of a change while it's made, unless another Frogspawn does.
+fn hold(place: &Path) -> Result<Option<OwnedFd>> {
+    let folder = std::fs::File::open(place)?;
+    match flock(&folder, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(folder.into())),
+        Err(Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(std::io::Error::from(error).into()),
+    }
+}
+
+/// How an installation was, in a folder with what a change took away.
+const HOW: &str = "before.json";
 
 /// Where the other files that were changed are kept.
 const OTHERS: &str = "files";
@@ -885,75 +950,72 @@ pub fn apply(
 
     let was = list(store, one);
     let game = one.game_folder(store);
-    let earlier = one.folder(store).join("before-that");
-    let place = match why {
-        Some(why) => {
-            let place = before_folder(store, one);
-            // The way back from an earlier change goes only once this is done.
-            remove_folder(&earlier)?;
-            match std::fs::rename(&place, &earlier) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into());
-                }
-                _ => {}
-            }
-            // A world that comes stays: it may have been played in since.
-            let files = next.files.iter().map(|(path, _)| path.clone());
-            let files: Vec<String> = files.filter(|path| !path.starts_with("saves/")).collect();
-            let mut came = Vec::new();
-            for path in &files {
-                if std::fs::symlink_metadata(game.join(inside(path)?)).is_err() {
-                    came.push(path.clone());
-                }
-            }
-            let before = Before {
-                why: why.to_owned(),
-                at: now(),
-                version: one.version.clone(),
-                loader: one.loader.clone(),
-                pack: one.pack.clone(),
-                all: was.clone(),
-                files,
-                came,
-            };
-            let bytes =
-                serde_json::to_vec(&before).map_err(|error| Error::Unknown(error.to_string()))?;
-            write(&place.join("before.json"), &bytes)?;
-            place
+    let place = changing(store, one);
+    remove_folder(&place)?;
+    std::fs::create_dir(&place)?;
+    let _held = hold(&place)?;
+    let files: Vec<String> = next.files.iter().map(|(path, _)| path.clone()).collect();
+    let mut came = Vec::new();
+    for path in &files {
+        if std::fs::symlink_metadata(game.join(inside(path)?)).is_err() {
+            came.push(path.clone());
         }
-        None => store.trash_place()?,
+    }
+    let mut before = Before {
+        why: why.unwrap_or_default().to_owned(),
+        at: now(),
+        version: one.version.clone(),
+        loader: one.loader.clone(),
+        pack: one.pack.clone(),
+        all: was.clone(),
+        files,
+        came,
     };
-    let mut moved = Moved::default();
+    before.write(&place)?;
     let ways = Ways {
         coming: coming.path(),
         game: &game,
         place: &place,
-        others: why.is_some(),
     };
-    let made = move_all(store, one, &next, &was, &ways, &mut moved).and_then(|()| {
+    let made = move_all(store, one, &next, &was, &ways).and_then(|()| {
         one.version = next.version;
         one.loader = next.loader;
         save(store, one, &next.all)?;
-        installation::save(store, one)
+        installation::save(store, one)?;
+        let trash = store.trash_place()?;
+        if why.is_none() {
+            return Ok(std::fs::rename(&place, trash.join("change"))?);
+        }
+        // A world that came stays: it may have been played in since.
+        let stays = |path: &String| !path.starts_with("saves/");
+        before.files.retain(stays);
+        before.came.retain(stays);
+        before.write(&place)?;
+        // The way back from an earlier change goes only now.
+        let kept = before_folder(store, one);
+        crate::store::move_if_there(&kept, &trash.join("before"))?;
+        std::fs::rename(&place, &kept)?;
+        if let Err(error) = remove_folder(&trash) {
+            log::warn!("An earlier way back is still there: {error}");
+        }
+        Ok(())
     });
     if let Err(error) = made {
         // As it was: half of a change is worse than none.
-        let back = match why {
-            Some(_) => go_back(store, one),
-            None => moved.back(&game, &place),
-        };
-        match back {
-            Err(error) => log::error!("Couldn\u{2019}t put {} back as it was: {error}", one.id),
-            Ok(()) if why.is_some() && earlier.exists() => std::fs::rename(&earlier, &place)?,
-            Ok(()) => {}
+        if let Err(error) = back_from(store, one, &place) {
+            log::error!("Couldn\u{2019}t put {} back as it was: {error}", one.id);
         }
         return Err(error);
     }
     choose_or_say(store, one, &next.all);
-    if let Err(error) = remove_folder(&earlier) {
-        log::warn!("An earlier way back is still there: {error}");
-    }
     Ok(())
+}
+
+impl Before {
+    fn write(&self, place: &Path) -> Result<()> {
+        let bytes = serde_json::to_vec(self).map_err(|error| Error::Unknown(error.to_string()))?;
+        write(&place.join(HOW), &bytes)
+    }
 }
 
 /// The folders a change moves files between.
@@ -963,33 +1025,11 @@ struct Ways<'a> {
     game: &'a Path,
     /// Where what goes away is kept.
     place: &'a Path,
-    /// Whether a pack's other files are kept there too.
-    others: bool,
 }
 
 /// Where a file of `sort` is in a folder with all of them.
 fn sorted(root: &Path, sort: Sort, file: &str) -> Result<PathBuf> {
     Ok(root.join(format!("{sort:?}")).join(plain(file)?))
-}
-
-/// What a change has moved so far.
-#[derive(Default)]
-struct Moved {
-    /// What went away: from where in the game's folder to where.
-    away: Vec<(PathBuf, PathBuf)>,
-    /// What came, and where.
-    came: Vec<PathBuf>,
-}
-
-impl Moved {
-    /// All of it back out of `place`, and what came to there.
-    fn back(&self, game: &Path, place: &Path) -> Result<()> {
-        for (at, came) in self.came.iter().enumerate() {
-            guard::shift((game, came), (place, &place.join(format!("came-{at}"))))?;
-        }
-        let mut away = self.away.iter();
-        away.try_for_each(|(from, to)| guard::shift((place, to), (game, from)))
-    }
 }
 
 /// Moves files as `next` has them.
@@ -999,7 +1039,6 @@ fn move_all(
     next: &Next,
     was: &[Added],
     ways: &Ways,
-    moved: &mut Moved,
 ) -> Result<()> {
     let (game, place) = (ways.game, ways.place);
     let then = Installation {
@@ -1016,9 +1055,7 @@ fn move_all(
     };
     for (path, from) in &next.files {
         let to = game.join(inside(path)?);
-        if ways.others {
-            guard::shift((game, &to), (place, &place.join(OTHERS).join(path)))?;
-        }
+        guard::shift((game, &to), (place, &place.join(OTHERS).join(path)))?;
         let root = from.parent().unwrap_or(from);
         guard::shift((root, from), (game, &to))?;
     }
@@ -1026,7 +1063,6 @@ fn move_all(
         let from = there.path(store, one);
         let to = sorted(place, there.sort, &there.file)?;
         guard::shift((game, &from), (place, &to))?;
-        moved.away.push((from, to));
     }
     for new in &next.new {
         let from = match &new.here {
@@ -1036,7 +1072,6 @@ fn move_all(
         let root = from.parent().unwrap_or(&from);
         let to = new.added.path(store, &then);
         guard::shift((root, &from), (game, &to))?;
-        moved.came.push(to);
     }
     for there in was.iter().filter(|there| !goes(there)) {
         let wanted = next.all.iter().find(|one| one.is(there)).unwrap_or(there);
@@ -1070,8 +1105,13 @@ fn choose_or_say(store: &Store, one: &Installation, all: &[Added]) {
 
 /// Makes `one` what it was before the last change.
 pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
-    let before = before(store, one).ok_or_else(|| Error::Unknown("no way back".to_owned()))?;
     let kept = before_folder(store, one);
+    back_from(store, one, &kept)
+}
+
+/// Makes `one` what it was, with what's in `kept`.
+fn back_from(store: &Store, one: &mut Installation, kept: &Path) -> Result<()> {
+    let before = how(kept).ok_or_else(|| Error::Unknown("no way back".to_owned()))?;
     let game = one.game_folder(store);
     let last = Installation {
         version: before.version.clone(),
@@ -1102,8 +1142,8 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
         }
     }
     for then in &before.all {
-        let from = sorted(&kept, then.sort, &then.file)?;
-        guard::shift((&kept, &from), (&game, &then.path(store, &last)))?;
+        let from = sorted(kept, then.sort, &then.file)?;
+        guard::shift((kept, &from), (&game, &then.path(store, &last)))?;
     }
     for path in &before.files {
         // One that's back already, where this was tried before, stays.
@@ -1117,7 +1157,7 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
         };
         let (own, inner) = (game.join(inside(path)?), Path::new(OTHERS).join(path));
         guard::shift((&game, &own), (place, &place.join(&inner)))?;
-        guard::shift((&kept, &kept.join(&inner)), (&game, &own))?;
+        guard::shift((kept, &kept.join(&inner)), (&game, &own))?;
     }
     one.version.clone_from(&before.version);
     one.loader.clone_from(&before.loader);
@@ -1125,7 +1165,7 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
     save(store, one, &before.all)?;
     installation::save(store, one)?;
     choose_or_say(store, one, &before.all);
-    keep(store, one)
+    remove_folder(kept)
 }
 
 /// Turns one on or off.
@@ -1230,6 +1270,10 @@ pub struct Removed {
 pub fn put_back(store: &Store, one: &Installation, removed: &Removed) -> Result<()> {
     let mut all = list(store, one);
     for added in &removed.gone {
+        // One of that name put there since is what the player wants by now.
+        if all.iter().any(|one| one.is(added)) {
+            continue;
+        }
         let to = (&*one.game_folder(store), &*added.path(store, one));
         let from = sorted(&removed.place, added.sort, &added.file)?;
         guard::shift((&removed.place, &from), to)?;
@@ -1553,6 +1597,56 @@ mod tests {
             assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
             assert_eq!(before(&store, &one).unwrap().why, "Earlier");
         }
+    }
+
+    /// Frogspawn stopped as it moved files: it's as if it had never begun.
+    #[test]
+    fn a_change_that_was_cut_short_is_undone() {
+        let folder = tempfile::tempdir().unwrap();
+        let (store, mut one, mut next) = newer_map(folder.path());
+        let game = one.game_folder(&store);
+        std::fs::create_dir_all(game.join("config")).unwrap();
+        std::fs::write(game.join("config/a"), "mine").unwrap();
+        let from = folder.path().join("a");
+        std::fs::write(&from, "pack").unwrap();
+        next.files.push(("config/a".into(), from));
+        let (fetcher, progress) = (Fetcher::plain(), Progress::default());
+        apply(&fetcher, &store, &mut one, next, Some("Changed"), &progress).unwrap();
+        // All but the end of it.
+        std::fs::rename(before_folder(&store, &one), changing(&store, &one)).unwrap();
+        {
+            // Another is at it still.
+            let _held = hold(&changing(&store, &one)).unwrap().unwrap();
+            undo_unfinished(&store);
+            assert_eq!(files(&store, &one), ["map-2.jar", "zoom-1.jar"]);
+        }
+        undo_unfinished(&store);
+        assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
+        assert_eq!(std::fs::read(game.join("config/a")).unwrap(), b"mine");
+        assert!(!changing(&store, &one).exists() && before(&store, &one).is_none());
+        // Nothing was moved yet.
+        std::fs::create_dir(changing(&store, &one)).unwrap();
+        undo_unfinished(&store);
+        assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
+        assert!(!changing(&store, &one).exists());
+    }
+
+    /// A file that says it's huge isn't looked into, nor one put there since
+    /// written over.
+    #[test]
+    fn a_mods_files_are_left_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let (store, one, _) = newer_map(folder.path());
+        let mods = super::folder(&store, &one, Sort::Mod);
+        let huge = std::fs::File::create(mods.join("huge.jar")).unwrap();
+        huge.set_len(1 << 42).unwrap();
+        assert_eq!(files(&store, &one), ["huge.jar", "map-1.jar", "zoom-1.jar"]);
+        std::fs::remove_file(mods.join("huge.jar")).unwrap();
+        let removed = remove(&store, &one, Sort::Mod, "map-1.jar").unwrap();
+        std::fs::write(mods.join("map-1.jar"), "since").unwrap();
+        put_back(&store, &one, &removed).unwrap();
+        assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
+        assert_eq!(std::fs::read(mods.join("map-1.jar")).unwrap(), b"since");
     }
 
     /// The game's settings could be a link, or in letters of another time.
