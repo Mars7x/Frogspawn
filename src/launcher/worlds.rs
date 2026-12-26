@@ -651,7 +651,7 @@ impl Launcher {
 
     pub(super) fn say(&self, words: impl Into<skaera::SharedString>, cx: &mut Context<Self>) {
         let toast = Toast::new(words);
-        self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
+        self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
     }
 
     fn pick_world(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

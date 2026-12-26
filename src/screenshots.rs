@@ -36,7 +36,9 @@ pub fn list(store: &Store) -> Vec<Screenshot> {
         .iter()
         .flat_map(|one| {
             let small = store.previews().join(&one.id);
-            within(&one.game_folder(store).join("screenshots"), &small, &one.id)
+            let shots = within(&one.game_folder(store).join("screenshots"), &small, &one.id);
+            forget_others(&small, &shots);
+            shots
         })
         .collect();
     all.sort_by(|a, b| b.taken.cmp(&a.taken).then_with(|| b.path.cmp(&a.path)));
@@ -71,14 +73,31 @@ fn within(folder: &Path, small: &Path, of: &str) -> Vec<Screenshot> {
         let path = file.path();
         let about = file.metadata().ok()?;
         let picture = about.is_file() && path.extension()? == "png";
+        let taken = about.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        // Another in its place, by the same name, is drawn anew.
+        let since = taken.duration_since(SystemTime::UNIX_EPOCH);
+        let since = since.unwrap_or_default().as_millis();
+        let name = path.file_stem()?.to_string_lossy();
+        let name: String = name.chars().take(50).collect();
         picture.then(|| Screenshot {
-            small: small.join(path.with_extension("jpg").file_name().unwrap_or_default()),
+            small: small.join(format!("{name} {since:x} {:x}.jpg", about.len())),
             path,
             of: of.to_owned(),
-            taken: about.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            taken,
         })
     });
     shots.collect()
+}
+
+/// Deletes the small copies in `small` of those that are gone.
+fn forget_others(small: &Path, shots: &[Screenshot]) {
+    let kept: BTreeSet<&Path> = shots.iter().map(|shot| &*shot.small).collect();
+    for file in std::fs::read_dir(small).into_iter().flatten().flatten() {
+        let path = file.path();
+        if path.extension().is_some_and(|end| end == "jpg") && !kept.contains(&*path) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// How many there are of `one`.
@@ -135,5 +154,14 @@ mod tests {
             image::image_dimensions(&found[0].small).unwrap(),
             (720, 360)
         );
+        // Another by the same name is shown as it is.
+        let picture = image::RgbImage::from_pixel(300, 200, image::Rgb([200, 90, 9]));
+        picture.save(shots.join("a.png")).unwrap();
+        let again = list(&store);
+        assert_eq!(
+            image::image_dimensions(&again[0].small).unwrap(),
+            (300, 200)
+        );
+        assert!(!found[0].small.exists());
     }
 }

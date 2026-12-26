@@ -4,8 +4,9 @@
 //! wrong as they start. Both name mods in a few set ways; where they don't,
 //! the first mod whose code was running is the likeliest.
 
+use crate::guard;
 use crate::installation::Installation;
-use crate::loader::{Jar, open, part};
+use crate::loader::{Jar, opened, part};
 use crate::looks;
 use crate::modrinth::Sort;
 use crate::mods::{self, Added};
@@ -48,7 +49,8 @@ pub fn look(store: &Store, one: &Installation, began: u64) -> Crash {
     let mods = mods::list(store, one).into_iter();
     let folder = mods::folder(store, one, Sort::Mod);
     let mods = mods.filter(|added| added.on && added.sort == Sort::Mod);
-    let known: Vec<Known> = mods.map(|added| known(&folder, added)).collect();
+    let game = one.game_folder(store);
+    let known = mods.map(|added| known(&game, &folder, added)).collect();
     Crash {
         cause: cause(&text, known),
         report: shown(&text),
@@ -164,8 +166,9 @@ struct Known {
     jar: Option<Jar>,
 }
 
-fn known(folder: &Path, added: Added) -> Known {
-    let mut jar = open(&folder.join(&added.file)).ok();
+fn known(game: &Path, folder: &Path, added: Added) -> Known {
+    let jar = (added.size <= mods::LARGEST).then(|| guard::open(game, &folder.join(&added.file)));
+    let mut jar = jar.and_then(|jar| opened(jar.ok()?).ok());
     let ids = jar.as_mut().map(ids).unwrap_or_default();
     Known { added, ids, jar }
 }

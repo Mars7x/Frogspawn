@@ -103,7 +103,7 @@ pub enum Ask {
     /// What an installation's mods can be used with.
     Reach(String, Vec<Added>),
     /// Which of an installation's mods a version and a loader leave out.
-    LeftOut(Vec<Added>, String, Option<Loader>),
+    LeftOut(String, Vec<Added>, String, Option<Loader>),
     Screenshots,
     /// What the version this waits for still leaves out.
     Waits(Installation),
@@ -174,6 +174,7 @@ pub enum News {
     Reach(String, Result<(Reach, Offered), String>),
     /// For a version and a loader: what won't work, and what nobody knows of.
     LeftOut(
+        String,
         String,
         Option<Loader>,
         Result<(Vec<String>, Vec<String>), String>,
@@ -257,7 +258,7 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                 ask => {
                     let changes = matches!(ask, Ask::Task(..) | Ask::Pack(..));
                     let (store, tell) = (store.clone(), tell.clone());
-                    let task = away("task", move || answer(&store, ask, &tell));
+                    let task = away("task", move || try_answer(&store, ask, &tell));
                     tasks.retain(|task| !task.is_finished());
                     tasks.extend(task.filter(|_| changes));
                 }
@@ -265,6 +266,27 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
         }
     });
     (ask, news, first)
+}
+
+/// Answers `ask`. Should that fail badly, those after it are still answered,
+/// and the window doesn't wait for this one.
+fn try_answer(store: &Store, ask: Ask, tell: &Sender<News>) {
+    let why = || "It couldn’t be done".to_owned();
+    let failed = match &ask {
+        Ask::Change(one, ..) => Some(News::Changed(one.id.clone(), Err(why()))),
+        Ask::Delete(one) => Some(News::NotDeleted(one.clone(), why())),
+        Ask::Task(number, ..) | Ask::Pack(number, ..) => {
+            Some(News::Tasked(*number, Err(Some(why()))))
+        }
+        Ask::GetReady(one, ..) => Some(News::Ready(one.id.clone(), Err(Some(why())))),
+        Ask::Crash(one, _) => Some(News::Crash(one.id.clone(), Crash::default())),
+        _ => None,
+    };
+    if catch_unwind(AssertUnwindSafe(|| answer(store, ask, tell))).is_err()
+        && let Some(failed) = failed
+    {
+        let _ = tell.try_send(failed);
+    }
 }
 
 /// Takes what's asked about one installation. Its changes are made one after
@@ -280,18 +302,7 @@ fn in_line(store: &Store, tell: &Sender<News>) -> Sender<Ask> {
                     let (store, tell) = (store.clone(), tell.clone());
                     away("game", move || answer(&store, ask, &tell));
                 }
-                // Should one fail badly, those after it are still made.
-                ask => {
-                    let id = match &ask {
-                        Ask::Change(one, ..) | Ask::Delete(one) => one.id.clone(),
-                        _ => String::new(),
-                    };
-                    let work = AssertUnwindSafe(|| answer(&store, ask, &tell));
-                    if catch_unwind(work).is_err() {
-                        let why = "It couldn’t be done".to_owned();
-                        let _ = tell.try_send(News::Changed(id, Err(why)));
-                    }
-                }
+                ask => try_answer(&store, ask, &tell),
             }
         }
     });
@@ -578,9 +589,14 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::Tasked(number, done.map_err(stopped))
         }
         Ask::Pack(number, wanted, progress) => {
-            let made = pack(store, number, wanted, &progress, tell);
+            let mut of = None;
+            let made = pack(store, number, wanted, &progress, tell, &mut of);
             if let Err(error) = &made {
                 log::warn!("A pack isn’t ready: {error:?}");
+                // Its files may be in place, and only the game's missing.
+                if let Some(now) = of.and_then(|id| installation::read(store, &id).ok()) {
+                    let _ = tell.try_send(News::Stands(now));
+                }
             }
             News::Tasked(number, made.map(Outcome::Done).map_err(stopped))
         }
@@ -609,9 +625,9 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let reach = finds::reach(store, &all).map_err(|error| error.to_string());
             News::Reach(id, reach)
         }
-        Ask::LeftOut(all, version, loader) => {
+        Ask::LeftOut(id, all, version, loader) => {
             let out = finds::left_out(&all, &version, loader.as_ref());
-            News::LeftOut(version, loader, out.map_err(|error| error.to_string()))
+            News::LeftOut(id, version, loader, out.map_err(|error| error.to_string()))
         }
         Ask::Crash(one, began) => {
             let crash = crash::look(store, &one, began);
@@ -651,6 +667,7 @@ fn pack(
     wanted: Wanted,
     progress: &Progress,
     tell: &Sender<News>,
+    of: &mut Option<String>,
 ) -> frogspawn_core::Result<Installation> {
     let fetcher = Fetcher::default();
     let make = |name: &str, version: &str, coming: Coming, file: Option<_>| {
@@ -710,9 +727,11 @@ fn pack(
         (None, None) => return Err(Error::NotAPack),
     };
     let id = one.id.clone();
+    *of = Some(id.clone());
     holds::alone(&[&id], || {
         // It may have been deleted meanwhile.
         progress.check()?;
+        frogspawn_core::mods::undo_last(store, &mut one)?;
         packs::install(&fetcher, store, &mut one, pack, from, None, progress)
     })?;
     let step = |step: &_| play::step(step, progress);

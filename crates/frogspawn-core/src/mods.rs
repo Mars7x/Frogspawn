@@ -826,6 +826,12 @@ pub struct Before {
     /// Those of `files` that weren't there before.
     #[serde(default)]
     came: Vec<String>,
+    /// The mods, packs and shaders the change brought.
+    #[serde(default)]
+    new: Vec<(Sort, String, u64)>,
+    /// The version it was changed to.
+    #[serde(default)]
+    next: String,
 }
 
 fn before_folder(store: &Store, one: &Installation) -> PathBuf {
@@ -846,6 +852,16 @@ fn how(kept: &Path) -> Option<Before> {
 /// it's there, the change was cut short.
 fn changing(store: &Store, one: &Installation) -> PathBuf {
     one.folder(store).join("changing")
+}
+
+/// Undoes the last change to `one` if it's only half made, because undoing it
+/// failed then: the disk was full, say. Nothing else may be changed before.
+pub fn undo_last(store: &Store, one: &mut Installation) -> Result<()> {
+    let kept = changing(store, one);
+    match kept.join(HOW).exists() {
+        true => back_from(store, one, &kept),
+        false => Ok(()),
+    }
 }
 
 /// Undoes changes that were cut short, as Frogspawn was stopped or the power
@@ -951,6 +967,12 @@ pub fn apply(
     let was = list(store, one);
     let game = one.game_folder(store);
     let place = changing(store, one);
+    // What an earlier change took away may only be there: see `undo_last`.
+    if place.join(HOW).exists() {
+        return Err(Error::Unknown(
+            "the change before this isn\u{2019}t undone".to_owned(),
+        ));
+    }
     remove_folder(&place)?;
     std::fs::create_dir(&place)?;
     let _held = hold(&place)?;
@@ -970,6 +992,8 @@ pub fn apply(
         all: was.clone(),
         files,
         came,
+        new: next.new.iter().map(|new| new.added.key()).collect(),
+        next: next.version.clone(),
     };
     before.write(&place)?;
     let ways = Ways {
@@ -1117,6 +1141,23 @@ fn back_from(store: &Store, one: &mut Installation, kept: &Path) -> Result<()> {
         version: before.version.clone(),
         ..one.clone()
     };
+    let half = kept == changing(store, one);
+    if half && before.next != before.version {
+        // Those it had moved already, to where the next version has them.
+        let next = Installation {
+            version: before.next.clone(),
+            ..one.clone()
+        };
+        for then in &before.all {
+            let to = then.path(store, &last);
+            for on in [true, false] {
+                let there = Added { on, ..then.clone() }.path(store, &next);
+                if there != to && std::fs::symlink_metadata(&to).is_err() {
+                    guard::shift((&game, &there), (&game, &to))?;
+                }
+            }
+        }
+    }
     // What's come since goes to the trash, in case it was put there by hand.
     let mut trash = None;
     for there in list(store, one) {
@@ -1129,6 +1170,8 @@ fn back_from(store: &Store, one: &mut Installation, kept: &Path) -> Result<()> {
                     guard::shift((&game, &path), (&game, &then))?;
                 }
             }
+            // Put there by hand since, and none of the change's.
+            None if half && !before.new.contains(&there.key()) => {}
             None => {
                 let place = match &trash {
                     Some(place) => place,
@@ -1620,8 +1663,12 @@ mod tests {
             undo_unfinished(&store);
             assert_eq!(files(&store, &one), ["map-2.jar", "zoom-1.jar"]);
         }
+        // One put there by hand since isn't the change's to take away.
+        let mods = super::folder(&store, &one, Sort::Mod);
+        std::fs::write(mods.join("hand.jar"), "x").unwrap();
         undo_unfinished(&store);
-        assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
+        assert_eq!(files(&store, &one), ["hand.jar", "map-1.jar", "zoom-1.jar"]);
+        std::fs::remove_file(mods.join("hand.jar")).unwrap();
         assert_eq!(std::fs::read(game.join("config/a")).unwrap(), b"mine");
         assert!(!changing(&store, &one).exists() && before(&store, &one).is_none());
         // Nothing was moved yet.
@@ -1629,6 +1676,49 @@ mod tests {
         undo_unfinished(&store);
         assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
         assert!(!changing(&store, &one).exists());
+    }
+
+    /// A change that couldn't even be undone has the only copy of what it took.
+    #[test]
+    fn whats_left_of_a_change_isnt_thrown_away() {
+        let folder = tempfile::tempdir().unwrap();
+        let (store, mut one, next) = newer_map(folder.path());
+        let again = next.clone();
+        let (fetcher, progress) = (Fetcher::plain(), Progress::default());
+        apply(&fetcher, &store, &mut one, next, Some("Changed"), &progress).unwrap();
+        std::fs::rename(before_folder(&store, &one), changing(&store, &one)).unwrap();
+        assert!(apply(&fetcher, &store, &mut one, again, None, &progress).is_err());
+        undo_last(&store, &mut one).unwrap();
+        assert_eq!(files(&store, &one), ["map-1.jar", "zoom-1.jar"]);
+        undo_last(&store, &mut one).unwrap();
+    }
+
+    /// Half made, what the next version has elsewhere is there already.
+    #[test]
+    fn packs_come_back_from_the_next_versions_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one = installation::create(&store, "One", "hill", "1.5.2").unwrap();
+        let game = one.game_folder(&store);
+        std::fs::create_dir_all(game.join("texturepacks")).unwrap();
+        std::fs::write(game.join("texturepacks/a.zip"), "a").unwrap();
+        let was = list(&store, &one);
+        let next = Next {
+            was: was.clone(),
+            version: "1.6.4".into(),
+            loader: None,
+            all: was,
+            new: Vec::new(),
+            files: Vec::new(),
+        };
+        let (fetcher, progress) = (Fetcher::plain(), Progress::default());
+        apply(&fetcher, &store, &mut one, next, Some("Changed"), &progress).unwrap();
+        assert!(game.join("resourcepacks/a.zip").exists());
+        std::fs::rename(before_folder(&store, &one), changing(&store, &one)).unwrap();
+        // It stopped before the version was written down.
+        one.version = "1.5.2".into();
+        undo_last(&store, &mut one).unwrap();
+        assert!(game.join("texturepacks/a.zip").exists());
     }
 
     /// A file that says it's huge isn't looked into, nor one put there since

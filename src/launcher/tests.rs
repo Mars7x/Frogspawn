@@ -1387,6 +1387,14 @@ fn the_microphone_and_the_camera_are_asked_for(cx: &mut TestAppContext) {
     tried.press("enter");
     assert!(tried.has(|launcher| launcher.open.is_none() && !launcher.all[0].hears));
     tried.hear(News::Wants(Sense::Microphone));
+    // It's asked again once they've said they'll stay.
+    tried.launcher.update(tried.window, |launcher, cx| {
+        assert!(!launcher.may_close(cx));
+        assert!(matches!(launcher.open, Some(Open::Leave)));
+        launcher.close_dialog();
+        cx.notify();
+    });
+    tried.window.run_until_parked();
     tried.choose("Allow");
     assert!(may.have(Sense::Microphone) && !may.have(Sense::Camera));
     assert!(tried.has(|launcher| launcher.all[0].hears && !launcher.all[0].sees));
@@ -1782,6 +1790,68 @@ fn damaged_settings_are_put_aside() {
     };
     write(&store.settings(), &kept.written()).unwrap();
     assert_eq!(Settings::read(&store).accounts.len(), 1);
+}
+
+/// Nothing said since takes Undo away, nor does another deletion.
+#[skaera::test]
+fn undo_stays_as_other_things_are_said(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    for world in ["Lake", "Hill"] {
+        let undo = Undo::World(one.clone(), world.into(), "/none".into());
+        let gone = Done::Deleted(format!("{world} removed"), undo);
+        tried.hear(News::Changed(one.id.clone(), Ok(gone)));
+        tried.hear(News::Changed(one.id.clone(), Err("No room".into())));
+    }
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    for world in ["Lake", "Hill"] {
+        tried.choose("Undo");
+        let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+        let back = asked.find_map(|ask| match ask {
+            Ask::Change(_, Change::Undo(Undo::World(_, back, _)), _) => Some(back),
+            _ => None,
+        });
+        assert_eq!(back.as_deref(), Some(world));
+        // What failed is said next, and then the other deletion.
+        let cx = &tried.window.cx;
+        cx.executor().advance_clock(Duration::from_secs(7));
+        tried.window.run_until_parked();
+    }
+}
+
+/// What was changed in the window while a pack came, or mods did, is kept.
+#[skaera::test]
+fn a_change_that_fails_keeps_what_was_chosen_meanwhile(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.change(&id, cx, |one| one.wants = Some("99.1".into()));
+            let one = launcher.one(&id).cloned().unwrap();
+            launcher.begin(&one, "Going back".into(), Task::GoBack, cx);
+            launcher.change(&id, cx, |one| {
+                one.name = "Mine".into();
+                one.wants = None;
+            });
+        });
+    });
+    let mut was = tried.has(|launcher| launcher.all[0].clone());
+    (was.name, was.wants) = ("Old".into(), Some("99.1".into()));
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    let number = tried.has(|launcher| launcher.last_job);
+    tried.hear(News::Stands(was));
+    tried.hear(News::Tasked(number, Err(Some("No internet".into()))));
+    let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    let kept = asked.find_map(|ask| match ask {
+        Ask::Keep(_, bytes) => String::from_utf8(bytes).ok(),
+        _ => None,
+    });
+    let kept = kept.expect("it’s written down again");
+    assert!(kept.contains("Mine") && !kept.contains("99.1"), "{kept}");
 }
 
 #[skaera::test]

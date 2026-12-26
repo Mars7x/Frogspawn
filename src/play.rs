@@ -15,7 +15,7 @@ use frogspawn_core::prepare::Ready;
 use frogspawn_core::store::Store;
 use frogspawn_sound::{Line, May, Sense};
 use std::io::Write as _;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -70,9 +70,6 @@ pub fn run(
         file.write_all(&in_a_file(&game.args))?;
     }
 
-    // The connection goes to the game, and to nothing else started here.
-    rustix::io::fcntl_setfd(&display, rustix::io::FdFlags::empty())?;
-    let number = display.as_raw_fd();
     let path = |option: &str, path: &Path| {
         let mut words = std::ffi::OsString::from(option);
         words.push(path);
@@ -87,7 +84,6 @@ pub fn run(
         .arg(path("--sandbox-expose-path=", &game.natives))
         .arg(path("--sandbox-expose-path-ro=", &game.reads))
         .arg(path("--directory=", &game.folder))
-        .arg(format!("--forward-fd={number}"))
         .arg("--env=XDG_SESSION_TYPE=wayland")
         .arg(format!("--env=FROGSPAWN_SIZE={wide}x{high}"))
         .arg(path("--env=FROGSPAWN_SOUND=", &game.natives.join(SOUND)))
@@ -98,17 +94,19 @@ pub fn run(
     for (name, value) in &game.env {
         boxed.arg(path(&format!("--env={name}="), Path::new(value)));
     }
-    boxed.arg(BOX).arg(number.to_string()).arg(&game.program);
+    boxed.arg(BOX).arg(&game.program);
     match game.reads_args {
         true => boxed.arg(path("@", &args)),
         false => boxed.args(&game.args),
     };
     boxed
-        .stdin(Stdio::null())
+        // It goes to the game, and to nothing else that starts meanwhile.
+        .stdin(display)
         .stdout(log.try_clone()?)
         .stderr(log);
     let child = boxed.spawn()?;
-    drop(display);
+    // Only the game has the connection from here on.
+    drop(boxed);
     let ended = watch(child, progress);
     let _ = std::fs::remove_file(&args);
     Ok(ended? || progress.check().is_err())

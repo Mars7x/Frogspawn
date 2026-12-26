@@ -138,9 +138,14 @@ pub(super) fn fills(event: &KeyDownEvent) -> bool {
 }
 
 impl Game {
-    /// It ends without having begun, and it's known why.
-    pub(super) fn wont_begin(&mut self) {
-        self.then = Then::Stay;
+    /// It ends without having begun, and it's known why. Whether it wasn't
+    /// asked to end anyway.
+    pub(super) fn wont_begin(&mut self) -> bool {
+        let new = self.then == Then::Nothing;
+        if new {
+            self.then = Then::Stay;
+        }
+        new
     }
 
     /// Whether it's still to show its first picture.
@@ -239,10 +244,10 @@ impl Launcher {
         if self.quitting || !self.can_change(id, cx) {
             return;
         }
-        let troubles = self.troubles(id).into_iter().map(|(file, ..)| file);
-        let troubles: Vec<String> = troubles.collect();
-        if !troubles.is_empty() && self.dared.get(id) != Some(&troubles) {
-            self.show_dialog(Open::Trouble(id.to_owned(), place), window, cx);
+        let troubles = self.troubles(id);
+        let files: Vec<String> = troubles.iter().map(|(file, ..)| file.clone()).collect();
+        if !troubles.is_empty() && self.dared.get(id) != Some(&files) {
+            self.show_dialog(Open::Trouble(id.to_owned(), place, troubles), window, cx);
             return;
         }
         // Play is for those who've signed in with an account that owns the game.

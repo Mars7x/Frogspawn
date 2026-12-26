@@ -32,12 +32,12 @@ impl Launcher {
         &self,
         id: &str,
         place: &Place,
+        troubles: &[(String, String, String)],
         phase: Phase,
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let troubles = self.troubles(id);
-        let dialog = match &troubles[..] {
+        let dialog = match troubles {
             [(_, name, why)] => {
                 AlertDialog::new("trouble", format!("{name} won’t work")).body(why.clone())
             }
@@ -53,7 +53,7 @@ impl Launcher {
                     .extra_child(div().pt(px(space::S)).child(rows))
             }
         };
-        let files: Vec<String> = troubles.into_iter().map(|(file, ..)| file).collect();
+        let files: Vec<String> = troubles.iter().map(|(file, ..)| file.clone()).collect();
         let (id, place) = (id.to_owned(), place.clone());
         let anyway = Self::act(cx, {
             let (id, place, files) = (id.clone(), place.clone(), files.clone());

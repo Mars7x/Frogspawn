@@ -159,6 +159,7 @@ fn run_alone(
         .into_iter()
         .find(|now| now.id == one.id)
         .ok_or(Error::Stopped)?;
+    frogspawn_core::mods::undo_last(store, &mut one)?;
     let back_up = |one: &Installation, why: &str, keep: usize| -> Result<()> {
         for world in worlds::list(store, one).iter().filter(|world| !world.fresh) {
             progress.check()?;

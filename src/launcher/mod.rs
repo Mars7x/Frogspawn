@@ -157,7 +157,8 @@ enum Open {
     /// What a friend sent is newer than what's here.
     Newer(Box<Sent>),
     /// Some of its mods won't work, asked before it's played.
-    Trouble(String, Place),
+    /// With what's wrong, by file, name and why.
+    Trouble(String, Place, Vec<(String, String, String)>),
     /// A screenshot, large.
     Screenshot(PathBuf),
     Shortcuts,
@@ -180,11 +181,15 @@ fn newest(versions: &[String]) -> Option<String> {
 /// A version and a loader, the files of the mods that won't work with them,
 /// and those nobody can tell of.
 struct LeftOut {
+    of: String,
     version: String,
     loader: Option<Loader>,
     files: Vec<String>,
     unsure: Vec<String>,
 }
+
+/// How many deletions whose messages wait to be shown can be taken back.
+const UNDOS: usize = 50;
 
 pub struct Launcher {
     /// How much news there has been.
@@ -258,7 +263,7 @@ pub struct Launcher {
     /// Stops the signing in that's under way.
     signs: Option<Arc<Progress>>,
     /// What takes back the last thing deleted, while its message shows.
-    undo: Option<(ToastId, Undo)>,
+    undo: VecDeque<(ToastId, Undo)>,
     /// What says that a change to an installation is under way.
     under_way: HashMap<String, ToastId>,
     /// What was taken back while its installation was played, till it isn’t.
@@ -474,7 +479,7 @@ impl Launcher {
             signing: Signing::Not,
             first: First::default(),
             signs: None,
-            undo: None,
+            undo: VecDeque::new(),
             undo_after: Vec::new(),
             crashed: None,
             then_play: None,
@@ -579,7 +584,7 @@ impl Launcher {
         if full {
             toast = toast.action("storage", "Storage");
         }
-        self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
+        self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
     }
 
     fn one(&self, id: &str) -> Option<&Installation> {
@@ -787,12 +792,15 @@ impl Launcher {
                     self.weigh();
                 }
             }
-            News::LeftOut(version, loader, out) => {
+            News::LeftOut(of, version, loader, out) => {
                 // Another may have been chosen since.
-                if self.moves_to() == Some((version.clone(), loader.clone())) {
+                let open = matches!(&self.open,
+                    Some(Open::Version(id) | Open::Loader(id)) if *id == of);
+                if open && self.moves_to() == Some((version.clone(), loader.clone())) {
                     match out {
                         Ok((files, unsure)) => {
                             self.left_out = Some(LeftOut {
+                                of,
                                 version,
                                 loader,
                                 files,
@@ -834,7 +842,7 @@ impl Launcher {
                     if let Some(was) = was {
                         toasts.dismiss(was, cx);
                     }
-                    toast.map(|toast| toasts.push(toast, cx))
+                    toast.map(|toast| toasts.queue(toast, cx))
                 });
                 self.under_way.extend(now.map(|now| (id, now)));
             }
@@ -1075,13 +1083,16 @@ impl Launcher {
     /// Says something was deleted, and how to take that back.
     fn deleted(&mut self, words: impl Into<SharedString>, undo: Undo, cx: &mut Context<Self>) {
         let toast = Toast::new(words).action("undo", "Undo");
-        let id = self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
-        self.undo = Some((id, undo));
+        let id = self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
+        // Those whose messages went long ago can't be taken back any more.
+        self.undo.truncate(UNDOS - 1);
+        self.undo.push_front((id, undo));
     }
 
     /// Takes back the deletion the message `toast` tells of.
     fn take_back(&mut self, toast: ToastId, cx: &mut Context<Self>) {
-        let Some((_, undo)) = self.undo.take_if(|(of, _)| *of == toast) else {
+        let at = self.undo.iter().position(|(of, _)| *of == toast);
+        let Some((_, undo)) = at.and_then(|at| self.undo.remove(at)) else {
             return;
         };
         let one = match &undo {
@@ -1239,7 +1250,9 @@ impl Launcher {
                         false => "Changing version",
                     };
                     let task = Task::Move { version, loader };
-                    if self.on_copy {
+                    // The switch for that is only there where something's lost.
+                    let style = cx.global::<Style>().clone();
+                    if self.on_copy && self.costs(&id, &style).is_some() {
                         self.copy(&id, Some((name.to_owned(), task)));
                     } else {
                         self.pane = Pane::Mods;
@@ -1365,12 +1378,12 @@ impl Launcher {
         else {
             return;
         };
-        let same = |out: &LeftOut| out.version == version && out.loader == loader;
+        let same = |out: &LeftOut| out.of == *id && out.version == version && out.loader == loader;
         let mods = self.holds.get(id).map(|holds| holds.mods.clone());
         if let Some(mods) = mods.filter(|mods| !mods.is_empty())
             && !known.as_ref().is_some_and(same)
         {
-            self.ask(Ask::LeftOut(mods, version, loader));
+            self.ask(Ask::LeftOut(id.clone(), mods, version, loader));
         }
     }
 
@@ -1453,7 +1466,10 @@ impl Launcher {
             self.quit_when_kept(cx);
             return false;
         }
-        self.open = Some(Open::Leave);
+        // Asked again if they stay: the game only asks once.
+        if let Some(uses @ Open::Uses(_)) = self.open.replace(Open::Leave) {
+            self.waiting.push_front(uses);
+        }
         false
     }
 

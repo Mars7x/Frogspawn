@@ -296,7 +296,11 @@ pub fn ready(store: &Store, one: &Installation) -> Result<()> {
             continue;
         }
         let pack = guard::open(&one.game_folder(store), &place.join(file));
-        let Some((least, most)) = pack.ok().and_then(formats_of_pack) else {
+        let fits = |file: &std::fs::File| {
+            let about = file.metadata();
+            about.is_ok_and(|about| about.len() <= crate::mods::LARGEST)
+        };
+        let Some((least, most)) = pack.ok().filter(fits).and_then(formats_of_pack) else {
             continue;
         };
         unfit.retain(|there| *there != name);

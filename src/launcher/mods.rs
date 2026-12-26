@@ -163,6 +163,10 @@ impl Launcher {
         task: Task,
         cx: &mut Context<Self>,
     ) {
+        if self.plays(&one.id) {
+            self.can_change(&one.id, cx);
+            return;
+        }
         let project = match &task {
             Task::Add { project, .. } => Some(project.clone()),
             _ => None,
@@ -228,6 +232,11 @@ impl Launcher {
         let Some(at) = self.jobs.iter().position(|job| job.number == number) else {
             return;
         };
+        // A game that was cancelled may still be on its way out.
+        if let Some(id) = self.jobs[at].of.clone().filter(|id| self.plays(id)) {
+            self.can_change(&id, cx);
+            return;
+        }
         let job = self.jobs.remove(at);
         let one = job.of.as_deref().and_then(|id| self.one(id)).cloned();
         match (one, job.task, job.wanted) {
@@ -258,7 +267,8 @@ impl Launcher {
     pub(super) fn stands(&mut self, now: Installation) {
         if let Some(one) = self.all.iter_mut().find(|one| one.id == now.id) {
             one.version = now.version;
-            one.wants = now.wants;
+            // It may have been told to stop waiting meanwhile.
+            one.wants.take_if(|wanted| *wanted == one.version);
             one.loader = now.loader;
             one.pack = now.pack;
             one.shared = now.shared;
@@ -321,9 +331,14 @@ impl Launcher {
             Err(None) => {
                 self.then_play.take_if(|(job, ..)| *job == number);
                 let job = self.jobs.remove(at);
+                if let Some(id) = job.of.as_ref().filter(|_| !pack) {
+                    self.change(id, cx, |_| {});
+                }
                 // A pack's installation stays, to go on with.
                 if let Some(id) = job.of.filter(|_| pack) {
                     self.getting.remove(&id);
+                    // With a new name given since, as below.
+                    self.change(&id, cx, |_| {});
                     self.stopped.insert(id, "You stopped it".to_owned());
                 }
             }
@@ -332,6 +347,9 @@ impl Launcher {
                 let job = &mut self.jobs[at];
                 job.failed = Some(why.clone());
                 let name = job.name.clone();
+                if let Some(id) = self.jobs[at].of.clone() {
+                    self.change(&id, cx, |_| {});
+                }
                 let job = &self.jobs[at];
                 if let Some(id) = job.of.clone().filter(|_| pack) {
                     self.getting.remove(&id);

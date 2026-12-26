@@ -294,7 +294,9 @@ impl Launcher {
             }
             Open::Send(ref id) => self.send_dialog(id, phase, style, cx),
             Open::Newer(ref sent) => self.newer_dialog(sent, phase, style, cx),
-            Open::Trouble(ref id, ref place) => self.trouble_dialog(id, place, phase, style, cx),
+            Open::Trouble(ref id, ref place, ref all) => {
+                self.trouble_dialog(id, place, all, phase, style, cx)
+            }
             Open::Crashed => self.crashed_dialog(phase, style, cx),
             Open::Report => self.report_dialog(phase, style, cx),
             Open::Frozen => self.question(
@@ -642,7 +644,7 @@ impl Launcher {
     }
 
     /// What the change chosen would cost.
-    fn costs(&self, id: &str, style: &Style) -> Option<Div> {
+    pub(super) fn costs(&self, id: &str, style: &Style) -> Option<Div> {
         let one = self.one(id)?;
         let (version, loader) = self.moves_to()?;
         if (&version, &loader) == (&one.version, &one.loader) {

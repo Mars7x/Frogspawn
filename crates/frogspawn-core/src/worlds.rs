@@ -566,6 +566,8 @@ pub fn move_to(
     keep: usize,
 ) -> Result<String> {
     let from = home(store, one, world)?;
+    // It may have been deleted since it was chosen.
+    crate::installation::read(store, &other.id)?;
     back_up(store, one, world, "Before moving", keep)?;
     let to = saves(store, other);
     std::fs::create_dir_all(&to)?;
@@ -610,6 +612,21 @@ fn pack(game: &Path, from: &Path, top: &str, to: &mut File) -> Result<()> {
     put(&mut zip, game, from, top)?;
     zip.finish().map_err(packing)?.flush()?;
     Ok(())
+}
+
+/// `path` as a zip can have it: what isn't UTF-8 is kept all the same, under
+/// a name of its own.
+fn in_letters(path: &Path) -> String {
+    use std::fmt::Write;
+    use std::os::unix::ffi::OsStrExt;
+    let mut name = String::new();
+    for part in path.as_os_str().as_bytes().utf8_chunks() {
+        name.push_str(part.valid());
+        for byte in part.invalid() {
+            let _ = write!(name, "%{byte:02X}");
+        }
+    }
+    name
 }
 
 /// How many files are packed side by side.
@@ -665,8 +682,7 @@ pub(crate) fn put(
         let next = || packed.recv().unwrap_or_else(|_| stopped());
         let mut away = 0;
         crate::guard::walk(game, from, &mut |path, file| {
-            // One no zip can name is kept all the same, under nearly its name.
-            let name = format!("{top}/{}", path.to_string_lossy());
+            let name = format!("{top}/{}", in_letters(path));
             let Some(mut file) = file else {
                 return zip.add_directory(name + "/", options).map_err(packing);
             };
@@ -940,8 +956,18 @@ mod tests {
         assert!(save_as(&store, &one, "Home", &last).is_err());
         assert_eq!(std::fs::read(&last).unwrap(), b"last month's");
         std::fs::remove_file(home.join("hollow")).unwrap();
+        // Names of another time are packed too, each as its own.
+        for odd in [&b"a\xff"[..], b"a\xfe"] {
+            use std::os::unix::ffi::OsStrExt;
+            std::fs::write(home.join(std::ffi::OsStr::from_bytes(odd)), "odd").unwrap();
+        }
         save_as(&store, &one, "Home", &last).unwrap();
         assert!(std::fs::metadata(&last).unwrap().len() > 100);
+        // The other's gone by now.
+        let gone = install(&store, "Gone", "hill", "26.4.1").unwrap();
+        crate::installation::delete(&store, &gone).unwrap();
+        assert!(move_to(&store, &one, "Home", &gone, 5).is_err());
+        assert!(home.exists() && !gone.folder(&store).exists());
         // Its backups can't go to the other: neither does the world.
         let other = install(&store, "Two", "hill", "26.4.1").unwrap();
         std::fs::write(store.backups().join(&other.id), "").unwrap();

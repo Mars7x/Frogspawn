@@ -6,11 +6,13 @@
 //! (Landlock's "abstract socket" scope), then becomes the game, which sees no
 //! more of the environment than it needs.
 //!
-//! `frogspawn-box SOCKET PROGRAM ARGS...`: SOCKET is the number of the open
-//! file that's the game's only way to a display.
+//! `frogspawn-box PROGRAM ARGS...`: what's open as its input is the game's only
+//! way to a display.
 
 use std::io::{Error, Result};
+use std::os::fd::RawFd;
 use std::os::unix::process::CommandExt;
+use std::process::Stdio;
 
 /// Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
 const ABSTRACT_SOCKETS: u64 = 1;
@@ -54,12 +56,26 @@ fn give_up_abstract_sockets() -> Result<()> {
     Ok(())
 }
 
+/// The display's connection, moved to a number of its own: a game may read its
+/// input.
+fn display() -> Result<RawFd> {
+    // SAFETY: it takes only numbers, and nothing here owns the new one: it's
+    // left open for the game.
+    let number = unsafe { libc::fcntl(0, libc::F_DUPFD, 3) };
+    succeeded(number.into())?;
+    Ok(number)
+}
+
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    let (Some(socket), Some(program)) = (args.next(), args.next()) else {
-        eprintln!("It’s frogspawn-box SOCKET PROGRAM ARGS...");
+    let Some(program) = args.next() else {
+        eprintln!("It’s frogspawn-box PROGRAM ARGS...");
         std::process::exit(2);
     };
+    let display = display().unwrap_or_else(|error| {
+        eprintln!("There’s no way to a display: {error}");
+        std::process::exit(1);
+    });
     // Linux before 6.12 can't do it: the game still starts, in its sandbox.
     if let Err(error) = give_up_abstract_sockets() {
         eprintln!("Abstract sockets stay in reach: {error}");
@@ -69,7 +85,8 @@ fn main() {
         .args(args)
         .env_clear()
         .envs(seen)
-        .env("WAYLAND_SOCKET", socket)
+        .env("WAYLAND_SOCKET", display.to_string())
+        .stdin(Stdio::null())
         .exec();
     eprintln!("Couldn’t start {}: {error}", program.display());
     std::process::exit(1);
