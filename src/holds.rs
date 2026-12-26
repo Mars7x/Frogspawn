@@ -459,6 +459,25 @@ fn tint(picture: &image::RgbaImage) -> u32 {
 mod tests {
     use super::*;
 
+    /// A mod that's added while a pack is on its way waits for it.
+    #[test]
+    fn two_changes_to_one_wait_for_each_other() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (at_once, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let work = || {
+            let now = at_once.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            at_once.fetch_sub(1, Ordering::SeqCst);
+        };
+        std::thread::scope(|scope| {
+            for ids in [["waits", "waits"], ["waits", "other"], ["other", "waits"]] {
+                scope.spawn(move || (0..5).for_each(|_| alone(&ids, work)));
+            }
+        });
+        assert_eq!(most.into_inner(), 1);
+    }
+
     #[test]
     fn a_world_deleted_and_back_again() {
         let folder = tempfile::tempdir().unwrap();
