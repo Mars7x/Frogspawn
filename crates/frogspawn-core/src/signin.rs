@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// Who Frogspawn is to Microsoft: not a secret.
@@ -401,12 +402,12 @@ impl Door {
     }
 
     fn form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, Value)> {
-        heard(self.agent.post(url).send_form(form.iter().copied()))
+        now_or_later(self.agent.post(url).send_form(form.iter().copied()))
     }
 
     fn json(&self, url: &str, asked: &Value) -> Result<(u16, Value)> {
         let request = self.agent.post(url).content_type("application/json");
-        heard(
+        now_or_later(
             request
                 .header("Accept", "application/json")
                 .send(asked.to_string()),
@@ -415,7 +416,7 @@ impl Door {
 
     fn get(&self, path: &str, token: &str) -> Result<(u16, Value)> {
         let request = self.agent.get(format!("{}{path}", self.places.game));
-        heard(
+        now_or_later(
             request
                 .header("Authorization", format!("Bearer {token}"))
                 .call(),
@@ -443,6 +444,15 @@ fn heard(answer: Answer) -> Result<(u16, Value)> {
     let body = answer.body_mut().with_config().limit(LIMIT).read_to_vec();
     let body = body.map_err(|_| Refused::Offline)?;
     Ok((status, serde_json::from_slice(&body).unwrap_or_default()))
+}
+
+/// The same, where being told to come back later is as good as no answer: the
+/// last pass still opens their own worlds.
+fn now_or_later(answer: Answer) -> Result<(u16, Value)> {
+    match heard(answer)? {
+        (429, _) => Err(Refused::Offline),
+        said => Ok(said),
+    }
 }
 
 /// Says what kind of answer it was, and never what was in it but its error.
@@ -508,6 +518,9 @@ fn kept(store: &Store) -> BTreeMap<String, Pass> {
 
 /// Keeps `pass` for the member called `id`, or with none forgets theirs.
 fn keep(store: &Store, id: &str, pass: Option<Pass>) -> Result<()> {
+    // Two may be kept at once, and neither may be lost.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut all = kept(store);
     match pass {
         Some(pass) => all.insert(id.to_owned(), pass),

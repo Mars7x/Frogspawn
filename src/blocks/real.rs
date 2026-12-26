@@ -2,9 +2,8 @@
 //! models and textures are read out of its jar, and never shipped.
 
 use super::{BLOCKS, Block, LIST, behind};
-use frogspawn_core::fetch::Fetcher;
 use frogspawn_core::known;
-use frogspawn_core::loader::{Jar, open, part};
+use frogspawn_core::loader::{Jar, open, opened, part};
 use frogspawn_core::prepare::newest_client;
 use frogspawn_core::store::{Store, write};
 use frogspawn_core::{Error, Result};
@@ -56,8 +55,9 @@ pub struct Real {
     places: HashMap<&'static str, usize>,
     /// What the game calls its mobs, by id.
     mobs: HashMap<String, String>,
-    /// Its jar, opened once there's something to draw that hasn't been.
-    jar: PathBuf,
+    /// Its jar, read once there's something to draw that hasn't been. It's open
+    /// all along, as it may be deleted meanwhile.
+    jar: std::fs::File,
     files: Mutex<Option<Files>>,
     /// Where all that's drawn is kept.
     drawn: PathBuf,
@@ -107,7 +107,7 @@ pub fn read(store: &Store) -> Result<Option<Real>> {
         .filter_map(|jar| Some((count(&jar).ok()?, jar)));
     let jar = match counted.max_by_key(|(count, _)| *count) {
         Some((1.., jar)) => jar,
-        _ => newest_client(&Fetcher::default(), store)?,
+        _ => newest_client(store)?,
     };
     from_jar(store, jar)
 }
@@ -137,7 +137,7 @@ fn from_jar(store: &Store, jar: PathBuf) -> Result<Option<Real>> {
         places: places.collect(),
         blocks,
         mobs: listed.mobs,
-        jar,
+        jar: std::fs::File::open(&jar)?,
         files: Mutex::new(None),
         drawn: drawn.join(own),
     };
@@ -145,7 +145,7 @@ fn from_jar(store: &Store, jar: PathBuf) -> Result<Option<Real>> {
 }
 
 fn list(jar: &Path) -> Result<Listed> {
-    let mut files = Files::of(jar)?;
+    let mut files = Files::of(open(jar)?);
     let words = files.json(&format!("{GAME}lang/en_us.json"));
     let words = words.ok_or_else(|| Error::Damaged("The game has no words".to_owned()))?;
     let mut named: Vec<(String, &str)> = words
@@ -260,12 +260,12 @@ fn point(value: &Value) -> Option<Point> {
 }
 
 impl Files {
-    fn of(jar: &Path) -> Result<Files> {
-        Ok(Files {
-            jar: open(jar)?,
+    fn of(jar: Jar) -> Files {
+        Files {
+            jar,
             models: HashMap::new(),
             textures: HashMap::new(),
-        })
+        }
     }
 
     fn json(&mut self, path: &str) -> Option<Value> {
@@ -979,9 +979,9 @@ impl Real {
     fn files<T>(&self, what: impl FnOnce(&mut Files) -> Option<T>) -> Option<T> {
         let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         if files.is_none() {
-            let opened = Files::of(&self.jar);
+            let jar = self.jar.try_clone().map_err(Error::from).and_then(opened);
             let unread = |error: &Error| log::warn!("The game’s blocks can’t be read: {error}");
-            *files = opened.inspect_err(unread).ok();
+            *files = jar.inspect_err(unread).ok().map(Files::of);
         }
         what(files.as_mut()?)
     }

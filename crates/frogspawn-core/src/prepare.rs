@@ -37,8 +37,23 @@ pub fn manifest(fetcher: &Fetcher, store: &Store) -> Result<Manifest> {
 }
 
 /// The newest finished version's own jar, fetched if it isn't here: for how
-/// the game looks now, not to play.
-pub fn newest_client(fetcher: &Fetcher, store: &Store) -> Result<PathBuf> {
+/// the game looks now, not to play. One that's here is used at once, and is made
+/// the newest for the next time.
+pub fn newest_client(store: &Store) -> Result<PathBuf> {
+    let path = store.shared().join("looks.jar");
+    if !path.exists() {
+        return fetch_client(&Fetcher::default(), store);
+    }
+    let store = store.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = fetch_client(&Fetcher::default(), &store) {
+            log::info!("How the newest version looks isn’t known: {error}");
+        }
+    });
+    Ok(path)
+}
+
+fn fetch_client(fetcher: &Fetcher, store: &Store) -> Result<PathBuf> {
     let list = manifest(fetcher, store)?;
     let newest = list.offered().find(|version| !is_snapshot(&version.id));
     let newest = newest.ok_or_else(|| Error::Unknown("no versions".to_owned()))?;

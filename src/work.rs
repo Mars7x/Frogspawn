@@ -9,7 +9,6 @@ use crate::play;
 use crate::screenshots::{self, Screenshot};
 use crate::settings::Account;
 use async_channel::{Receiver, Sender};
-use frogspawn_core::Error;
 use frogspawn_core::controls;
 use frogspawn_core::crash::{self, Crash};
 use frogspawn_core::fetch::{Fetcher, Progress};
@@ -26,6 +25,7 @@ use frogspawn_core::signin::{self, Door, Member, Refused};
 use frogspawn_core::skins::{self, Kind};
 use frogspawn_core::storage::{self, Storage};
 use frogspawn_core::store::{Store, write};
+use frogspawn_core::{Arch, Error, java};
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
@@ -460,6 +460,12 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let members: Vec<&str> = members.iter().map(String::as_str).collect();
             signin::forget_others(store, &members);
             finds::tidy(store);
+            store.forget_unfinished();
+            let renewed = java::put_renewed(store)
+                .and_then(|()| java::renew(&Fetcher::default(), store, Arch::here()));
+            if let Err(error) = renewed {
+                log::info!("Java stays as it is: {error}");
+            }
             if let Err(error) = store.empty_trash() {
                 log::warn!("The trash wasn’t emptied: {error}");
             }

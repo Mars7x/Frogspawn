@@ -9,11 +9,12 @@
 use frogspawn_core::Error;
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::Installation;
-use frogspawn_core::launch::{Place, Player, command};
+use frogspawn_core::launch::{Place, Player, command, in_a_file};
 use frogspawn_core::loader::Step;
 use frogspawn_core::prepare::Ready;
 use frogspawn_core::store::Store;
 use frogspawn_sound::{Line, May, Sense};
+use std::io::Write as _;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -62,6 +63,13 @@ pub fn run(
         log::warn!("It’ll be silent: {error}");
     }
 
+    let args = game.natives.join("arguments");
+    if game.reads_args {
+        let mut make = std::fs::OpenOptions::new();
+        let mut file = make.write(true).create_new(true).mode(0o600).open(&args)?;
+        file.write_all(&in_a_file(&game.args))?;
+    }
+
     // The connection goes to the game, and to nothing else started here.
     rustix::io::fcntl_setfd(&display, rustix::io::FdFlags::empty())?;
     let number = display.as_raw_fd();
@@ -72,7 +80,8 @@ pub fn run(
     };
     let mut boxed = Command::new("flatpak-spawn");
     boxed
-        .args(["--sandbox", "--watch-bus"])
+        .args(["--sandbox", "--watch-bus", "--clear-env"])
+        .args(passed_on())
         .arg("--sandbox-flag=share-gpu")
         .arg(path("--sandbox-expose-path=", &game.folder))
         .arg(path("--sandbox-expose-path=", &game.natives))
@@ -90,17 +99,39 @@ pub fn run(
     for (name, value) in &game.env {
         boxed.arg(path(&format!("--env={name}="), Path::new(value)));
     }
+    boxed.arg(BOX).arg(number.to_string()).arg(&game.program);
+    match game.reads_args {
+        true => boxed.arg(path("@", &args)),
+        false => boxed.args(&game.args),
+    };
     boxed
-        .arg(BOX)
-        .arg(number.to_string())
-        .arg(&game.program)
-        .args(&game.args)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
     let child = boxed.spawn()?;
     drop(display);
-    Ok(watch(child, progress)? || progress.check().is_err())
+    let ended = watch(child, progress);
+    let _ = std::fs::remove_file(&args);
+    Ok(ended? || progress.check().is_err())
+}
+
+/// What a game is told of the desktop it's on: its language, the time where it
+/// is, and which graphics card to use. The rest could be anything, such as keys
+/// to other places, and a mod could read it.
+fn passed_on() -> Vec<std::ffi::OsString> {
+    const WHOLE: [&str; 4] = ["LANG", "LANGUAGE", "TZ", "DRI_PRIME"];
+    const STARTS: [&str; 5] = ["LC_", "MESA_", "__NV_", "__GLX_", "__EGL_"];
+    let known =
+        |name: &str| WHOLE.contains(&name) || STARTS.iter().any(|start| name.starts_with(start));
+    let all = std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(known));
+    let each = all.map(|(name, value)| {
+        let mut word = std::ffi::OsString::from("--env=");
+        word.push(name);
+        word.push("=");
+        word.push(value);
+        word
+    });
+    each.collect()
 }
 
 /// A way to the camera from the desktop, which asks whoever plays the first
@@ -119,7 +150,8 @@ pub fn step(step: &Step, progress: &Progress) -> frogspawn_core::Result<()> {
         words
     };
     let done = Command::new("flatpak-spawn")
-        .args(["--sandbox", "--watch-bus", "--no-network"])
+        .args(["--sandbox", "--watch-bus", "--no-network", "--clear-env"])
+        .args(passed_on())
         .arg(path("--sandbox-expose-path=", &step.writes))
         .arg(path("--sandbox-expose-path-ro=", &step.reads))
         .arg(path("--directory=", &step.writes))

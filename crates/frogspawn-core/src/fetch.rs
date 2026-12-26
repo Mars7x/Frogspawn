@@ -40,10 +40,13 @@ pub struct File {
 
 impl File {
     /// Whether it's already here. What's written was checked first, so its
-    /// size is enough to tell.
+    /// size is enough to tell. Where that's not known, it's not empty: a
+    /// computer that was cut off can leave one that is.
     pub fn is_here(&self) -> bool {
-        std::fs::metadata(&self.path)
-            .is_ok_and(|found| self.size.is_none_or(|size| found.len() == size))
+        std::fs::metadata(&self.path).is_ok_and(|found| match self.size {
+            Some(size) => found.len() == size,
+            None => found.len() > 0,
+        })
     }
 }
 
@@ -97,6 +100,9 @@ fn slow(read: usize) {
     }
 }
 
+/// How long nothing may come before it's taken as gone.
+const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
+
 pub struct Fetcher {
     agent: ureq::Agent,
     /// Only for tests, which have a server on this computer.
@@ -121,6 +127,9 @@ impl Fetcher {
             .user_agent(concat!("Frogspawn/", env!("CARGO_PKG_VERSION")))
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
+            // A connection that has gone quiet is given up, or it would be
+            // waited for for ever, and Stop with it.
+            .timeout_per_read(Some(QUIET))
             .max_idle_connections_per_host(AT_ONCE)
             .build()
             .into();
@@ -279,6 +288,11 @@ impl Fetcher {
         if sum.written() != *wanted {
             return Err(Error::Damaged(file.url.clone()));
         }
+        // The rest is told by its size. There are thousands of those, and to
+        // wait for the disk each time would take minutes.
+        if file.size.is_none() {
+            kept.as_file().sync_all()?;
+        }
         kept.persist(&file.path).map_err(|error| error.error)?;
         Ok(())
     }
@@ -399,6 +413,40 @@ mod tests {
             wait(&mut next, later, 100, 1000),
             Duration::from_millis(100)
         );
+    }
+
+    /// One that stops halfway isn't waited for for ever.
+    #[test]
+    fn a_connection_gone_quiet_is_given_up() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhalf");
+                open.push(stream);
+            }
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a");
+        let one = file(url, path.clone(), Check::Sha1(String::new()), Some(9));
+        let progress = Progress::default();
+        let gone = Fetcher::plain().one(&one, &progress);
+        assert!(matches!(gone, Err(Error::Offline)), "{gone:?}");
+        assert!(!path.exists());
+        assert_eq!(progress.done.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_empty_file_isnt_here() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a");
+        let one = file(String::new(), path.clone(), Check::Beside, None);
+        std::fs::write(&path, b"").unwrap();
+        assert!(!one.is_here());
+        std::fs::write(&path, b"a").unwrap();
+        assert!(one.is_here());
     }
 
     #[test]

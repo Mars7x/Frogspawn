@@ -72,6 +72,20 @@ impl Store {
         Ok(place.keep())
     }
 
+    /// Deletes what was left unfinished as Frogspawn was stopped. What's from
+    /// today may still be going on.
+    pub fn forget_unfinished(&self) {
+        const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+        let all = std::fs::read_dir(self.making()).into_iter().flatten();
+        for entry in all.flatten() {
+            let since = entry.metadata().and_then(|about| about.modified());
+            if since.is_ok_and(|since| since.elapsed().is_ok_and(|ago| ago > DAY)) {
+                let path = entry.path();
+                let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
+            }
+        }
+    }
+
     /// Deletes what's in the trash for good.
     ///
     /// It's moved away first: what's deleted meanwhile goes to a new trash.

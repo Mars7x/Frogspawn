@@ -7,6 +7,8 @@ use crate::{Arch, Error, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, TryLockError};
+use std::time::Duration;
 
 #[derive(Deserialize)]
 struct Release {
@@ -35,6 +37,10 @@ pub fn wanted(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Resul
     if program(store, major).exists() {
         return Ok(None);
     }
+    newest(fetcher, store, major, arch).map(Some)
+}
+
+fn newest(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Result<File> {
     let arch = match arch {
         Arch::X86_64 => "x64",
         Arch::Aarch64 => "aarch64",
@@ -56,12 +62,12 @@ pub fn wanted(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Resul
         .ok_or_else(|| Error::Unknown(format!("Java {major}")))?
         .binary
         .package;
-    Ok(Some(File {
+    Ok(File {
         url: package.link,
         path: store.shared().join("java").join(format!("{major}.tar.gz")),
         check: Check::Sha256(package.checksum),
         size: Some(package.size),
-    }))
+    })
 }
 
 /// Downloads and unpacks what [`wanted`] found.
@@ -72,17 +78,96 @@ pub fn install(
     archive: &File,
     progress: &Progress,
 ) -> Result<()> {
+    // Two installations made one after the other want the same one.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = loop {
+        match ONE.try_lock() {
+            Ok(one) => break one,
+            Err(TryLockError::Poisoned(one)) => break one.into_inner(),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+        }
+        progress.check()?;
+    };
+    if program(store, major).exists() {
+        return Ok(());
+    }
     progress
         .total
         .fetch_add(archive.size.unwrap_or(0), Ordering::Relaxed);
+    fetch(fetcher, archive, &store.java(major), progress)
+}
+
+/// Which archive it's from, kept in its folder.
+const FROM: &str = "from.txt";
+/// After the name of one that takes the place of another.
+const NEW: &str = ".new";
+/// How long till it's looked for again.
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+fn fetch(fetcher: &Fetcher, archive: &File, to: &Path, progress: &Progress) -> Result<()> {
     fetcher.one(archive, progress)?;
-    let result = unpack(&archive.path, &store.java(major));
+    let from = match &archive.check {
+        Check::Sha256(sum) => sum,
+        _ => "",
+    };
+    let result = unpack(&archive.path, to, from);
     let _ = std::fs::remove_file(&archive.path);
     result
 }
 
-/// Unpacks the one folder inside `archive` as `to`, whole or not at all.
-fn unpack(archive: &Path, to: &Path) -> Result<()> {
+/// Downloads newer releases of those that are here, which fix holes in them.
+/// They're used from the next time Frogspawn opens: a game may be running on
+/// those there are.
+pub fn renew(fetcher: &Fetcher, store: &Store, arch: Arch) -> Result<()> {
+    let folder = store.shared().join("java");
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(major) = name.to_str().and_then(|name| name.parse().ok()) else {
+            continue;
+        };
+        let from = entry.path().join(FROM);
+        let looked = std::fs::metadata(&from).and_then(|from| from.modified());
+        if looked.is_ok_and(|looked| looked.elapsed().is_ok_and(|ago| ago < WEEK)) {
+            continue;
+        }
+        let archive = newest(fetcher, store, major, arch)?;
+        let to = folder.join(format!("{major}{NEW}"));
+        let here = std::fs::read_to_string(&from).unwrap_or_default();
+        if !matches!(&archive.check, Check::Sha256(sum) if *sum == here) && !to.exists() {
+            let archive = File {
+                path: folder.join(format!("{major}{NEW}.tar.gz")),
+                ..archive
+            };
+            fetch(fetcher, &archive, &to, &Progress::default())?;
+        }
+        // It's looked for again in a week.
+        std::fs::write(&from, here)?;
+    }
+    Ok(())
+}
+
+/// Puts those that [`renew`] got in the place of the older ones. For when no
+/// game runs.
+pub fn put_renewed(store: &Store) -> Result<()> {
+    let folder = store.shared().join("java");
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let major = name.to_str().and_then(|name| name.strip_suffix(NEW));
+        let Some(major) = major.and_then(|major| major.parse().ok()) else {
+            continue;
+        };
+        let old = tempfile::tempdir_in(&folder)?;
+        match std::fs::rename(store.java(major), old.path().join("java")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => std::fs::rename(entry.path(), store.java(major))?,
+        }
+    }
+    Ok(())
+}
+
+/// Unpacks the one folder inside `archive` as `to`, whole or not at all. `from`
+/// is the archive's sum.
+fn unpack(archive: &Path, to: &Path, from: &str) -> Result<()> {
     let folder = to.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder)?;
     let beside = tempfile::tempdir_in(folder)?;
@@ -92,6 +177,9 @@ fn unpack(archive: &Path, to: &Path) -> Result<()> {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .find(|path| path.join("bin/java").exists())
         .ok_or_else(|| Error::Unknown("no Java in its archive".to_owned()))?;
+    std::fs::write(inner.join(FROM), from)?;
+    // All of it is on the disk before it's taken as there.
+    rustix::fs::syncfs(std::fs::File::open(&inner)?).map_err(std::io::Error::from)?;
     std::fs::rename(inner, to)?;
     Ok(())
 }
@@ -112,7 +200,27 @@ mod tests {
         packed.finish().unwrap();
 
         let store = Store::new(folder.path());
-        unpack(&archive, &store.java(17)).unwrap();
+        unpack(&archive, &store.java(17), "sum").unwrap();
         assert_eq!(std::fs::read(program(&store, 17)).unwrap(), b"hi");
+        assert_eq!(std::fs::read(store.java(17).join(FROM)).unwrap(), b"sum");
+    }
+
+    #[test]
+    fn a_newer_one_takes_the_olders_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let write = |folder: &str, what: &str| {
+            let bin = store.shared().join("java").join(folder).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("java"), what).unwrap();
+        };
+        write("17", "old");
+        write("21", "same");
+        write("17.new", "new");
+        put_renewed(&store).unwrap();
+        assert_eq!(std::fs::read(program(&store, 17)).unwrap(), b"new");
+        assert_eq!(std::fs::read(program(&store, 21)).unwrap(), b"same");
+        let left = std::fs::read_dir(store.shared().join("java")).unwrap();
+        assert_eq!(left.count(), 2);
     }
 }

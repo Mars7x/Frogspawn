@@ -37,6 +37,8 @@ pub struct Command {
     pub folder: PathBuf,
     /// What it unpacks as it starts, and its temporary files.
     pub natives: PathBuf,
+    /// Whether its Java can read `args` from a file: see [`in_a_file`].
+    pub reads_args: bool,
     pub reads: PathBuf,
 }
 
@@ -135,6 +137,11 @@ pub fn command(
     };
 
     let mut args = vec![OsString::from(format!("-Xmx{}G", installation.memory))];
+    // What Java writes as it crashes has the player's pass in it, and would go
+    // in the folder that people send each other files from.
+    let mut crashed = OsString::from("-XX:ErrorFile=");
+    crashed.push(natives.join("java-crash.log"));
+    args.push(crashed);
     // Its temporary files stay in its own folder.
     let mut temporary = OsString::from("-Djava.io.tmpdir=");
     temporary.push(&natives);
@@ -185,10 +192,30 @@ pub fn command(
         program: java::program(store, version.java()),
         args,
         env,
+        reads_args: version.java() >= 9,
         natives,
         reads: store.shared(),
         folder,
     })
+}
+
+/// `args` as Java 9 and later read them from a file, which only the player can
+/// open: anyone who uses the computer can see those a program is started with.
+pub fn in_a_file(args: &[OsString]) -> Vec<u8> {
+    let mut file = Vec::new();
+    for arg in args {
+        file.push(b'"');
+        for byte in arg.as_encoded_bytes() {
+            match byte {
+                b'\n' => file.extend(b"\\n"),
+                b'\r' => file.extend(b"\\r"),
+                b'"' | b'\\' => file.extend([b'\\', *byte]),
+                byte => file.push(*byte),
+            }
+        }
+        file.extend(b"\"\n");
+    }
+    file
 }
 
 #[cfg(test)]
@@ -196,6 +223,14 @@ mod tests {
     use super::*;
     use crate::plan::plan;
     use crate::{Arch, installation};
+
+    #[test]
+    fn args_in_a_file_are_the_same_ones() {
+        let args = ["-cp", "/a b/c.jar", r#"a"b\c"#, "two\nlines", "#é"];
+        let file = in_a_file(&args.map(OsString::from));
+        let wanted = "\"-cp\"\n\"/a b/c.jar\"\n\"a\\\"b\\\\c\"\n\"two\\nlines\"\n\"#é\"\n";
+        assert_eq!(String::from_utf8(file).unwrap(), wanted);
+    }
 
     #[test]
     fn names_of_players() {
@@ -248,11 +283,12 @@ mod tests {
             .map(|arg| arg.to_string_lossy())
             .collect();
         assert_eq!(words[0], "-Xmx4G");
-        assert_eq!(words[2], "-Dbrand=Frogspawn-");
-        assert!(words[4].contains("c-1.jar:"));
-        assert!(words[4].ends_with("versions/1.20.1/client.jar"));
+        assert!(words[1].starts_with("-XX:ErrorFile=/"));
+        assert_eq!(words[3], "-Dbrand=Frogspawn-");
+        assert!(words[5].contains("c-1.jar:"));
+        assert!(words[5].ends_with("versions/1.20.1/client.jar"));
         assert_eq!(
-            words[5..],
+            words[6..],
             [
                 "net.minecraft.client.main.Main",
                 "--username",

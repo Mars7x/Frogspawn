@@ -3,6 +3,7 @@
 use super::home::{WIDEST, day};
 use super::{Launcher, Open, column, page_room};
 use crate::screenshots::Screenshot;
+use frogspawn_core::guard;
 use jiff::Timestamp;
 use skaera::widgets::motion::Phase;
 use skaera::widgets::style::{radius, space, text};
@@ -16,6 +17,9 @@ use skaera::{
 };
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+/// More than any screenshot is, in bytes.
+const LARGEST: u64 = 256 << 20;
 
 const SHOT: f32 = 300.;
 const GAP: f32 = 14.;
@@ -247,7 +251,11 @@ impl Launcher {
             .label("Copy");
         let copy = self.button("copy-shot", copy, style, cx, move |_, _, cx| {
             let copied = copied.clone();
-            let read = cx.background_spawn(async move { std::fs::read(copied) });
+            let read = cx.background_spawn(async move {
+                // The game can put anything there.
+                let folder = copied.parent().unwrap_or(&copied);
+                guard::read(folder, &copied, LARGEST)
+            });
             cx.spawn(async move |launcher, cx| {
                 let read = read.await;
                 launcher.update(cx, |launcher, cx| match read {

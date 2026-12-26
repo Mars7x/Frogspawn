@@ -89,7 +89,10 @@ fn unused(store: &Store, all: &[Installation]) -> Vec<PathBuf> {
         .iter()
         .map(|version| version.java().to_string())
         .collect();
-    gone.extend(others(&shared.join("java"), |name| javas.contains(name)));
+    gone.extend(others(&shared.join("java"), |name| {
+        // A newer release that's to take its place, or on its way.
+        javas.contains(name.split('.').next().unwrap_or(name))
+    }));
 
     let indexes = store.assets().join("indexes");
     let mut used = HashSet::new();
