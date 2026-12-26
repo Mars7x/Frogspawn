@@ -44,6 +44,15 @@ public final class Windows extends SunToolkit {
 
     public static volatile Board board;
 
+    /** Where the pointer is in that window, from its top. The first versions look around by it. */
+    public interface Pointer {
+        Point at();
+
+        void put(int x, int y);
+    }
+
+    public static volatile Pointer pointer;
+
     /** Java's, which has what's on that one. */
     private final Clipboard clipboard = new Clipboard("game") {
         private void look() {
@@ -83,7 +92,6 @@ public final class Windows extends SunToolkit {
     private Window focusedWindow;
     private Component focused;
 
-    /** A window or part of one that does nothing but say how large it is. */
     /** The room there is as the game starts. */
     public static Dimension room() {
         String[] size = String.valueOf(System.getenv("FROGSPAWN_SIZE")).split("x");
@@ -113,6 +121,7 @@ public final class Windows extends SunToolkit {
         }
     }
 
+    /** A window or part of one that does nothing but say how large it is. */
     private <P> P unseen(Class<P> kind, final Object of) {
         InvocationHandler answers = new InvocationHandler() {
             public Object invoke(Object self, Method method, Object[] given) {
@@ -219,6 +228,30 @@ public final class Windows extends SunToolkit {
     public SystemTrayPeer createSystemTray(SystemTray of) { throw new HeadlessException(); }
 
     public RobotPeer createRobot(Robot of, GraphicsDevice screen) throws AWTException {
-        throw new AWTException("There’s no robot");
+        return new RobotPeer() {
+            public void mouseMove(int x, int y) {
+                if (pointer != null) pointer.put(x, y);
+            }
+
+            public void mousePress(int buttons) {}
+            public void mouseRelease(int buttons) {}
+            public void mouseWheel(int amount) {}
+            public void keyPress(int key) {}
+            public void keyRelease(int key) {}
+            public int getRGBPixel(int x, int y) { return 0; }
+            public int[] getRGBPixels(Rectangle bounds) { return new int[bounds.width * bounds.height]; }
+            public void dispose() {}
+        };
+    }
+
+    protected MouseInfoPeer getMouseInfoPeer() {
+        return new MouseInfoPeer() {
+            public int fillPointWithCoords(Point into) {
+                if (pointer != null) into.setLocation(pointer.at());
+                return 0;
+            }
+
+            public boolean isWindowUnderMouse(Window window) { return true; }
+        };
     }
 }

@@ -4,6 +4,7 @@ import frogspawn.Windows;
 import java.awt.Canvas;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.Window;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -79,6 +80,9 @@ final class LinuxDisplay implements DisplayImplementation {
     private boolean moves;
     private long movedAt;
     private boolean grabbed, known;
+    /** A pointer that isn't seen, and whether the game has it. */
+    private static final Object EMPTY = new Object();
+    private boolean hidden;
 
     /** A key that's waiting for the letter it types, so that both arrive as one. */
     private int pressed = -1, letter;
@@ -109,6 +113,15 @@ final class LinuxDisplay implements DisplayImplementation {
 
             public void copied(String text) {
                 if (Thread.currentThread() == players) nCopied(text);
+            }
+        };
+        Windows.pointer = new Windows.Pointer() {
+            public Point at() {
+                return new Point(x, getHeight() - 1 - y);
+            }
+
+            public void put(int toX, int toY) {
+                setCursorPosition(toX, getHeight() - 1 - toY);
             }
         };
         long size = nSize(window);
@@ -468,7 +481,11 @@ final class LinuxDisplay implements DisplayImplementation {
         int right = (int) restX, up = (int) restY;
         restX -= right;
         restY -= up;
-        if (!grabbed) {
+        if (hidden && !grabbed) {
+            x += right;
+            y += up;
+            moves = moves || right != 0 || up != 0;
+        } else if (!grabbed) {
             x = Math.max(0, Math.min(width - 1, (int) toX));
             y = Math.max(0, Math.min(height - 1, height - 1 - (int) toY));
             moves = true;
@@ -521,7 +538,7 @@ final class LinuxDisplay implements DisplayImplementation {
     public void grabMouse(boolean grab) {
         if (grab == grabbed) return;
         grabbed = grab;
-        nGrab(window, grab);
+        nGrab(window, grab || hidden);
         known = false;
         restX = restY = 0;
         wentX = wentY = 0;
@@ -543,23 +560,35 @@ final class LinuxDisplay implements DisplayImplementation {
         return buttons.length;
     }
 
-    /** Before beta 1.0 the game hides the pointer behind an empty one and puts it back each time. */
-    public void setNativeCursor(Object cursor) {}
+    /** Only the first versions are given one: they look around by hiding the pointer behind an empty one and
+     * putting it back in the middle each time. The window holds it meanwhile, as it does when it's grabbed. */
+    public void setNativeCursor(Object cursor) {
+        boolean hide = cursor == EMPTY;
+        if (hide == hidden) return;
+        hidden = hide;
+        nGrab(window, grabbed || hide);
+        known = false;
+        restX = restY = 0;
+    }
 
+    /** That a pixel can be left out. */
     public int getNativeCursorCapabilities() {
-        return 0;
+        return Boolean.getBoolean("frogspawn.fixed") ? 1 : 0;
     }
 
     public int getMinCursorSize() {
-        return 0;
+        return 1;
     }
 
     public int getMaxCursorSize() {
-        return 0;
+        return 64;
     }
 
     public Object createCursor(int width, int height, int x, int y, int count, IntBuffer pictures, IntBuffer waits) {
-        return new Object();
+        for (int at = pictures.position(); at < pictures.limit(); at++) {
+            if (pictures.get(at) >>> 24 != 0) return new Object();
+        }
+        return EMPTY;
     }
 
     public void destroyCursor(Object cursor) {}
