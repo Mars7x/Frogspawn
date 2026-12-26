@@ -1157,6 +1157,52 @@ fn many_found_mods_are_drawn_in_part(cx: &mut TestAppContext) {
     assert!(count < 80 && last == 599, "{count} to {last}");
 }
 
+/// However many worlds there are, only those near what's seen are made.
+#[skaera::test]
+fn many_worlds_are_drawn_in_part(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let world = Change::NewWorld("World".into(), Mode::Survival);
+    crate::holds::change(&tried.store, &one, world, 5).unwrap();
+    let mut holds = crate::holds::look(&tried.store, &one);
+    let first = holds.worlds.remove(0);
+    holds.worlds = (0..300)
+        .map(|at| {
+            let mut held = first.clone();
+            held.world.folder = format!("world-{at}").into();
+            held.world.name = format!("World {at}");
+            held
+        })
+        .collect();
+    tried.hear(News::Holds([(id.clone(), holds)].into()));
+    let launcher = tried.launcher.clone();
+    launcher.update_in(tried.window, |launcher, window, cx| {
+        launcher.go(Page::Installation(id), window, cx);
+        launcher.pane = Pane::Holds;
+        cx.notify();
+    });
+    tried.window.run_until_parked();
+    let made = |tried: &mut Tried| {
+        let tree = tried.window.a11y_tree();
+        let names = tree.iter().filter_map(|node| node.label());
+        let worlds = names.filter_map(|name| name.strip_prefix("World ")?.parse().ok());
+        let worlds: std::collections::BTreeSet<usize> = worlds.collect();
+        (worlds.len(), worlds.last().copied())
+    };
+    let (count, last) = made(&mut tried);
+    assert!(count > 4 && count < 60, "{count} to {last:?}");
+    let scroll = tried.has(|launcher| launcher.page_scroll.0.clone());
+    for _ in 0..3 {
+        scroll.set_offset(point(px(0.), -scroll.max_offset().height));
+        tried.window.update(|window, _| window.refresh());
+        tried.window.run_until_parked();
+    }
+    let (count, last) = made(&mut tried);
+    assert!(count < 60 && last == Some(299), "{count} to {last:?}");
+}
+
 /// What came in a friend's file, which is no pack of Modrinth's.
 #[skaera::test]
 fn mods_from_a_friend_are_listed(cx: &mut TestAppContext) {

@@ -2,7 +2,7 @@
 //! and the pages to find more on.
 
 use super::home::{WIDEST, bold_title, small};
-use super::{Launcher, Open, Page, column, page_room};
+use super::{Launcher, Open, Page, Pane, column, page_room};
 use crate::finds::{About, Newer, Outcome, Results, Task};
 use crate::holds::{Change, Holds};
 use crate::work::{Ask, Stopped, Wanted};
@@ -38,8 +38,8 @@ const GAP: f32 = 10.;
 const TILE_ROW: f32 = 97.;
 /// How large a mod's picture is, beside its name.
 const ICON: f32 = 64.;
-/// About how high a mod's row is, with the line under it.
-const MOD_ROW: f32 = 61.;
+/// About how high a row with a mod or a world is, with the line under it.
+const LARGE_ROW: f32 = 61.;
 
 /// What to look for, and what Modrinth calls it.
 const ABOUT: [(&str, Option<&str>); 9] = [
@@ -942,10 +942,40 @@ impl Launcher {
 
     // ---- those there are
 
-    /// Whether an installation has so many mods that only those near what's
-    /// shown are made.
-    pub(super) fn long_mods(&self, id: &str) -> bool {
-        self.holds_of(id).mods.len() > 48
+    /// Whether what an installation's page shows is so long that only what's
+    /// near is made.
+    pub(super) fn is_long(&self, pane: Pane, id: &str) -> bool {
+        let holds = self.holds_of(id);
+        match pane {
+            Pane::Mods => holds.mods.len() > 48,
+            Pane::Holds => holds.worlds.len() + holds.servers.len() > 24,
+            Pane::Looks | Pane::Settings => false,
+        }
+    }
+
+    /// A group of `count` rows of the pane, called `id`: each a large row, as
+    /// a mod's or a world's.
+    pub(super) fn long_group(
+        &self,
+        (pane, of): (Pane, &str),
+        id: &'static str,
+        count: usize,
+        style: &Style,
+        row: impl Fn(usize) -> AnyElement,
+    ) -> AnyElement {
+        let group = PreferencesGroup::new();
+        if !self.is_long(pane, of) {
+            return group
+                .rows((0..count).map(row))
+                .build(style)
+                .into_any_element();
+        }
+        let row = |at: usize| parted(at, row(at), style);
+        let (rows, scroll) = (LazyLayout::rows(LARGE_ROW), &self.page_scroll.0);
+        group
+            .parted(self.page_rows.rows(id, count, rows, scroll, row))
+            .build(style)
+            .into_any_element()
     }
 
     /// An installation's mods, on its page.
@@ -980,15 +1010,7 @@ impl Launcher {
                 let row = self.mod_row(one, these[at], false, style, cx);
                 row.build(style).into_any_element()
             };
-            let group = PreferencesGroup::new();
-            if !self.long_mods(&one.id) {
-                return group.rows((0..these.len()).map(row)).build(style);
-            }
-            let row = |at: usize| parted(at, row(at), style);
-            let (rows, scroll) = (LazyLayout::rows(MOD_ROW), &self.page_scroll.0);
-            group
-                .parted(self.mods_rows.rows(id, these.len(), rows, scroll, row))
-                .build(style)
+            self.long_group((Pane::Mods, &one.id), id, these.len(), style, row)
         };
         let named = |words: String| {
             div()

@@ -3,7 +3,7 @@
 
 use super::grow::{Looks, Within};
 use super::home::{bold_title, clock, day_of};
-use super::{Launcher, Open, Page, column, page_room};
+use super::{Launcher, Open, Page, Pane, column, page_room};
 use crate::blocks::{self, block};
 use crate::enlarged;
 use crate::holds::{self, Change, HeldServer, HeldWorld, View};
@@ -301,7 +301,9 @@ impl Launcher {
                 .suffix(div().children(play))
                 .on_click(move |_, window, cx| open(window, cx))
                 .build(style)
+                .into_any_element()
         };
+        let pane = (Pane::Holds, &*one.id);
         let worlds = holds.map(|holds| &holds.worlds[..]).unwrap_or_default();
         let opens = holds.is_some_and(|holds| holds.opens);
         let servers = holds.map(|holds| &holds.servers[..]).unwrap_or_default();
@@ -311,14 +313,9 @@ impl Launcher {
                 .text_color(style.muted)
                 .child("No worlds yet")
                 .into_any_element(),
-            false => PreferencesGroup::new()
-                .rows(
-                    worlds
-                        .iter()
-                        .map(|held| row(Spot::World(held.clone()), opens)),
-                )
-                .build(style)
-                .into_any_element(),
+            false => self.long_group(pane, "worlds", worlds.len(), style, |at| {
+                row(Spot::World(worlds[at].clone()), opens)
+            }),
         };
         // Older ones open worlds from their own menu alone.
         let known = holds.is_some() && !self.getting.contains_key(&one.id);
@@ -333,16 +330,16 @@ impl Launcher {
                 ))
         });
         let servers = (!servers.is_empty()).then(|| {
-            let rows = servers
-                .iter()
-                .map(|held| row(Spot::Server(held.clone()), true));
+            let rows = self.long_group(pane, "servers", servers.len(), style, |at| {
+                row(Spot::Server(servers[at].clone()), true)
+            });
             div()
                 .flex()
                 .flex_col()
                 .gap(px(space::M))
                 .mt(px(space::M))
                 .child(bold_title("servers", "Servers"))
-                .child(PreferencesGroup::new().rows(rows).build(style))
+                .child(rows)
         });
         div()
             .flex()
