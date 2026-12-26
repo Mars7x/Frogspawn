@@ -342,9 +342,21 @@ impl Launcher {
             .into_any_element()
     }
 
-    /// The line on the world or server last played.
-    pub(super) fn spot_hero_line(&self, one: &Installation, spot: &Spot) -> AnyElement {
-        self.spot_line(one, format!("{}, {}", one.name, spot.played(one)))
+    /// The line on a world or server that's large. A phone has room for one
+    /// thing: on its own page, whose it is comes right below.
+    fn spot_hero_line(
+        &self,
+        one: &Installation,
+        spot: &Spot,
+        opens: bool,
+        phone: bool,
+    ) -> AnyElement {
+        let words = match (phone, opens) {
+            (true, true) => one.name.clone(),
+            (true, false) => super::worlds::capital(&spot.played(one)),
+            (false, _) => format!("{}, {}", one.name, spot.played(one)),
+        };
+        self.spot_line(one, words)
     }
 
     /// A world or a server large, with what plays it. It opens its page where
@@ -360,7 +372,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let words = self.spot_hero_line(one, spot);
+        let words = self.spot_hero_line(one, spot, opens, phone);
         // The page and the one it slides over both have one.
         let (id, play, land) = match opens {
             true => ("hero-spot", "play-spot", "land"),
