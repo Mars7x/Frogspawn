@@ -155,13 +155,7 @@ impl Launcher {
         }
         cx.background_executor()
             .spawn(async move {
-                use ashpd::desktop::notification::{Notification, NotificationProxy};
-                let told = async {
-                    let desktop = NotificationProxy::new().await?;
-                    let told = Notification::new(&words);
-                    desktop.add_notification("download", told).await
-                };
-                if let Err(error) = told.await {
+                if let Err(error) = skaera::portal::notify("download", &words).await {
                     log::info!("The desktop wasn’t told: {error}");
                 }
             })

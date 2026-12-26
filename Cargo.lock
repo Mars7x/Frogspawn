@@ -1015,7 +1015,6 @@ dependencies = [
 name = "frogspawn"
 version = "0.1.0"
 dependencies = [
- "ashpd",
  "async-channel",
  "frogspawn-core",
  "frogspawn-sound",

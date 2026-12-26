@@ -106,13 +106,8 @@ pub fn run(
 /// A way to the camera from the desktop, which asks whoever plays the first
 /// time Frogspawn wants one.
 fn camera() -> std::io::Result<OwnedFd> {
-    use ashpd::desktop::camera::Camera;
-    let way = async {
-        let camera = Camera::new().await?;
-        camera.request_access().await?.response()?;
-        camera.open_pipe_wire_remote().await
-    };
-    ashpd::zbus::block_on(way).map_err(std::io::Error::other)
+    use skaera::portal;
+    portal::wait(portal::camera()).map_err(std::io::Error::other)
 }
 
 /// Runs a program that comes with a mod loader, in a sandbox with nothing
