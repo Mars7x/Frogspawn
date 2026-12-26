@@ -27,6 +27,11 @@ impl Store {
         self.root.join("settings.json")
     }
 
+    /// Settings that couldn't be read, put aside.
+    pub fn damaged_settings(&self) -> PathBuf {
+        self.root.join("settings.damaged.json")
+    }
+
     /// The keys and the mouse as last set in a game.
     pub fn controls(&self) -> PathBuf {
         self.root.join("controls.txt")

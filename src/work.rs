@@ -33,6 +33,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The pack to make an installation from.
@@ -163,6 +164,8 @@ pub enum News {
     /// By whom, too: their name at Mojang.
     Shown(Kind, String, Result<(), String>),
     Picture(String, Option<View>),
+    /// What an installation is now, after a change to it that failed.
+    Stands(Installation),
     /// A change to mods is over.
     Tasked(u64, Result<Outcome, Stopped>),
     /// A mod pack is known, and its installation made: its files are next.
@@ -190,7 +193,12 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (tell, news) = async_channel::unbounded();
     let first = First::read(&store, &tell);
     away("work", move || {
+        // Before anything can be played.
+        if let Err(error) = java::put_renewed(&store) {
+            log::warn!("Java stays as it is: {error}");
+        }
         let mut next = None;
+        let mut tasks: Vec<JoinHandle<()>> = Vec::new();
         let mut lines = HashMap::new();
         let mut looks: HashMap<String, mpsc::Sender<Ask>> = HashMap::new();
         while let Some(ask) = next.take().or_else(|| asked.recv_blocking().ok()) {
@@ -214,6 +222,13 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                     for line in looks.values() {
                         let _ = line.send(Ask::Kept(done.clone()));
                     }
+                    let tasks = std::mem::take(&mut tasks);
+                    away("tasks", move || {
+                        for task in tasks {
+                            let _ = task.join();
+                        }
+                        drop(done);
+                    });
                 }
                 ask @ (Ask::ShowSkin(..) | Ask::ShowCape(..)) => {
                     let (Ask::ShowSkin(member, ..) | Ask::ShowCape(member, _)) = &ask else {
@@ -239,8 +254,11 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                     let _ = line.try_send(ask);
                 }
                 ask => {
+                    let changes = matches!(ask, Ask::Task(..) | Ask::Pack(..));
                     let (store, tell) = (store.clone(), tell.clone());
-                    away("task", move || answer(&store, ask, &tell));
+                    let task = away("task", move || answer(&store, ask, &tell));
+                    tasks.retain(|task| !task.is_finished());
+                    tasks.extend(task.filter(|_| changes));
                 }
             }
         }
@@ -347,13 +365,13 @@ pub fn finish(asks: &Sender<Ask>) {
 /// How long a change takes before it says it's under way.
 const LONG: Duration = Duration::from_millis(500);
 
-fn away(name: &str, work: impl FnOnce() + Send + 'static) {
+fn away(name: &str, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
     let started = std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(work);
-    if let Err(error) = started {
-        log::error!("Couldn’t start work: {error}");
-    }
+    started
+        .inspect_err(|error| log::error!("Couldn’t start work: {error}"))
+        .ok()
 }
 
 /// Does `work` on the installation `id`. Should it take long, `words` say what's
@@ -507,17 +525,19 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             }
         }
         Ask::Tidy(members) => {
-            let members: Vec<&str> = members.iter().map(String::as_str).collect();
-            signin::forget_others(store, &members);
-            finds::tidy(store);
-            store.forget_unfinished();
-            let renewed = java::put_renewed(store)
-                .and_then(|()| java::renew(&Fetcher::default(), store, Arch::here()));
-            if let Err(error) = renewed {
-                log::info!("Java stays as it is: {error}");
-            }
+            // First: what's deleted from now on is to be there for Undo.
             if let Err(error) = store.empty_trash() {
                 log::warn!("The trash wasn’t emptied: {error}");
+            }
+            // Whose passes they are isn't known if the settings were damaged.
+            if !store.damaged_settings().exists() {
+                let members: Vec<&str> = members.iter().map(String::as_str).collect();
+                signin::forget_others(store, &members);
+            }
+            finds::tidy(store);
+            store.forget_unfinished();
+            if let Err(error) = java::renew(&Fetcher::default(), store, Arch::here()) {
+                log::info!("Java stays as it is: {error}");
             }
             return;
         }
@@ -542,10 +562,15 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             });
             return;
         }
-        Ask::Task(number, one, task, keep, progress) => {
+        Ask::Task(number, mut one, task, keep, progress) => {
             let done = finds::run(store, &one, task, keep, &progress);
             if let Err(error) = &done {
                 log::warn!("{}’s mods weren’t changed: {error:?}", one.id);
+                // Some of it may have been, such as its version.
+                if let Ok(now) = installation::read(store, &one.id) {
+                    let _ = tell.try_send(News::Stands(now.clone()));
+                    one = now;
+                }
             }
             let held = HashMap::from([(one.id.clone(), holds::look(store, &one))]);
             let _ = tell.try_send(News::Holds(held));
@@ -592,7 +617,12 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::Crash(one.id, crash)
         }
         Ask::Storage(all, clear) => {
-            if clear && let Err(error) = storage::clear(store, &all) {
+            // One made since it was asked needs its files too.
+            let every = || {
+                let now = installation::list(store).unwrap_or_default();
+                [all.clone(), now].concat()
+            };
+            if clear && let Err(error) = storage::clear(store, &every()) {
                 log::warn!("What nothing uses is still there: {error}");
             }
             let free = rustix::fs::statvfs(store.installations());

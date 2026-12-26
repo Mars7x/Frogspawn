@@ -281,7 +281,10 @@ impl Launcher {
                     ("go-back", "Go back", ResponseAppearance::Suggested),
                     phase,
                     cx,
-                    move |launcher, _, _| {
+                    move |launcher, _, cx| {
+                        if !launcher.can_change(&id, cx) {
+                            return;
+                        }
                         if let Some(one) = launcher.one(&id).cloned() {
                             let change = Change::GoBack(world.clone(), backup.clone());
                             launcher.alter(&one, change);

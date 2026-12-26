@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The release a version is, or is about as old as.
-fn age(version: &str) -> (u32, u32, u32) {
+pub(crate) fn age(version: &str) -> (u32, u32, u32) {
     const NEW: u32 = u32::MAX;
     // Snapshots were called after their week for a long time.
     if let Some((year, rest)) = version.split_once('w')

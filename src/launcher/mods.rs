@@ -253,6 +253,19 @@ impl Launcher {
         }
     }
 
+    /// An installation is as `now` has it. Only what a change is of: its name
+    /// may be another by now.
+    pub(super) fn stands(&mut self, now: Installation) {
+        if let Some(one) = self.all.iter_mut().find(|one| one.id == now.id) {
+            one.version = now.version;
+            one.wants = now.wants;
+            one.loader = now.loader;
+            one.pack = now.pack;
+            one.shared = now.shared;
+            one.coming = now.coming;
+        }
+    }
+
     pub(super) fn tasked(
         &mut self,
         number: u64,
@@ -276,15 +289,7 @@ impl Launcher {
                     });
                     self.watch(cx);
                 }
-                // Only what the change was of: its name may be another by now.
-                if let Some(one) = self.all.iter_mut().find(|one| one.id == id) {
-                    one.version = now.version;
-                    one.wants = now.wants;
-                    one.loader = now.loader;
-                    one.pack = now.pack;
-                    one.shared = now.shared;
-                    one.coming = now.coming;
-                }
+                self.stands(now);
                 if pack {
                     self.getting.remove(&id);
                     self.say(format!("{} is ready to play", job.name), cx);
@@ -522,7 +527,11 @@ impl Launcher {
             let toggles = toggles
                 .active(at.unwrap_or(0))
                 .on_activate(cx.listener(|launcher, at: &usize, _, cx| {
-                    launcher.finds.sort = Some(SORTS[(*at).min(2)].1);
+                    let sort = Some(SORTS[(*at).min(2)].1);
+                    if launcher.finds.sort == sort {
+                        return;
+                    }
+                    launcher.finds.sort = sort;
                     launcher.finds.about = None;
                     launcher.finds.results = None;
                     launcher.seek(false, cx);

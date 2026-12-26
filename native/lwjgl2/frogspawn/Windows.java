@@ -1,5 +1,6 @@
 package frogspawn;
 
+import java.applet.Applet;
 import java.awt.*;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.ClipboardOwner;
@@ -10,6 +11,7 @@ import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.dnd.DragGestureEvent;
 import java.awt.dnd.InvalidDnDOperationException;
 import java.awt.dnd.peer.DragSourceContextPeer;
+import java.awt.event.WindowEvent;
 import java.awt.font.TextAttribute;
 import java.awt.im.InputMethodHighlight;
 import java.awt.im.spi.InputMethodDescriptor;
@@ -87,6 +89,28 @@ public final class Windows extends SunToolkit {
         String[] size = String.valueOf(System.getenv("FROGSPAWN_SIZE")).split("x");
         if (size.length != 2) return new Dimension(1280, 720);
         return new Dimension(Integer.parseInt(size[0]), Integer.parseInt(size[1]));
+    }
+
+    /** Has a game in a window of Java's close: before 1.6 they don't look at LWJGL's. */
+    public static void close(Component game) {
+        for (Component whole = game; whole != null; whole = whole.getParent()) {
+            if (whole instanceof Applet) {
+                final Applet applet = (Applet) whole;
+                // It waits for the game to save, which can't be on the game's own thread.
+                new Thread("Closing") {
+                    public void run() {
+                        applet.destroy();
+                        System.exit(0);
+                    }
+                }.start();
+                return;
+            }
+            if (whole instanceof Window) {
+                getDefaultToolkit().getSystemEventQueue()
+                        .postEvent(new WindowEvent((Window) whole, WindowEvent.WINDOW_CLOSING));
+                return;
+            }
+        }
     }
 
     private <P> P unseen(Class<P> kind, final Object of) {

@@ -298,6 +298,7 @@ final class LinuxDisplay implements DisplayImplementation {
                 break;
             case CLOSED:
                 close = true;
+                Windows.close(parent);
                 break;
             case KEY:
                 key(keycode((int) a), (int) b, (c & HELD_CONTROL) != 0, now);

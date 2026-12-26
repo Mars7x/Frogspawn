@@ -18,6 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const LOG: u64 = 1 << 20;
 /// The most lines shown.
 const LINES: usize = 400;
+/// And how much of each.
+const LONGEST: usize = 2000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Crash {
@@ -106,7 +108,8 @@ fn shown(text: &str) -> String {
         false => lines.len().saturating_sub(LINES),
     };
     let some = lines[from..].iter().take(LINES);
-    let some: Vec<String> = some.map(|line| without_pass(line)).collect();
+    let short = |line: &str| line.chars().take(LONGEST).collect::<String>();
+    let some: Vec<String> = some.map(|line| without_pass(&short(line))).collect();
     some.join("\n")
 }
 
@@ -330,6 +333,11 @@ mod tests {
         assert_eq!(look(&store, &one, 0).report, said);
         let later = installation::now() + 60;
         assert_eq!(look(&store, &one, later).cause, Cause::Unknown);
+    }
+
+    #[test]
+    fn a_line_without_an_end_is_cut() {
+        assert_eq!(shown(&"é".repeat(LONGEST + 5)).chars().count(), LONGEST);
     }
 
     #[test]

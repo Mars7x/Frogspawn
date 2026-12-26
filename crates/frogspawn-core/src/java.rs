@@ -120,30 +120,36 @@ fn fetch(fetcher: &Fetcher, archive: &File, to: &Path, progress: &Progress) -> R
 /// those there are.
 pub fn renew(fetcher: &Fetcher, store: &Store, arch: Arch) -> Result<()> {
     let folder = store.shared().join("java");
+    let mut result = Ok(());
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let Some(major) = name.to_str().and_then(|name| name.parse().ok()) else {
-            continue;
-        };
-        let from = entry.path().join(FROM);
-        let looked = std::fs::metadata(&from).and_then(|from| from.modified());
-        if looked.is_ok_and(|looked| looked.elapsed().is_ok_and(|ago| ago < WEEK)) {
-            continue;
+        if let Some(major) = name.to_str().and_then(|name| name.parse().ok()) {
+            // The others are looked for whatever becomes of one.
+            result = result.and(renew_one(fetcher, store, major, arch));
         }
-        let archive = newest(fetcher, store, major, arch)?;
-        let to = folder.join(format!("{major}{NEW}"));
-        let here = std::fs::read_to_string(&from).unwrap_or_default();
-        if !matches!(&archive.check, Check::Sha256(sum) if *sum == here) && !to.exists() {
-            let archive = File {
-                path: folder.join(format!("{major}{NEW}.tar.gz")),
-                ..archive
-            };
-            fetch(fetcher, &archive, &to, &Progress::default())?;
-        }
-        // It's looked for again in a week.
-        std::fs::write(&from, here)?;
     }
-    Ok(())
+    result
+}
+
+fn renew_one(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Result<()> {
+    let folder = store.shared().join("java");
+    let from = store.java(major).join(FROM);
+    let looked = std::fs::metadata(&from).and_then(|from| from.modified());
+    if looked.is_ok_and(|looked| looked.elapsed().is_ok_and(|ago| ago < WEEK)) {
+        return Ok(());
+    }
+    let archive = newest(fetcher, store, major, arch)?;
+    let to = folder.join(format!("{major}{NEW}"));
+    let here = std::fs::read_to_string(&from).unwrap_or_default();
+    if !matches!(&archive.check, Check::Sha256(sum) if *sum == here) && !to.exists() {
+        let archive = File {
+            path: folder.join(format!("{major}{NEW}.tar.gz")),
+            ..archive
+        };
+        fetch(fetcher, &archive, &to, &Progress::default())?;
+    }
+    // It's looked for again in a week.
+    Ok(std::fs::write(&from, here)?)
 }
 
 /// Puts those that [`renew`] got in the place of the older ones. For when no

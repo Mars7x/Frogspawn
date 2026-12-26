@@ -771,6 +771,7 @@ impl Launcher {
             News::Picture(url, None) => {
                 self.pictures.remove(&url);
             }
+            News::Stands(now) => self.stands(now),
             News::Tasked(number, outcome) => self.tasked(number, outcome, window, cx),
             News::Made(number, one) => self.made(number, one, window),
             News::Newer(id, Ok(newer)) => {
@@ -1285,6 +1286,12 @@ impl Launcher {
                     let field = self.address.focus_handle(cx);
                     return window.focus(&field);
                 }
+                // A game writes its servers down itself.
+                if let Some(with) = self.with.clone()
+                    && !self.can_change(&with, cx)
+                {
+                    return;
+                }
                 let Some(one) = self.chosen_or_new(cx) else {
                     return;
                 };
@@ -1306,6 +1313,9 @@ impl Launcher {
                 self.show_top(window);
             }
             Some(Open::MoveWorld(from, world)) => {
+                if !self.can_change(&from, cx) {
+                    return;
+                }
                 let to = self.with.as_deref().and_then(|id| self.one(id)).cloned();
                 if let (Some(from), Some(to)) = (self.one(&from).cloned(), to) {
                     self.alter(&from, Change::Move(world.clone(), to.clone()));
@@ -1437,7 +1447,7 @@ impl Launcher {
     /// what's still being done is done first. Asked again, it may.
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.game.is_none() {
-            if self.quitting || self.changes.is_empty() {
+            if self.quitting || !self.keeps_open() {
                 return true;
             }
             self.quit_when_kept(cx);

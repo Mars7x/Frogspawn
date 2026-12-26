@@ -281,7 +281,7 @@ struct State {
     /// That, as it comes in.
     copying: Option<(UnixStream, Vec<u8>)>,
     /// The text on the clipboard, as far as the game knows.
-    text: Option<String>,
+    text: Option<Arc<str>>,
 
     /// Pictures the graphics card is still drawing.
     finishing: VecDeque<Waiting>,
@@ -810,25 +810,25 @@ impl State {
         if let Some(text) = String::from_utf8(text).ok().filter(|_| whole) {
             // GLFW only pastes what it was offered, its own text too.
             self.offer(&text);
-            self.text = Some(text.clone());
             self.tell(Event::Copied(text));
         }
     }
 
     /// Has `text` on the clipboard the game knows.
     fn paste(&mut self, text: String) {
-        if text.len() > LONGEST || self.text.as_ref() == Some(&text) {
+        if text.len() > LONGEST || self.text.as_deref() == Some(&*text) {
             return;
         }
         self.copy(None);
         self.offer(&text);
-        self.text = Some(text);
     }
 
-    fn offer(&self, text: &str) {
+    fn offer(&mut self, text: &str) {
+        let text: Arc<str> = text.into();
         for board in &self.boards {
-            offer(board, text);
+            offer(board, &text);
         }
+        self.text = Some(text);
     }
 
     /// The game's window is gone, though the game may open another.
@@ -847,15 +847,19 @@ impl State {
 /// Which of [`TEXT`] the game has something as, by their places.
 type Kinds = Mutex<HashSet<usize>>;
 
+/// A text the game may paste. It's gone once another took its place, however
+/// many of these the game holds on to.
+type Offered = Weak<str>;
+
 /// Lets the game have `text` when it asks what's on the clipboard.
-fn offer(board: &wl_data_device::WlDataDevice, text: &str) {
+fn offer(board: &wl_data_device::WlDataDevice, text: &Arc<str>) {
     let (Some(game), Some(handle)) = (board.client(), board.handle().upgrade()) else {
         return;
     };
-    let offered = game.create_resource::<wl_data_offer::WlDataOffer, String, State>(
+    let offered = game.create_resource::<wl_data_offer::WlDataOffer, Offered, State>(
         &DisplayHandle::from(handle),
         board.version(),
-        text.to_owned(),
+        Arc::downgrade(text),
     );
     if let Ok(offered) = offered {
         board.data_offer(&offered);
@@ -1237,10 +1241,10 @@ requests!(
 
 requests!(
     wl_data_offer::WlDataOffer,
-    String,
+    Offered,
     |_, _, request, text, _| {
         if let wl_data_offer::Request::Receive { fd, .. } = request {
-            give(text, fd);
+            give(&text.upgrade().unwrap_or_default(), fd);
         }
     }
 );

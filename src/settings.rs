@@ -100,16 +100,19 @@ impl Settings {
         self.accounts.get_mut(at)
     }
 
-    /// Those kept in `store`, or the first ones where there are none.
+    /// Those kept in `store`, or the first ones where there are none. Damaged
+    /// ones are put aside, for what's in them.
     pub fn read(store: &Store) -> Settings {
-        std::fs::read(store.settings())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .filter(|kept: &Settings| {
-                let mut names = kept.accounts.iter().map(|one| &one.name);
-                names.all(|name| is_player_name(name))
-            })
-            .unwrap_or_default()
+        let Ok(bytes) = std::fs::read(store.settings()) else {
+            return Settings::default();
+        };
+        let mut kept: Settings = serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            log::warn!("The settings can’t be read: {error}");
+            let _ = std::fs::rename(store.settings(), store.damaged_settings());
+            Settings::default()
+        });
+        kept.accounts.retain(|one| is_player_name(&one.name));
+        kept
     }
 
     /// As they're kept.

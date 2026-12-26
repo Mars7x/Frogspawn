@@ -1715,6 +1715,53 @@ fn a_game_that_never_closes_can_be_stopped(cx: &mut TestAppContext) {
 
 /// Files aren't put back in an installation while it's played.
 #[skaera::test]
+fn a_world_stays_as_it_is_while_its_played(cx: &mut TestAppContext) {
+    let (mut tried, id) = filled(cx);
+    let launcher = tried.launcher.clone();
+    let world = tried.has(|launcher| launcher.holds_of(&id).worlds[0].world.folder.clone());
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.go(Page::World(id.clone(), world.clone()), window, cx);
+            launcher.play(&id, window, cx);
+            launcher.show_launcher(window, cx);
+        });
+    });
+    tried.window.run_until_parked();
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    for name in ["Delete this world", "Back up now"] {
+        tried.choose(name);
+    }
+    let changes = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    assert_eq!(
+        changes.filter(|ask| matches!(ask, Ask::Change(..))).count(),
+        0
+    );
+    let page = Page::World(id, world);
+    assert!(tried.has(|launcher| launcher.pages.last() == Some(&page)));
+}
+
+#[test]
+fn damaged_settings_are_put_aside() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::new(folder.path());
+    assert!(Settings::read(&store).accounts.is_empty() && !store.damaged_settings().exists());
+    write(&store.settings(), b"{\"accounts\": [").unwrap();
+    assert!(Settings::read(&store).accounts.is_empty());
+    assert!(store.damaged_settings().exists() && !store.settings().exists());
+    // One name that can't be doesn't take the others with it.
+    let bad = Account {
+        name: "no such name!".into(),
+        ..player()
+    };
+    let kept = Settings {
+        accounts: vec![bad, player()],
+        ..Settings::default()
+    };
+    write(&store.settings(), &kept.written()).unwrap();
+    assert_eq!(Settings::read(&store).accounts.len(), 1);
+}
+
+#[skaera::test]
 fn whats_taken_back_waits_for_the_game(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();

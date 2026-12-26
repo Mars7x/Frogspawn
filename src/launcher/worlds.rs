@@ -464,8 +464,10 @@ impl Launcher {
                 .size(ButtonSize::Small)
                 .label("Back up now")
                 .disabled(!free || backs_up);
-            self.button("back-up", button, style, cx, move |launcher, _, _| {
-                launcher.alter(&of, Change::BackUp(world.clone()));
+            self.button("back-up", button, style, cx, move |launcher, _, cx| {
+                if launcher.can_change(&of.id, cx) {
+                    launcher.alter(&of, Change::BackUp(world.clone()));
+                }
             })
         };
         let rows = held.backups.iter().enumerate().map(|(at, backup)| {
@@ -476,6 +478,9 @@ impl Launcher {
                 .label("Go back to this")
                 .disabled(!free);
             let button = self.button(id, button, style, cx, move |launcher, window, cx| {
+                if !launcher.can_change(&of, cx) {
+                    return;
+                }
                 let open = Open::GoBack(of.clone(), world.clone(), back.clone());
                 launcher.show_dialog(open, window, cx);
             });
@@ -517,7 +522,9 @@ impl Launcher {
         if self.all.len() > 1 && free {
             let (of, world) = (one.id.clone(), world.clone());
             let ask = Self::act(cx, move |launcher, window, cx| {
-                launcher.show_dialog(Open::MoveWorld(of.clone(), world.clone()), window, cx);
+                if launcher.can_change(&of, cx) {
+                    launcher.show_dialog(Open::MoveWorld(of.clone(), world.clone()), window, cx);
+                }
             });
             group = group.row(
                 link("move-world", "Move to another installation")
@@ -540,7 +547,10 @@ impl Launcher {
         }
         let (of, world) = (one.clone(), world.clone());
         let delete = self.deleting("delete-world", "Delete this world", style, cx, {
-            move |launcher, window, _| {
+            move |launcher, window, cx| {
+                if !launcher.can_change(&of.id, cx) {
+                    return;
+                }
                 let page = Page::World(of.id.clone(), world.clone());
                 launcher.back_for_good(&page, window);
                 launcher.alter(&of, Change::DeleteWorld(world.clone()));
@@ -588,7 +598,10 @@ impl Launcher {
                 "Remove this server",
                 style,
                 cx,
-                move |launcher, window, _| {
+                move |launcher, window, cx| {
+                    if !launcher.can_change(&of.id, cx) {
+                        return;
+                    }
                     let page = Page::Server(of.id.clone(), server.address.clone());
                     launcher.back_for_good(&page, window);
                     launcher.alter(&of, Change::RemoveServer(server.clone()));

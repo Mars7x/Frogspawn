@@ -584,9 +584,15 @@ pub struct Updates {
     pub held: Vec<(String, String)>,
 }
 
-/// Looks for newer versions of `all`, which `one` has.
+/// Looks for newer versions of `all`, which `one` has. What its pack put there
+/// is updated with the pack, as it was put together, so the others have to go
+/// with it as it is.
 pub fn updates(fetcher: &Fetcher, one: &Installation, all: &[Added]) -> Result<Updates> {
-    let found = newest(fetcher, all, &one.version, one.loader.as_ref())?;
+    let own = all
+        .iter()
+        .filter(|there| one.pack.is_none() || !there.packed);
+    let own: Vec<Added> = own.cloned().collect();
+    let found = newest(fetcher, &own, &one.version, one.loader.as_ref())?;
     Ok(held_back(all, found))
 }
 
@@ -1036,6 +1042,7 @@ fn move_all(
         let wanted = next.all.iter().find(|one| one.is(there)).unwrap_or(there);
         let (from, to) = (there.path(store, one), wanted.path(store, &then));
         if from != to {
+            make_room(store, game, &to)?;
             guard::shift((game, &from), (game, &to))?;
         }
     }

@@ -99,20 +99,26 @@ pub fn list(store: &Store) -> Result<Vec<Installation>> {
         let Ok(id) = folder.file_name().into_string() else {
             continue;
         };
-        let Ok(bytes) = std::fs::read(folder.path().join("installation.json")) else {
-            continue;
-        };
-        match serde_json::from_slice::<Installation>(&bytes) {
-            Ok(found) => all.push(Installation {
-                id,
-                memory: found.memory.clamp(*MEMORY.start(), *MEMORY.end()),
-                ..found
-            }),
+        match read(store, &id) {
+            Ok(found) => all.push(found),
+            Err(Error::Disk(_)) => {}
             Err(error) => log::warn!("The installation {id} can’t be read: {error}"),
         }
     }
     sort(&mut all);
     Ok(all)
+}
+
+/// The one in the folder called `id`, as it was last written down.
+pub fn read(store: &Store, id: &str) -> Result<Installation> {
+    let path = store.installations().join(id).join("installation.json");
+    let found: Installation = serde_json::from_slice(&std::fs::read(path)?)
+        .map_err(|error| Error::Damaged(error.to_string()))?;
+    Ok(Installation {
+        id: id.to_owned(),
+        memory: found.memory.clamp(*MEMORY.start(), *MEMORY.end()),
+        ..found
+    })
 }
 
 pub fn sort(all: &mut [Installation]) {

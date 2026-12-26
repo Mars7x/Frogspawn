@@ -208,7 +208,7 @@ fn run_alone(
         }
         Task::Update => {
             let all = mods::identify(&fetcher, store, &one)?;
-            let updates = updates(&fetcher, &one, &all)?;
+            let updates = mods::updates(&fetcher, &one, &all)?;
             let count = updates.ready.len();
             if count == 0 {
                 return Ok(Outcome::Done(one));
@@ -361,23 +361,11 @@ fn known(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<Vec<Add
     crate::holds::alone(&[&one.id], || mods::note(store, one, &found))
 }
 
-/// What's newer for each mod of `one`. What its pack put there is updated with
-/// the pack, as it was put together.
-fn updates(fetcher: &Fetcher, one: &Installation, all: &[Added]) -> Result<Updates> {
-    let mut updates = mods::updates(fetcher, one, all)?;
-    if one.pack.is_some() {
-        let packed = |file: &str| all.iter().any(|one| one.file == file && one.packed);
-        updates.ready.retain(|(file, _)| !packed(file));
-        updates.held.retain(|(file, _)| !packed(file));
-    }
-    Ok(updates)
-}
-
 pub fn newer(store: &Store, one: &Installation) -> Result<Newer> {
     let fetcher = Fetcher::default();
     let all = known(&fetcher, store, one)?;
     let mut newer = Newer {
-        mods: updates(&fetcher, one, &all)?,
+        mods: mods::updates(&fetcher, one, &all)?,
         pack: None,
     };
     if let Some(from) = &one.pack {

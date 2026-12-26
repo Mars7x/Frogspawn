@@ -345,9 +345,18 @@ impl Launcher {
         }
     }
 
-    /// Quits once every change that was asked for is made.
+    /// Whether something is still being done that mustn't be left halfway.
+    pub(super) fn keeps_open(&self) -> bool {
+        !self.changes.is_empty() || self.jobs.iter().any(|job| job.failed.is_none())
+    }
+
+    /// Quits once every change that was asked for is made. Downloads stop: only
+    /// what's being put in its place is done first.
     pub(super) fn quit_when_kept(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
+        for job in &self.jobs {
+            job.progress.stop.store(true, Ordering::Relaxed);
+        }
         // What's quiet otherwise is what the window stays open for now.
         let mut going = self.changes.keys();
         if self.under_way.is_empty()
@@ -550,7 +559,7 @@ impl Launcher {
         }
         match then {
             // Once what was played is backed up.
-            Then::Quit if self.changes.is_empty() => cx.quit(),
+            Then::Quit if !self.keeps_open() => cx.quit(),
             Then::Quit => self.quit_when_kept(cx),
             Then::Play(next, place) => {
                 self.play_at(&next, place, window, cx);
