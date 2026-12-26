@@ -38,8 +38,8 @@ install -m755 "$root/target/quick/libglfw-frogspawn.so" "$root/target/quick/liba
 install -m644 "$root/native/sound.conf" "$made/files/lib/frogspawn/"
 cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
 flatpak build-export "$root/target/quick-repo" "$made" >/dev/null
-flatpak build-bundle "$root/target/quick-repo" "$root/target/quick.flatpak" $app
-flatpak install --user --noninteractive --reinstall --bundle "$root/target/quick.flatpak"
+# From the folder it's in: as one file it would be packed and unpacked again.
+flatpak install --user --noninteractive --reinstall "$root/target/quick-repo" $app
 # It has to open too.
 flatpak run --user --command=true $app
 echo "Installed what changed."
