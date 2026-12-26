@@ -67,6 +67,8 @@ pub struct Holds {
     pub servers: Vec<HeldServer>,
     /// Its mods, texture packs and shaders.
     pub mods: Vec<Added>,
+    /// How many screenshots it has.
+    pub shots: usize,
     /// How it was before the last change to those.
     pub before: Option<Before>,
 }
@@ -271,6 +273,7 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
         worlds,
         servers: servers.collect(),
         mods: mods::list(store, one),
+        shots: crate::screenshots::count(store, one),
         before: mods::before(store, one),
     }
 }

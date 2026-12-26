@@ -5,7 +5,6 @@ use super::Launcher;
 use crate::blocks;
 use crate::holds::Holds;
 use frogspawn_core::installation::Installation;
-use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use frogspawn_core::numbers::{Death, Numbers};
@@ -15,6 +14,7 @@ use skaera::widgets::style::{radius, space, text};
 use skaera::{
     AnyElement, Div, FontWeight, ObjectFit, Role, SharedString, Stateful, div, img, prelude::*, px,
 };
+use std::borrow::Cow;
 
 /// The room round what's on the card, and between its rows.
 const ROOM: f32 = 18.;
@@ -24,6 +24,8 @@ const TILE_CORNERS: f32 = 10.;
 /// The large number, beside the picture and under it.
 const LARGE: f32 = 52.;
 const LESS: f32 = 40.;
+/// How wide it may be, on the narrowest card.
+const LONGEST: f32 = 200.;
 /// Narrower than this, four tiles beside each other have no room for words.
 const FOUR: f32 = 420.;
 
@@ -49,7 +51,7 @@ fn fact(icon: &str, name: &str, value: String) -> Fact {
 #[derive(Debug, PartialEq, Eq)]
 struct Said {
     number: String,
-    words: &'static str,
+    words: Cow<'static, str>,
     facts: Vec<Fact>,
 }
 
@@ -126,7 +128,8 @@ fn said(mode: Mode, numbers: &Numbers) -> Said {
                     "day survived"
                 } else {
                     "days survived"
-                },
+                }
+                .into(),
                 facts: vec![
                     first.unwrap_or_else(|| played(numbers.time)),
                     level,
@@ -147,7 +150,8 @@ fn said(mode: Mode, numbers: &Numbers) -> Said {
                     "block placed"
                 } else {
                     "blocks placed"
-                },
+                }
+                .into(),
                 facts: vec![
                     most.unwrap_or_else(mined),
                     fact("block:bricks", "Block types", count(numbers.kinds as u64)),
@@ -174,7 +178,8 @@ fn said(mode: Mode, numbers: &Numbers) -> Said {
                     "minutes" => "minutes played",
                     "hour" => "hour played",
                     _ => "hours played",
-                },
+                }
+                .into(),
                 facts: vec![
                     level,
                     fact("item/diamond_boots", "Travelled", far(numbers.travelled)),
@@ -186,54 +191,41 @@ fn said(mode: Mode, numbers: &Numbers) -> Said {
     }
 }
 
-/// What's in an installation: its mods first, then its worlds, then its
-/// servers. Nothing where it has none of them.
-fn inside(one: &Installation, holds: &Holds) -> Option<Said> {
-    let added = |sort| {
-        let all = holds.mods.iter();
-        all.filter(|added| added.on && added.sort == sort).count()
-    };
-    let (mods, worlds, servers) = (added(Sort::Mod), holds.worlds.len(), holds.servers.len());
-    let (many, words) = match (mods, worlds, servers) {
-        (0, 0, 0) => return None,
-        (0, 0, 1) => (1, "server"),
-        (0, 0, _) => (servers, "servers"),
-        (0, 1, _) => (1, "world"),
-        (0, ..) => (worlds, "worlds"),
-        (1, ..) => (1, "mod"),
-        _ => (mods, "mods"),
-    };
+/// What an installation says: its version, what runs its mods, and what's in
+/// it, with so many screenshots.
+fn inside(one: &Installation, holds: &Holds, shots: usize) -> Said {
     let number = |of: usize| count(of as u64);
-    let loader = one.loader.as_ref().map(|loader| {
-        let icon = match loader.kind {
-            Kind::Fabric => "item/string",
-            Kind::NeoForge => "model/anvil",
-            Kind::Quilt => "block:magenta_wool",
-        };
-        fact(icon, loader.kind.name(), loader.version.clone())
-    });
-    let version = fact("block:grass_block", "Version", one.version.clone());
-    // What the large number says isn't said again.
-    let other = [
-        (!words.starts_with("world")).then(|| fact("item/map", "Worlds", number(worlds))),
-        Some(fact(
-            "item/painting",
-            "Texture packs",
-            number(added(Sort::Textures)),
-        )),
-        (!words.starts_with("server")).then(|| fact("item/compass_00", "Servers", number(servers))),
-        Some(fact(
-            "item/redstone",
-            "Memory",
-            format!("{} GB", one.memory),
-        )),
-    ];
-    let facts = [Some(version), loader].into_iter().chain(other);
-    Some(Said {
-        number: number(many),
-        words,
-        facts: facts.flatten().take(4).collect(),
-    })
+    let sum = |of: fn(&Numbers) -> u64| holds.worlds.iter().map(|held| of(&held.numbers)).sum();
+    let first = match &one.loader {
+        Some(_) => {
+            let on = |added: &&Added| added.on && added.sort == Sort::Mod;
+            let mods = holds.mods.iter().filter(on).count();
+            fact("item/redstone", "Mods", number(mods))
+        }
+        None => fact(
+            "item/iron_sword",
+            "Mobs defeated",
+            count(sum(|all| all.mobs)),
+        ),
+    };
+    // A server doesn't say how long somebody has played there.
+    let time = match sum(|all| all.time) {
+        0 => fact("item/compass_00", "Servers", number(holds.servers.len())),
+        time => played(time),
+    };
+    Said {
+        number: one.version.clone(),
+        words: match &one.loader {
+            Some(loader) => format!("{} {}", loader.kind.name(), loader.version).into(),
+            None => "Minecraft".into(),
+        },
+        facts: vec![
+            first,
+            fact("item/map", "Worlds", number(holds.worlds.len())),
+            time,
+            fact("item/spyglass", "Screenshots", number(shots)),
+        ],
+    }
 }
 
 /// What somebody died of, by the game's names for it: what it's called here,
@@ -349,11 +341,14 @@ impl Fact {
 
 /// The number on a card, and its words: under it, or beside it on a phone.
 fn heading(number: String, words: String, beside: bool, style: &Style) -> Div {
-    let size = if beside { LESS } else { LARGE };
+    let line = if beside { LESS } else { LARGE };
+    // A version can be a long word: "26.4-snapshot-3".
+    let size = line.min(LONGEST / (number.chars().count() as f32 * 0.58));
     // nothing-custom: number, a number larger than any title.
     let large = div()
         .text_size(px(size))
-        .line_height(px(size))
+        .line_height(px(line))
+        .whitespace_nowrap()
         .font_weight(FontWeight::SEMIBOLD)
         .child(number);
     let words = div()
@@ -403,23 +398,21 @@ impl Launcher {
         Self::card(said(mode, numbers), tall, width, style)
     }
 
-    /// The same for what's in `one`, if there's anything.
+    /// The same for what's in `one`.
     pub(super) fn inside_card(
         &self,
         one: &Installation,
         tall: Option<f32>,
         width: f32,
         style: &Style,
-    ) -> Option<Stateful<Div>> {
-        let said = inside(one, self.holds_of(&one.id))?;
-        Some(Self::card(said, tall, width, style))
-    }
-
-    /// Whether there's anything to say of what's in `id`.
-    pub(super) fn holds_any(&self, id: &str) -> bool {
-        let holds = self.holds_of(id);
-        let on = |added: &Added| added.on && added.sort == Sort::Mod;
-        !holds.worlds.is_empty() || !holds.servers.is_empty() || holds.mods.iter().any(on)
+    ) -> Stateful<Div> {
+        let holds = self.holds_of(&one.id);
+        // The page of them knows best, once it has looked.
+        let shots = match &self.shots {
+            Some(shots) => shots.iter().filter(|shot| shot.of == one.id).count(),
+            None => holds.shots,
+        };
+        Self::card(inside(one, holds, shots), tall, width, style)
     }
 
     fn card(said: Said, tall: Option<f32>, width: f32, style: &Style) -> Stateful<Div> {
@@ -427,7 +420,7 @@ impl Launcher {
         for fact in &said.facts {
             label.push_str(&format!(", {}: {}", fact.name, fact.value));
         }
-        let head = heading(said.number, said.words.to_owned(), tall.is_none(), style);
+        let head = heading(said.number, said.words.into_owned(), tall.is_none(), style);
         let card = frame(label, tall, style).child(head);
         if tall.is_some() {
             let rows = said.facts.iter().map(|fact| row(fact, style));
@@ -552,7 +545,7 @@ pub fn icons() -> Vec<String> {
 mod tests {
     use super::*;
     use crate::holds::{HeldServer, HeldWorld};
-    use frogspawn_core::loader::Loader;
+    use frogspawn_core::loader::{Kind, Loader};
     use frogspawn_core::worlds::{Server, World};
 
     fn names(said: &Said) -> Vec<(&str, &str)> {
@@ -612,7 +605,7 @@ mod tests {
         };
         let survival = said(Mode::Survival, &numbers);
         assert_eq!(
-            (survival.number.as_str(), survival.words),
+            (survival.number.as_str(), survival.words.as_ref()),
             ("12", "hours played")
         );
         let wanted = [
@@ -628,7 +621,10 @@ mod tests {
             ("Blocks mined", "9")
         );
         let hard = said(Mode::Hardcore, &numbers);
-        assert_eq!((hard.number.as_str(), hard.words), ("214", "days survived"));
+        assert_eq!(
+            (hard.number.as_str(), hard.words.as_ref()),
+            ("214", "days survived")
+        );
         assert_eq!(names(&hard)[0], ("Health", "8½"));
         // Nobody saw it: how long they had, then.
         numbers.death = Some(Death::default());
@@ -694,12 +690,16 @@ mod tests {
         (one, holds)
     }
 
-    /// One with each loader, and one without.
+    /// One with mods and one without, played and not.
     pub fn insides() -> Vec<Said> {
-        let kinds = [None].into_iter().chain(Kind::ALL.map(Some));
-        let all = kinds.map(|kind| made(kind, 2, 1));
-        all.filter_map(|(one, holds)| inside(&one, &holds))
-            .collect()
+        let kinds = [Some(Kind::Fabric), None].into_iter();
+        let all = kinds.flat_map(|kind| [(kind, 0), (kind, 60)]);
+        all.map(|(kind, time)| {
+            let (one, mut holds) = made(kind, 1, 1);
+            holds.worlds[0].numbers.time = time;
+            inside(&one, &holds, 0)
+        })
+        .collect()
     }
 
     #[test]
@@ -722,31 +722,27 @@ mod tests {
             added(Sort::Mod, false),
             added(Sort::Textures, true),
         ];
-        let modded = inside(&one, &holds).unwrap();
-        assert_eq!((modded.number.as_str(), modded.words), ("2", "mods"));
+        for held in &mut holds.worlds {
+            held.numbers.time = 7200;
+            held.numbers.mobs = 320;
+        }
+        let modded = inside(&one, &holds, 23);
+        let head = (modded.number.as_str(), modded.words.as_ref());
+        assert_eq!(head, ("26.4.1", "Fabric 0.17.2"));
         let wanted = [
-            ("Version", "26.4.1"),
-            ("Fabric", "0.17.2"),
+            ("Mods", "2"),
             ("Worlds", "2"),
-            ("Texture packs", "1"),
+            ("Played", "4 hours"),
+            ("Screenshots", "23"),
         ];
         assert_eq!(names(&modded), wanted);
-        // Without mods it has worlds, and those aren't said twice.
-        let (one, holds) = made(None, 1, 3);
-        let plain = inside(&one, &holds).unwrap();
-        assert_eq!((plain.number.as_str(), plain.words), ("1", "world"));
-        let wanted = [
-            ("Version", "26.4.1"),
-            ("Texture packs", "0"),
-            ("Servers", "3"),
-            ("Memory", "4 GB"),
-        ];
-        assert_eq!(names(&plain), wanted);
-        let (one, holds) = made(None, 0, 1);
-        assert_eq!(inside(&one, &holds).unwrap().words, "server");
-        assert_eq!(names(&inside(&one, &holds).unwrap())[1], ("Worlds", "0"));
-        let (one, holds) = made(Some(Kind::Quilt), 0, 0);
-        assert_eq!(inside(&one, &holds), None);
+        let (one, _) = made(None, 0, 0);
+        let plain = inside(&one, &holds, 0);
+        assert_eq!(plain.words, "Minecraft");
+        assert_eq!(names(&plain)[0], ("Mobs defeated", "640"));
+        // Only ever on servers, which don't say how long.
+        let (one, holds) = made(None, 0, 3);
+        assert_eq!(names(&inside(&one, &holds, 0))[2], ("Servers", "3"));
     }
 
     #[test]

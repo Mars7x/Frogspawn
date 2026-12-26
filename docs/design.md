@@ -135,7 +135,7 @@ core), read from the game's own count, wherever the version keeps it. Survival h
 time played, creative the blocks placed and hardcore the days survived. A server doesn't
 share its numbers.
 
-Beside an installation is what's in it: its mods, or its worlds where it has none.
+Beside an installation is its version, and how much there is in it.
 
 The game counts which mob killed a player, but not what else did. It only says so, once,
 in the log. So after a hardcore world is played, its end is looked for there, in the

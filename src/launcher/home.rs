@@ -212,7 +212,7 @@ impl Launcher {
             }
             // A server keeps its numbers to itself.
             Some(_) => None,
-            None => self.inside_card(&first, tall, width, style),
+            None => Some(self.inside_card(&first, tall, width, style)),
         };
         let top = match under {
             true => div().flex().flex_col().gap(px(GAP)).child(top),
@@ -539,7 +539,7 @@ impl Launcher {
             format!("Download stopped. {why}").into()
         } else {
             match one.played {
-                _ if !first || !self.holds_any(&one.id) => self.about(one).into(),
+                _ if !first => self.about(one).into(),
                 Some(at) => format!("Played {}", day_of(at)).into(),
                 None => "Not played yet".into(),
             }

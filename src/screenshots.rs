@@ -57,6 +57,12 @@ fn within(folder: &Path, small: &Path, of: &str) -> Vec<Screenshot> {
     shots.collect()
 }
 
+/// How many there are of `one`.
+pub fn count(store: &Store, one: &installation::Installation) -> usize {
+    let folder = one.game_folder(store).join("screenshots");
+    within(&folder, Path::new(""), &one.id).len()
+}
+
 fn shrink(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut picture = image::ImageReader::open(from)?;
     picture.set_format(image::ImageFormat::Png);
@@ -88,6 +94,8 @@ mod tests {
         let found = list(&store);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, shots.join("a.png"));
+        // With the broken one, which only opening them would tell.
+        assert_eq!(count(&store, &one), 2);
         assert_eq!(
             image::image_dimensions(&found[0].small).unwrap(),
             (720, 360)

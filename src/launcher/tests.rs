@@ -288,7 +288,7 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
 }
 
 /// What a world has to say is beside its picture, as tall, and under it on a
-/// phone. So is what's in an installation, unless that's nothing.
+/// phone. So is what's in an installation.
 #[skaera::test]
 fn numbers_are_beside_what_was_played_last(cx: &mut TestAppContext) {
     let mut tried = open(cx);
@@ -328,15 +328,12 @@ fn numbers_are_beside_what_was_played_last(cx: &mut TestAppContext) {
         launcher.all[0].played = Some(ago + 9);
     });
     holds.worlds.truncate(1);
-    tried.hear(News::Holds([(id.clone(), holds)].into()));
+    tried.hear(News::Holds([(id, holds)].into()));
     tried.window.simulate_resize(size(px(1100.), px(800.)));
     tried.window.run_until_parked();
     let card = tried.window.debug_bounds("hero-last").unwrap();
     let inside = tried.window.debug_bounds("numbers").unwrap();
     assert_eq!((card.top(), card.bottom()), (inside.top(), inside.bottom()));
-    tried.hear(News::Holds([(id, Holds::default())].into()));
-    tried.window.run_until_parked();
-    assert!(tried.window.debug_bounds("numbers").is_none());
 }
 
 #[skaera::test]
