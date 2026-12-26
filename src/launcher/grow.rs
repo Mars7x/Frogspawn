@@ -1,7 +1,7 @@
 //! What opens from a card grows out of its picture, and goes back into it:
 //! where those pictures are, and what they look like.
 
-use super::home::{CORNERS, behind, in_front, on_colour};
+use super::home::{CORNERS, behind, in_front, on_colour, on_small};
 use super::{Launcher, Page};
 use crate::blocks::{self, block};
 use frogspawn_core::launch::Place;
@@ -38,7 +38,7 @@ impl Looks {
 pub(super) enum Within {
     Card,
     Row,
-    /// An installation's own colour, with nothing on it but the block.
+    /// A small one of an installation's block.
     Banner,
     /// The large card.
     Hero,
@@ -216,7 +216,11 @@ impl Launcher {
         let block = in_front(self.one(id)?, size)?;
         // As it is in its picture.
         let room = div().absolute().inset_0().flex();
-        Some(room.items_center().justify_center().child(block))
+        let room = room.items_center().justify_center();
+        Some(match looks.within {
+            Within::Banner => room.child(on_small(block)),
+            _ => room.child(block),
+        })
     }
 
     fn with_block(&self, end: GrowEnd, page: &Page, looks: Looks) -> GrowEnd {

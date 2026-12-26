@@ -104,11 +104,19 @@ fn all_on_one_picture() {
     let mut all = RgbaImage::new(size * across as u32, size * down);
     let start = std::time::Instant::now();
     for (at, block) in real.blocks.iter().enumerate() {
-        let [_, r, g, b] = block.colour().to_be_bytes();
+        let own = real.shapes[block.id].colour();
+        eprintln!("{}\t{own:06x}", block.id);
+        let shades = behind::shades(own).map(|shade| shade.to_be_bytes());
         let (x, y) = ((at % across) as u32 * size, (at / across) as u32 * size);
-        let behind = RgbaImage::from_pixel(size - 4, size - 4, Rgba([r, g, b, 255]));
+        let behind = RgbaImage::from_fn(size - 4, size - 4, |x, y| {
+            let part = (x + y) as f32 / (2 * size - 8) as f32;
+            let [from, to] = shades.map(|shade| shade.map(f32::from));
+            let mix = |at: usize| (from[at] + (to[at] - from[at]) * part) as u8;
+            Rgba([mix(1), mix(2), mix(3), 255])
+        });
         image::imageops::overlay(&mut all, &behind, x.into(), y.into());
-        let picture = real.shapes[block.id].draw(size - 4);
+        let picture = real.shapes[block.id].draw((size - 4) * 3 / 4);
+        let (x, y) = (x + (size - 4) / 8, y + (size - 4) / 8);
         image::imageops::overlay(&mut all, &picture, x.into(), y.into());
     }
     eprintln!("drawn in {:?}", start.elapsed());

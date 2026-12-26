@@ -1,165 +1,165 @@
-hill	Grass	#5a94c4	0	grass_block
-lake	Ice	#3f8fb0	5	ice
-snow	Snow	#5670b8	6	snow_block
-cave	Crystal	#8a4fc0	2	budding_amethyst
-desert	Cactus	#c08a3e	7	cactus
-cherry	Blossom	#c4648c	1	cherry_leaves
-town	Lantern	#5d5796	3	lantern
-autumn	Pumpkin	#b8642c	4	pumpkin
-white-wool	White wool	#6d86ad	-1	white_wool
-orange-wool	Orange wool	#e8791c	-1	orange_wool
-magenta-wool	Magenta wool	#bb48b2	-1	magenta_wool
-light-blue-wool	Light blue wool	#45b1d8	-1	light_blue_wool
-yellow-wool	Yellow wool	#f3c32c	-1	yellow_wool
-lime-wool	Lime wool	#75b91f	-1	lime_wool
-pink-wool	Pink wool	#e98fab	-1	pink_wool
-grey-wool	Grey wool	#7f8da3	-1	gray_wool
-light-grey-wool	Light grey wool	#8f8f87	-1	light_gray_wool
-cyan-wool	Cyan wool	#168a92	-1	cyan_wool
-purple-wool	Purple wool	#7a2dab	-1	purple_wool
-blue-wool	Blue wool	#7f8da3	-1	blue_wool
-brown-wool	Brown wool	#71492c	-1	brown_wool
-green-wool	Green wool	#556e1e	-1	green_wool
-red-wool	Red wool	#a02a26	-1	red_wool
-black-wool	Black wool	#7f8da3	-1	black_wool
-white-concrete	White concrete	#6d86ad	-1	white_concrete
-orange-concrete	Orange concrete	#e8791c	-1	orange_concrete
-magenta-concrete	Magenta concrete	#bb48b2	-1	magenta_concrete
-light-blue-concrete	Light blue concrete	#45b1d8	-1	light_blue_concrete
-yellow-concrete	Yellow concrete	#f3c32c	-1	yellow_concrete
-lime-concrete	Lime concrete	#75b91f	-1	lime_concrete
-pink-concrete	Pink concrete	#e98fab	-1	pink_concrete
-grey-concrete	Grey concrete	#7f8da3	-1	gray_concrete
-light-grey-concrete	Light grey concrete	#8f8f87	-1	light_gray_concrete
-cyan-concrete	Cyan concrete	#168a92	-1	cyan_concrete
-purple-concrete	Purple concrete	#7a2dab	-1	purple_concrete
-blue-concrete	Blue concrete	#7f8da3	-1	blue_concrete
-brown-concrete	Brown concrete	#71492c	-1	brown_concrete
-green-concrete	Green concrete	#556e1e	-1	green_concrete
-red-concrete	Red concrete	#a02a26	-1	red_concrete
-black-concrete	Black concrete	#7f8da3	-1	black_concrete
-terracotta	Terracotta	#985e43	-1	terracotta
-white-terracotta	White terracotta	#b89c90	-1	white_terracotta
-orange-terracotta	Orange terracotta	#b76833	-1	orange_terracotta
-magenta-terracotta	Magenta terracotta	#a35276	-1	magenta_terracotta
-light-blue-terracotta	Light blue terracotta	#6e8187	-1	light_blue_terracotta
-yellow-terracotta	Yellow terracotta	#bc893a	-1	yellow_terracotta
-lime-terracotta	Lime terracotta	#838534	-1	lime_terracotta
-pink-terracotta	Pink terracotta	#b87273	-1	pink_terracotta
-grey-terracotta	Grey terracotta	#6e544a	-1	gray_terracotta
-light-grey-terracotta	Light grey terracotta	#8f7263	-1	light_gray_terracotta
-cyan-terracotta	Cyan terracotta	#597068	-1	cyan_terracotta
-purple-terracotta	Purple terracotta	#864673	-1	purple_terracotta
-blue-terracotta	Blue terracotta	#674d6c	-1	blue_terracotta
-brown-terracotta	Brown terracotta	#82523a	-1	brown_terracotta
-green-terracotta	Green terracotta	#756333	-1	green_terracotta
-red-terracotta	Red terracotta	#974437	-1	red_terracotta
-black-terracotta	Black terracotta	#7f8da3	-1	black_terracotta
-oak-planks	Oak planks	#b18f55	-1	oak_planks
-oak-log	Oak log	#6b5232	-1	oak_log
-oak-leaves	Oak leaves	#4f8a2c	-1	oak_leaves
-spruce-planks	Spruce planks	#73552f	-1	spruce_planks
-spruce-log	Spruce log	#7f8da3	-1	spruce_log
-spruce-leaves	Spruce leaves	#3c6340	-1	spruce_leaves
-birch-planks	Birch planks	#c6b57a	-1	birch_planks
-birch-log	Birch log	#6d86ad	-1	birch_log
-birch-leaves	Birch leaves	#7a9a4c	-1	birch_leaves
-jungle-planks	Jungle planks	#a37450	-1	jungle_planks
-jungle-log	Jungle log	#7f8da3	-1	jungle_log
-jungle-leaves	Jungle leaves	#3fa020	-1	jungle_leaves
-acacia-planks	Acacia planks	#ab5b33	-1	acacia_planks
-acacia-log	Acacia log	#676157	-1	acacia_log
-acacia-leaves	Acacia leaves	#7a9a28	-1	acacia_leaves
-dark-oak-planks	Dark oak planks	#7f8da3	-1	dark_oak_planks
-dark-oak-log	Dark oak log	#7f8da3	-1	dark_oak_log
-dark-oak-leaves	Dark oak leaves	#3c7a1e	-1	dark_oak_leaves
-mangrove-planks	Mangrove planks	#7f8da3	-1	mangrove_planks
-mangrove-log	Mangrove log	#7f8da3	-1	mangrove_log
-mangrove-leaves	Mangrove leaves	#5f9a2a	-1	mangrove_leaves
-pale-oak-planks	Pale oak planks	#6d86ad	-1	pale_oak_planks
-pale-oak-log	Pale oak log	#57504d	-1	pale_oak_log
-pale-oak-leaves	Pale oak leaves	#7c8578	-1	pale_oak_leaves
-crimson-planks	Crimson planks	#7f8da3	-1	crimson_planks
-warped-planks	Warped planks	#2e6d69	-1	warped_planks
-bamboo-planks	Bamboo planks	#c4ae52	-1	bamboo_planks
-stone	Stone	#7e7e7e	-1	stone
-granite	Granite	#96684f	-1	granite
-diorite	Diorite	#c0c0c1	-1	diorite
-andesite	Andesite	#888989	-1	andesite
-deepslate	Deepslate	#505053	-1	deepslate
-tuff	Tuff	#6c6e67	-1	tuff
-calcite	Calcite	#6d86ad	-1	calcite
-basalt	Basalt	#7f8da3	-1	basalt
-blackstone	Blackstone	#7f8da3	-1	blackstone
-netherrack	Netherrack	#7f8da3	-1	netherrack
-end-stone	End stone	#6d86ad	-1	end_stone
-obsidian	Obsidian	#7f8da3	-1	obsidian
-dirt	Dirt	#87613f	-1	dirt
-clay	Clay	#a1a7b3	-1	clay
-mud	Mud	#7f8da3	-1	mud
-gravel	Gravel	#84807f	-1	gravel
-red-sand	Red sand	#bf6722	-1	red_sand
-sand	Sand	#6d86ad	-1	sand
-moss	Moss	#5a6f2d	-1	moss_block
-soul-sand	Soul sand	#7f8da3	-1	soul_sand
-sponge	Sponge	#c4c04b	-1	sponge
-sculk	Sculk	#7f8da3	-1	sculk
-bedrock	Bedrock	#565656	-1	bedrock
-sandstone	Sandstone	#d9cc9b	-1	sandstone
-red-sandstone	Red sandstone	#b9621f	-1	red_sandstone
-quartz	Quartz	#6d86ad	-1	quartz_block
-cobblestone	Cobblestone	#828282	-1	cobblestone
-mossy-cobblestone	Mossy cobblestone	#74805f	-1	mossy_cobblestone
-cobbled-deepslate	Cobbled deepslate	#4f4f52	-1	cobbled_deepslate
-bricks	Bricks	#985442	12	bricks
-stone-bricks	Stone bricks	#7c7b7c	-1	stone_bricks
-nether-bricks	Nether bricks	#7f8da3	-1	nether_bricks
-deepslate-bricks	Deepslate bricks	#7f8da3	-1	deepslate_bricks
-mud-bricks	Mud bricks	#8a6a50	-1	mud_bricks
-end-stone-bricks	End stone bricks	#6d86ad	-1	end_stone_bricks
-prismarine-bricks	Prismarine bricks	#63ab9e	-1	prismarine_bricks
-tuff-bricks	Tuff bricks	#646860	-1	tuff_bricks
-coal-ore	Coal ore	#7f8da3	-1	coal_ore
-deepslate-coal-ore	Deepslate coal ore	#505053	-1	deepslate_coal_ore
-iron-ore	Iron ore	#d8af93	-1	iron_ore
-deepslate-iron-ore	Deepslate iron ore	#505053	-1	deepslate_iron_ore
-copper-ore	Copper ore	#e0734d	-1	copper_ore
-deepslate-copper-ore	Deepslate copper ore	#505053	-1	deepslate_copper_ore
-gold-ore	Gold ore	#6d86ad	-1	gold_ore
-deepslate-gold-ore	Deepslate gold ore	#505053	-1	deepslate_gold_ore
-redstone-ore	Redstone ore	#e01010	-1	redstone_ore
-deepslate-redstone-ore	Deepslate redstone ore	#505053	-1	deepslate_redstone_ore
-lapis-ore	Lapis ore	#1f56c4	-1	lapis_ore
-deepslate-lapis-ore	Deepslate lapis ore	#505053	-1	deepslate_lapis_ore
-diamond-ore	Diamond ore	#4aedd9	-1	diamond_ore
-deepslate-diamond-ore	Deepslate diamond ore	#505053	-1	deepslate_diamond_ore
-emerald-ore	Emerald ore	#17dd62	-1	emerald_ore
-deepslate-emerald-ore	Deepslate emerald ore	#505053	-1	deepslate_emerald_ore
-block-of-coal	Block of coal	#7f8da3	-1	coal_block
-block-of-iron	Block of iron	#6d86ad	-1	iron_block
-block-of-copper	Block of copper	#c06b4f	-1	copper_block
-oxidized-copper	Oxidized copper	#52a284	-1	oxidized_copper
-block-of-gold	Block of gold	#6d86ad	15	gold_block
-block-of-redstone	Block of redstone	#7f8da3	-1	redstone_block
-block-of-lapis	Block of lapis	#7f8da3	-1	lapis_block
-block-of-diamond	Block of diamond	#62ede4	10	diamond_block
-block-of-emerald	Block of emerald	#2acb58	-1	emerald_block
-block-of-netherite	Block of netherite	#7f8da3	-1	netherite_block
-block-of-amethyst	Block of amethyst	#8662bf	-1	amethyst_block
-slime	Slime	#70c05b	-1	slime_block
-honey	Honey	#f0a92f	-1	honey_block
-glowstone	Glowstone	#ab8354	9	glowstone
-sea-lantern	Sea lantern	#acc8be	-1	sea_lantern
-shroomlight	Shroomlight	#f19246	-1	shroomlight
-magma	Magma	#7f8da3	-1	magma_block
-redstone-lamp	Redstone lamp	#7a4526	-1	redstone_lamp
-ochre-froglight	Ochre froglight	#6d86ad	-1	ochre_froglight
-melon	Melon	#6f9120	13	melon
-hay	Hay bale	#c7a017	-1	hay_block
-bookshelf	Bookshelf	#b18f55	8	bookshelf
-crafting-table	Crafting table	#a87545	-1	crafting_table
-furnace	Furnace	#7e7e7e	14	furnace
-jack-o-lantern	Jack o’lantern	#e08a34	-1	jack_o_lantern
-tnt	TNT	#c8372a	11	tnt
-barrel	Barrel	#7d5d36	-1	barrel
-chest	Chest	#a5722b	-1	chest
+hill	Grass	#4a6322	0	grass_block
+lake	Ice	#7799d7	5	ice
+snow	Snow	#ccd5d5	6	snow_block
+cave	Crystal	#6e4ea1	2	budding_amethyst
+desert	Cactus	#446b1b	7	cactus
+cherry	Blossom	#c68d99	1	cherry_leaves
+town	Lantern	#724301	3	lantern
+autumn	Pumpkin	#a66005	4	pumpkin
+white-wool	White wool	#c2c5c6	-1	white_wool
+orange-wool	Orange wool	#cb6000	-1	orange_wool
+magenta-wool	Magenta wool	#a03698	-1	magenta_wool
+light-blue-wool	Light blue wool	#2992b8	-1	light_blue_wool
+yellow-wool	Yellow wool	#d1a50e	-1	yellow_wool
+lime-wool	Lime wool	#5b9b00	-1	lime_wool
+pink-wool	Pink wool	#cb738f	-1	pink_wool
+grey-wool	Grey wool	#34393c	-1	gray_wool
+light-grey-wool	Light grey wool	#75766f	-1	light_gray_wool
+cyan-wool	Cyan wool	#01747a	-1	cyan_wool
+purple-wool	Purple wool	#661f93	-1	purple_wool
+blue-wool	Blue wool	#2b2e86	-1	blue_wool
+brown-wool	Brown wool	#603a1f	-1	brown_wool
+green-wool	Green wool	#455c0a	-1	green_wool
+red-wool	Red wool	#881c18	-1	red_wool
+black-wool	Black wool	#111115	-1	black_wool
+white-concrete	White concrete	#adb2b3	-1	white_concrete
+orange-concrete	Orange concrete	#bb5106	-1	orange_concrete
+magenta-concrete	Magenta concrete	#8f2386	-1	magenta_concrete
+light-blue-concrete	Light blue concrete	#1672a9	-1	light_blue_concrete
+yellow-concrete	Yellow concrete	#ca9207	-1	yellow_concrete
+lime-concrete	Lime concrete	#4c8e06	-1	lime_concrete
+pink-concrete	Pink concrete	#b55177	-1	pink_concrete
+grey-concrete	Grey concrete	#2d3033	-1	gray_concrete
+light-grey-concrete	Light grey concrete	#68685f	-1	light_gray_concrete
+cyan-concrete	Cyan concrete	#066372	-1	cyan_concrete
+purple-concrete	Purple concrete	#551685	-1	purple_concrete
+blue-concrete	Blue concrete	#24257a	-1	blue_concrete
+brown-concrete	Brown concrete	#513118	-1	brown_concrete
+green-concrete	Green concrete	#3c4c1c	-1	green_concrete
+red-concrete	Red concrete	#791719	-1	red_concrete
+black-concrete	Black concrete	#06080c	-1	black_concrete
+terracotta	Terracotta	#814d36	-1	terracotta
+white-terracotta	White terracotta	#af9486	-1	white_terracotta
+orange-terracotta	Orange terracotta	#89441c	-1	orange_terracotta
+magenta-terracotta	Magenta terracotta	#7e485a	-1	magenta_terracotta
+light-blue-terracotta	Light blue terracotta	#5e5a74	-1	light_blue_terracotta
+yellow-terracotta	Yellow terracotta	#9d6e14	-1	yellow_terracotta
+lime-terracotta	Lime terracotta	#566229	-1	lime_terracotta
+pink-terracotta	Pink terracotta	#893f41	-1	pink_terracotta
+grey-terracotta	Grey terracotta	#30231d	-1	gray_terracotta
+light-grey-terracotta	Light grey terracotta	#725950	-1	light_gray_terracotta
+cyan-terracotta	Cyan terracotta	#484c4c	-1	cyan_terracotta
+purple-terracotta	Purple terracotta	#643947	-1	purple_terracotta
+blue-terracotta	Blue terracotta	#3e314d	-1	blue_terracotta
+brown-terracotta	Brown terracotta	#412a1c	-1	brown_terracotta
+green-terracotta	Green terracotta	#3e4521	-1	green_terracotta
+red-terracotta	Red terracotta	#793125	-1	red_terracotta
+black-terracotta	Black terracotta	#1f130d	-1	black_terracotta
+oak-planks	Oak planks	#886d3d	-1	oak_planks
+oak-log	Oak log	#6c5226	-1	oak_log
+oak-leaves	Oak leaves	#1b5600	-1	oak_leaves
+spruce-planks	Spruce planks	#614625	-1	spruce_planks
+spruce-log	Spruce log	#442c0e	-1	spruce_log
+spruce-leaves	Spruce leaves	#254025	-1	spruce_leaves
+birch-planks	Birch planks	#a29261	-1	birch_planks
+birch-log	Birch log	#b9a770	-1	birch_log
+birch-leaves	Birch leaves	#354720	-1	birch_leaves
+jungle-planks	Jungle planks	#885f41	-1	jungle_planks
+jungle-log	Jungle log	#62431e	-1	jungle_log
+jungle-leaves	Jungle leaves	#205c00	-1	jungle_leaves
+acacia-planks	Acacia planks	#8e4925	-1	acacia_planks
+acacia-log	Acacia log	#853b0e	-1	acacia_log
+acacia-leaves	Acacia leaves	#1d5900	-1	acacia_leaves
+dark-oak-planks	Dark oak planks	#39230e	-1	dark_oak_planks
+dark-oak-log	Dark oak log	#372510	-1	dark_oak_log
+dark-oak-leaves	Dark oak leaves	#1e5a00	-1	dark_oak_leaves
+mangrove-planks	Mangrove planks	#632c26	-1	mangrove_planks
+mangrove-log	Mangrove log	#552b21	-1	mangrove_log
+mangrove-leaves	Mangrove leaves	#3b5412	-1	mangrove_leaves
+pale-oak-planks	Pale oak planks	#c0b5b4	-1	pale_oak_planks
+pale-oak-log	Pale oak log	#6f6664	-1	pale_oak_log
+pale-oak-leaves	Pale oak leaves	#62665f	-1	pale_oak_leaves
+crimson-planks	Crimson planks	#58243a	-1	crimson_planks
+warped-planks	Warped planks	#195854	-1	warped_planks
+bamboo-planks	Bamboo planks	#a2903b	-1	bamboo_planks
+stone	Stone	#696969	-1	stone
+granite	Granite	#7f5546	-1	granite
+diorite	Diorite	#9d9d9d	-1	diorite
+andesite	Andesite	#72736c	-1	andesite
+deepslate	Deepslate	#454549	-1	deepslate
+tuff	Tuff	#5b5b54	-1	tuff
+calcite	Calcite	#bbbbb7	-1	calcite
+basalt	Basalt	#3a4049	-1	basalt
+blackstone	Blackstone	#231e24	-1	blackstone
+netherrack	Netherrack	#531e1f	-1	netherrack
+end-stone	End stone	#b7ba82	-1	end_stone
+obsidian	Obsidian	#0e041d	-1	obsidian
+dirt	Dirt	#734f32	-1	dirt
+clay	Clay	#858b98	-1	clay
+mud	Mud	#333033	-1	mud
+gravel	Gravel	#706968	-1	gravel
+red-sand	Red sand	#a15514	-1	red_sand
+sand	Sand	#b8ad86	-1	sand
+moss	Moss	#485c1c	-1	moss_block
+soul-sand	Soul sand	#453429	-1	soul_sand
+sponge	Sponge	#a3a033	-1	sponge
+sculk	Sculk	#00191e	-1	sculk
+bedrock	Bedrock	#474747	-1	bedrock
+sandstone	Sandstone	#b9ad84	-1	sandstone
+red-sandstone	Red sandstone	#9c5112	-1	red_sandstone
+quartz	Quartz	#c6c0b9	-1	quartz_block
+cobblestone	Cobblestone	#6b6a6a	-1	cobblestone
+mossy-cobblestone	Mossy cobblestone	#57673d	-1	mossy_cobblestone
+cobbled-deepslate	Cobbled deepslate	#404044	-1	cobbled_deepslate
+bricks	Bricks	#874c3c	12	bricks
+stone-bricks	Stone bricks	#666566	-1	stone_bricks
+nether-bricks	Nether bricks	#271115	-1	nether_bricks
+deepslate-bricks	Deepslate bricks	#3b3b3c	-1	deepslate_bricks
+mud-bricks	Mud bricks	#74563d	-1	mud_bricks
+end-stone-bricks	End stone bricks	#b6bb84	-1	end_stone_bricks
+prismarine-bricks	Prismarine bricks	#4f9085	-1	prismarine_bricks
+tuff-bricks	Tuff bricks	#52554e	-1	tuff_bricks
+coal-ore	Coal ore	#585855	-1	coal_ore
+deepslate-coal-ore	Deepslate coal ore	#3e3e41	-1	deepslate_coal_ore
+iron-ore	Iron ore	#816750	-1	iron_ore
+deepslate-iron-ore	Deepslate iron ore	#674f3a	-1	deepslate_iron_ore
+copper-ore	Copper ore	#846044	-1	copper_ore
+deepslate-copper-ore	Deepslate copper ore	#66442a	-1	deepslate_copper_ore
+gold-ore	Gold ore	#916904	-1	gold_ore
+deepslate-gold-ore	Deepslate gold ore	#725001	-1	deepslate_gold_ore
+redstone-ore	Redstone ore	#ba070e	-1	redstone_ore
+deepslate-redstone-ore	Deepslate redstone ore	#860005	-1	deepslate_redstone_ore
+lapis-ore	Lapis ore	#325cb9	-1	lapis_ore
+deepslate-lapis-ore	Deepslate lapis ore	#1c439e	-1	deepslate_lapis_ore
+diamond-ore	Diamond ore	#0a8382	-1	diamond_ore
+deepslate-diamond-ore	Deepslate diamond ore	#056161	-1	deepslate_diamond_ore
+emerald-ore	Emerald ore	#078133	-1	emerald_ore
+deepslate-emerald-ore	Deepslate emerald ore	#056225	-1	deepslate_emerald_ore
+block-of-coal	Block of coal	#0d0d0d	-1	coal_block
+block-of-iron	Block of iron	#b9b8b8	-1	iron_block
+block-of-copper	Block of copper	#a35840	-1	copper_block
+oxidized-copper	Oxidized copper	#3e896e	-1	oxidized_copper
+block-of-gold	Block of gold	#d0ad23	15	gold_block
+block-of-redstone	Block of redstone	#940c00	-1	redstone_block
+block-of-lapis	Block of lapis	#173779	-1	lapis_block
+block-of-diamond	Block of diamond	#40c8c2	10	diamond_block
+block-of-emerald	Block of emerald	#05ab43	-1	emerald_block
+block-of-netherite	Block of netherite	#393334	-1	netherite_block
+block-of-amethyst	Block of amethyst	#6f4fa5	-1	amethyst_block
+slime	Slime	#5aa148	-1	slime_block
+honey	Honey	#d2880c	-1	honey_block
+glowstone	Glowstone	#946c36	9	glowstone
+sea-lantern	Sea lantern	#81aba0	-1	sea_lantern
+shroomlight	Shroomlight	#d3732c	-1	shroomlight
+magma	Magma	#793200	-1	magma_block
+redstone-lamp	Redstone lamp	#562906	-1	redstone_lamp
+ochre-froglight	Ochre froglight	#d8c58c	-1	ochre_froglight
+melon	Melon	#637806	13	melon
+hay	Hay bale	#8b7307	-1	hay_block
+bookshelf	Bookshelf	#775831	8	bookshelf
+crafting-table	Crafting table	#72471d	-1	crafting_table
+furnace	Furnace	#5b5a5a	14	furnace
+jack-o-lantern	Jack o’lantern	#ad6605	-1	jack_o_lantern
+tnt	TNT	#a71c0c	11	tnt
+barrel	Barrel	#674821	-1	barrel
+chest	Chest	#5f3d00	-1	chest

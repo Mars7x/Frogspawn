@@ -117,10 +117,12 @@ versions have them: where only old ones are here, the newest one's jar is fetche
 None of the game's art is in this repository. Till there's a version, Frogspawn uses its
 own drawings of 165, in `data/blocks`.
 
-Behind a block is a glow in its colour, with sparks and petals (`src/blocks/behind.rs`).
-They're scattered by the installation's id, so each has its own, and none are under the
-words on a large one. A grey block stands on blue, and one with a strong colour on the
-next colour round, to be seen.
+Behind a block is its own colour (`src/blocks/behind.rs`): deep behind a light one and
+light behind a dark one, so that blossom is on pink and still seen. The colour is as
+light as the whole block, with the hue of its most colourful parts, and grey ones are on
+a cool grey. `list.tsv` has it for the blocks there are drawings of, as measured from the
+game's own. A small picture has a soft shadow under the block, and a large one sparks and
+petals, scattered by the installation's id so that each has its own.
 
 ## Pictures of worlds
 

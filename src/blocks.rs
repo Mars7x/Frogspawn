@@ -5,6 +5,8 @@
 mod behind;
 mod real;
 
+pub use behind::SHADOW;
+
 use frogspawn_core::installation::Installation;
 use frogspawn_core::store::Store;
 use real::Real;
@@ -17,7 +19,7 @@ pub struct Block {
     pub name: &'static str,
     /// What the game calls it.
     game: &'static str,
-    /// What colour it stands on: brighter than this is.
+    /// Its own colour.
     tint: u32,
     /// Its place among those given to new installations.
     order: Option<usize>,
@@ -131,9 +133,9 @@ impl Block {
         behind::name(self.tint, of, wide)
     }
 
-    /// The colour behind it.
-    pub fn colour(&self) -> u32 {
-        behind::bright(self.tint)
+    /// The two shades behind it, from one corner to the other.
+    pub fn shades(&self) -> [u32; 2] {
+        behind::shades(self.tint)
     }
 
     fn drawing(&self) -> String {
@@ -167,6 +169,9 @@ fn large(real: &Real, id: &str, size: u32) -> Option<Vec<u8>> {
 
 /// The picture called that.
 pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
+    if path == SHADOW {
+        return behind::shadow().ok_or_else(|| std::io::ErrorKind::InvalidData.into());
+    }
     if let Some(rest) = path.strip_prefix("blocks/behind/") {
         return behind::load(rest).ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }

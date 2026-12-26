@@ -21,7 +21,7 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
-    Window, div, img, prelude::*, px, rgb,
+    Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
 };
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ const CARD: f32 = 230.;
 const GAP: f32 = 16.;
 /// A card's picture on a phone.
 const SMALL: (f32, f32) = (104., 65.);
-/// The block on an installation's own colour.
+/// The block beside an installation's name.
 const BLOCK: f32 = 58.;
 /// Shorter than this, an installation's banner has no room for its name.
 const BANNER: f32 = 270.;
@@ -663,7 +663,7 @@ impl Launcher {
             .build(style)
     }
 
-    /// An installation on its block's colour.
+    /// An installation, with its block beside its name.
     fn banner(
         &self,
         one: &Installation,
@@ -672,8 +672,6 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = one.id.clone();
-        let colour = rgb(block(&one.block).colour());
-        let style = &PictureCard::inside_of(colour, style);
         let line = match self.getting.get(&id) {
             Some(progress) => div()
                 .h(text::SECONDARY.line_px())
@@ -683,8 +681,6 @@ impl Launcher {
                     ProgressBar::new(progress.fraction())
                         .id(ElementId::Name(format!("progress-{id}").into()))
                         .label(format!("Download of {}", one.name))
-                        .track(style.text.opacity(0.3))
-                        .fill(style.text)
                         .build(style),
                 ),
             None => div()
@@ -705,7 +701,7 @@ impl Launcher {
             self.button(
                 name,
                 button,
-                style,
+                &PictureCard::inside(style),
                 cx,
                 move |launcher, window, cx| match stopped {
                     true => launcher.get_ready(&id, cx),
@@ -725,13 +721,9 @@ impl Launcher {
         let open = Self::act(cx, move |launcher, window, _| {
             launcher.go(page.clone(), window);
         });
-        // The banner lights, and shows round the block.
-        let shown = div()
-            .size_full()
-            .children(shown(block(&one.block), blocks::SMALL));
+        let shown = small_picture(&one.block, CORNERS);
         let card = PictureCard::new(format!("open-{}", one.id), one.name.clone())
             .description("Open its page")
-            .fill(colour)
             .picture_beside(place.holds(shown), (BLOCK, BLOCK))
             .line(line)
             .focus_ring(&self.ring)
@@ -846,26 +838,49 @@ pub(super) fn behind(one: &Installation, wide: bool, corners: f32) -> Div {
         .size_full()
         .rounded(px(corners))
         .object_fit(ObjectFit::Cover);
-    on_colour(block, corners).child(behind)
-}
-
-/// The block called `id` on its own colour, where there are many of them, or
-/// little room.
-pub(super) fn small_picture(id: &str, corners: f32) -> Div {
-    let block = block(id);
-    on_colour(block, corners).children(shown(block, blocks::SMALL))
-}
-
-pub(super) fn on_colour(block: &Block, corners: f32) -> Div {
     // nothing-custom: block, a picture of a block on its colour.
     div()
         .absolute()
         .inset_0()
         .rounded(px(corners))
-        .bg(rgb(block.colour()))
+        .bg(rgb(block.shades()[1]))
         .flex()
         .items_center()
         .justify_center()
+        .child(behind)
+}
+
+/// The block called `id` on its own colour, where there's little room.
+pub(super) fn small_picture(id: &str, corners: f32) -> Div {
+    let block = block(id);
+    let shown = shown(block, blocks::SMALL).map(on_small);
+    on_colour(block, corners).children(shown)
+}
+
+/// A block's own picture, with room round it on a small one.
+pub(super) fn on_small(shown: Img) -> Div {
+    div().relative().size(relative(0.86)).child(shown)
+}
+
+/// What's behind that: its shades, and the shadow it throws on them.
+pub(super) fn on_colour(block: &Block, corners: f32) -> Div {
+    let [from, to] = block.shades();
+    // nothing-custom: block, the shades of a block's colour.
+    let shades = linear_gradient(
+        135.,
+        linear_color_stop(rgb(from), 0.),
+        linear_color_stop(rgb(to), 1.),
+    );
+    // nothing-custom: block, a picture of a block on its colour.
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(corners))
+        .bg(shades)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(img(blocks::SHADOW).absolute().inset_0().size_full())
 }
 
 fn shown(block: &'static Block, size: u32) -> Option<Img> {

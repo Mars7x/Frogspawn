@@ -1,7 +1,7 @@
 //! The game's own blocks, drawn from a version that's been downloaded: its
 //! models and textures are read out of its jar, and never shipped.
 
-use super::{BLOCKS, Block};
+use super::{BLOCKS, Block, behind};
 use frogspawn_core::fetch::Fetcher;
 use frogspawn_core::loader::{Jar, open, part};
 use frogspawn_core::prepare::newest_client;
@@ -693,15 +693,21 @@ const WHOLE: f32 = 25.2;
 const MORE: f32 = 2.;
 
 impl Shape {
-    /// The colour it has on the whole.
+    /// The colour it has on the whole ([`behind::tint`]).
     fn colour(&self) -> u32 {
-        let mut sum = [0.; 4];
+        // The mean of all its dots, and of those that have the most colour.
+        let mut sums = [[0.; 4]; 2];
         let mut take = |texture: &RgbaImage, colour: [f32; 3]| {
             for pixel in texture.pixels().filter(|pixel| pixel.0[3] > 128) {
-                for at in 0..3 {
-                    sum[at] += f32::from(pixel.0[at]) / 255. * colour[at];
+                let dot = [0, 1, 2].map(|at| f32::from(pixel.0[at]) / 255. * colour[at]);
+                let most = dot[0].max(dot[1]).max(dot[2]);
+                let spread = most - dot[0].min(dot[1]).min(dot[2]);
+                for (sum, much) in sums.iter_mut().zip([1., spread * spread + 0.0001]) {
+                    for at in 0..3 {
+                        sum[at] += dot[at] * much;
+                    }
+                    sum[3] += much;
                 }
-                sum[3] += 1.;
             }
         };
         match self {
@@ -712,10 +718,12 @@ impl Shape {
                 .iter()
                 .for_each(|(texture, colour)| take(texture, *colour)),
         }
-        let mean = [0, 1, 2].map(|at| sum[at] / sum[3].max(1.));
-        mean.iter().fold(0, |all, part| {
-            all << 8 | (part * 255.).clamp(0., 255.) as u32
-        })
+        let [whole, strongest] = sums.map(|sum| {
+            sum[..3].iter().fold(0, |all, part| {
+                all << 8 | (part / sum[3].max(0.0001) * 255.).clamp(0., 255.) as u32
+            })
+        });
+        behind::tint(whole, strongest)
     }
 
     fn draw(&self, size: u32) -> RgbaImage {
