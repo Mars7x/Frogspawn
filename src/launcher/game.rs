@@ -549,6 +549,7 @@ impl Launcher {
         if game.picture.is_some() {
             self.played = Some((id.clone(), place.clone(), now()));
         }
+        let came = game.picture.is_some();
         let (began, last, filled) = (game.began, game.last, game.filled);
         let then = std::mem::replace(&mut game.then, Then::Stay);
         if !matches!(then, Then::Quit | Then::Play(..)) && motion::animate(cx) {
@@ -572,8 +573,9 @@ impl Launcher {
             }
             Then::Stay => {}
             Then::Nothing => match ended {
-                Ok(true) => {}
-                Ok(false) => self.look_into(id, place, began, last),
+                Ok(true) if came => {}
+                // The oldest say all went well even when they couldn't start.
+                Ok(_) => self.look_into(id, place, began, last),
                 Err(why) => self.fail("Minecraft didn’t open", why, cx),
             },
         }

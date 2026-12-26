@@ -210,6 +210,9 @@ public final class Windows extends SunToolkit {
     public Map<TextAttribute, ?> mapInputMethodHighlight(InputMethodHighlight highlight) { return null; }
     public InputMethodDescriptor getInputMethodAdapterDescriptor() { return null; }
 
+    /** Java's own asks itself without end. */
+    public boolean areExtraMouseButtonsEnabled() { return true; }
+
     // What there isn't.
 
     public boolean isDesktopSupported() { return false; }

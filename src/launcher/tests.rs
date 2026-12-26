@@ -654,6 +654,23 @@ fn a_game_that_fails_says_why(cx: &mut TestAppContext) {
     assert!(tried.has(|launcher| launcher.game.is_none() && launcher.open.is_none()));
 }
 
+#[skaera::test]
+fn a_game_that_shows_nothing_is_looked_into(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    for (comes, looked) in [(false, true), (true, false)] {
+        tried.choose("Launch");
+        if comes {
+            tried.hear(game_picture());
+        }
+        std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+        tried.ended(Ok(true));
+        let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+        assert_eq!(asked.any(|ask| matches!(ask, Ask::Crash(..))), looked);
+    }
+}
+
 #[test]
 fn nothing_is_drawn_by_hand() {
     let script = concat!(
