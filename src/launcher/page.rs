@@ -71,15 +71,18 @@ impl Launcher {
             .value(one.name.clone())
             .on_click(move |_, window, cx| edit(window, cx))
             .build(style);
-        let free = self.free(&id) && !self.getting.contains_key(&id);
+        let free = !self.busy(&id) && !self.getting.contains_key(&id);
         let change = |id: &'static str, title: &'static str, value: String, open: Open| {
             let row = ActionRow::new(title).id(id).value(value);
-            // Not while it's open, or being changed.
+            // Not while it's being changed.
             if !free {
                 return row.build(style);
             }
+            let of = one.id.clone();
             let show = Self::act(cx, move |launcher, window, cx| {
-                launcher.show_dialog(open.clone(), window, cx);
+                if launcher.can_change(&of, cx) {
+                    launcher.show_dialog(open.clone(), window, cx);
+                }
             });
             row.on_click(move |_, window, cx| show(window, cx))
                 .build(style)
@@ -158,14 +161,18 @@ impl Launcher {
             .rows(loader)
             .row(memory)
             .rows(uses);
-        // Not while its files are in use. One that's still being made can be.
-        let delete = (self.free(&id) || self.getting.contains_key(&id)).then(|| {
+        // One that's still being made can be.
+        let delete = (!self.busy(&id) || self.getting.contains_key(&id)).then(|| {
             self.deleting(
                 "delete-this",
                 "Delete this installation",
                 style,
                 cx,
-                move |launcher, window, _| launcher.delete(&id, window),
+                move |launcher, window, cx| {
+                    if !launcher.plays(&id) || launcher.can_change(&id, cx) {
+                        launcher.delete(&id, window);
+                    }
+                },
             )
         });
         let panes = [Pane::Mods, Pane::Looks, Pane::Holds, Pane::Settings];

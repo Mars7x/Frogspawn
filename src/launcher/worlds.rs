@@ -455,8 +455,7 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let world = &held.world.folder;
-        // Its files are in use while its game is open, or it's being changed.
-        let free = self.free(&one.id);
+        let free = !self.busy(&one.id);
         // One at a time: each may push out an older one.
         let backs_up = self.doing(&one.id) == Some("Backing up");
         let now = {
@@ -582,7 +581,7 @@ impl Launcher {
                 .build(style)
                 .into_any_element(),
         ];
-        if self.free(&one.id) {
+        if !self.busy(&one.id) {
             let (of, server) = (one.clone(), held.server.clone());
             parts.push(self.deleting(
                 "remove-server",

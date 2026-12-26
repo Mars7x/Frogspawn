@@ -115,7 +115,7 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> OrderedRows {
-        let free = self.free(&one.id);
+        let free = !self.busy(&one.id);
         let rows = these.iter().fold(rows, |rows, added| {
             let row = self.mod_row(one, added, free && these.len() > 1, style, cx);
             rows.row(added.file.clone(), added.name.clone(), row.build(style))
@@ -142,7 +142,7 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> OrderedRows {
-        let free = self.free(&one.id);
+        let free = !self.busy(&one.id);
         let count = these.len() + 1;
         let on = these
             .iter()

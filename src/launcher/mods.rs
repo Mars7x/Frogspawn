@@ -1214,7 +1214,8 @@ impl Launcher {
         let url = added.from.as_ref().and_then(|from| from.icon.as_deref());
         // One another needs stays with it, and can only be turned on again.
         let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
-        let free = self.free(&one.id);
+        // Those asked for as its game closes are made once it has.
+        let free = !self.busy(&one.id);
         let ends = ((!needed || !added.on) && free).then(|| {
             let remove =
                 (!needed && !self.phone).then(|| self.remove_button(one, added, style, cx));
