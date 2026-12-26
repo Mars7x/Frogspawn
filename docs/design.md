@@ -131,12 +131,15 @@ versions have them: where only old ones are here, the newest one's jar is fetche
 None of the game's art is in this repository. Till there's a version, Frogspawn uses its
 own drawings of 165, in `data/blocks`.
 
-Behind a block is its own colour (`src/blocks/behind.rs`): deep behind a light one and
-light behind a dark one, so that blossom is on pink and still seen. The colour is as
-light as the whole block, with the hue of its most colourful parts, and grey ones are on
-a cool grey. `list.tsv` has it for the blocks there are drawings of, as measured from the
-game's own. A small picture has a soft shadow under the block, and a large one sparks and
-petals, scattered by the installation's id so that each has its own.
+An installation's card, small or large, is a plain card with its block large at the end,
+running out of it (`src/launcher/stands.rs`). A soft light round the block has the
+block's own colour (`src/blocks/behind.rs`), brighter where the block is dark, and paler on
+a light card. The page grows out of the card, and the block goes on to the loading screen.
+
+A small picture of a block, as in Settings, is on a square of its colour instead: deep
+behind a light block and light behind a dark one, with a soft shadow under it. The colour
+is as light as the whole block, with the hue of its most colourful parts. `list.tsv` has
+it for the blocks there are drawings of, as measured from the game's own.
 
 ## Pictures of worlds
 

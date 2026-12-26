@@ -112,11 +112,12 @@ pub fn mob(id: &str) -> Option<&'static str> {
 }
 
 /// How large the game's are drawn, in pixels: where there are many, on a card,
-/// in a large picture, and as large as a window.
+/// in a large picture, on a wide card, and as large as a window.
 pub const SMALL: u32 = 160;
 pub const CARD: u32 = 400;
 pub const LARGE: u32 = 800;
-const LARGER: [u32; 3] = [LARGE, 1200, 1840];
+pub const WIDE: u32 = 1200;
+const LARGER: [u32; 3] = [LARGE, WIDE, 1840];
 
 /// How large to draw one for a place so many pixels across.
 pub fn size_for(pixels: f32) -> u32 {
@@ -133,10 +134,9 @@ impl Block {
         }
     }
 
-    /// The name of what's behind it, where it stands for the installation
-    /// called `of`.
-    pub fn behind(&self, of: &str, wide: bool) -> String {
-        behind::name(self.tint, of, wide)
+    /// The colour of the light round it, on a light card or a dark one.
+    pub fn shine(&self, on_light: bool) -> u32 {
+        behind::shine(self.tint, on_light)
     }
 
     /// The two shades behind it, from one corner to the other.
@@ -177,9 +177,6 @@ fn large(real: &Real, id: &str, size: u32) -> Option<Vec<u8>> {
 pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
     if path == SHADOW {
         return behind::shadow().ok_or_else(|| std::io::ErrorKind::InvalidData.into());
-    }
-    if let Some(rest) = path.strip_prefix("blocks/behind/") {
-        return behind::load(rest).ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }
     if let Some(rest) = path.strip_prefix("blocks/icon/") {
         let drawn = rest.split_once('/').and_then(|(size, name)| {

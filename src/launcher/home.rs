@@ -2,6 +2,7 @@
 //! numbers beside it, then the other worlds, and the installations.
 
 use super::grow::{Looks, Within};
+use super::stands::{self, Stand};
 use super::worlds::Spot;
 use super::{Launcher, Open, Page, Tab, column, page_room};
 use crate::blocks::{self, Block, block};
@@ -20,18 +21,17 @@ use skaera::widgets::{
     ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
-    AnyElement, Context, Div, ElementId, FontWeight, Img, ObjectFit, Role, SharedString, Stateful,
+    AnyElement, Context, Corner, Div, ElementId, FontWeight, Img, Role, SharedString, Stateful,
     Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
 };
-use std::time::Duration;
 
 pub(super) const WIDEST: f32 = 1040.;
 const CARD: f32 = 230.;
 const GAP: f32 = 16.;
 /// A card's picture on a phone.
 const SMALL: (f32, f32) = (104., 65.);
-/// The block beside an installation's name.
-const BLOCK: f32 = 58.;
+/// How tall an installation's card is.
+const TALL: f32 = 124.;
 /// Shorter than this, an installation's banner has no room for its name.
 const BANNER: f32 = 270.;
 /// Under the large picture: its name, its line and the button that plays it.
@@ -364,7 +364,7 @@ impl Launcher {
         self.hero_frame(
             id,
             spot.name().to_owned(),
-            (shown, place),
+            (shown, place, None),
             words,
             action,
             opens.then_some(page),
@@ -573,7 +573,8 @@ impl Launcher {
         let id = one.id.clone();
         let action = match self.getting.get(&id) {
             Some(progress) => div()
-                .w(px(180.))
+                // On a phone the block is beside it.
+                .w(px(if phone { 120. } else { 180. }))
                 .h(px(40.))
                 .flex()
                 .items_center()
@@ -598,7 +599,8 @@ impl Launcher {
             }
         };
         let own = Page::Installation(one.id.clone());
-        let shown = picture(one, true, CORNERS, blocks::LARGE);
+        let stand = Stand::large(phone);
+        let shown = stand.holds(block(&one.block), style);
         let place = match opens {
             true => self
                 .places
@@ -609,7 +611,7 @@ impl Launcher {
         self.hero_frame(
             if opens { "hero-last" } else { "hero-this" },
             one.name.clone(),
-            (shown, place),
+            (shown, place, Some(stand)),
             self.hero_line(one, opens),
             action,
             page,
@@ -621,13 +623,13 @@ impl Launcher {
     }
 
     /// A large picture, and the place it's in, on a card with a name, a line
-    /// and what plays it. All of it opens `page`.
+    /// and what plays it: over them, or a block that stands behind them. All of it opens `page`.
     #[allow(clippy::too_many_arguments)]
     fn hero_frame(
         &self,
         id: &'static str,
         name: String,
-        (shown, place): (Div, PictureSpot),
+        (shown, place, stand): (Div, PictureSpot, Option<Stand>),
         line: AnyElement,
         action: AnyElement,
         page: Option<Page>,
@@ -637,14 +639,23 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> AnyElement {
         let level = if page.is_some() { 2 } else { 1 };
-        let shown = div().relative().size_full().child(shown);
         let card = PictureCard::new(id, name)
             .large()
             .heading(level)
-            .picture(place.holds(shown), Self::picture_tall(window, phone))
             .line(line)
             .end(action)
             .focus_ring(&self.ring);
+        let card = match stand {
+            Some(stand) => {
+                let tall = Self::hero_tall(window, phone);
+                card.picture_behind(shown, tall, stand.clear)
+                    .grows_from(&place)
+            }
+            None => {
+                let shown = div().relative().size_full().child(shown);
+                card.picture(place.holds(shown), Self::picture_tall(window, phone))
+            }
+        };
         let card = match page {
             Some(page) => {
                 let open = Self::act(cx, move |launcher, window, _| {
@@ -655,7 +666,12 @@ impl Launcher {
             }
             None => card,
         };
-        card.build(style, cx).into_any_element()
+        let card = card.build(style, cx);
+        // A page grows out of the whole of an installation's.
+        match stand {
+            Some(_) => place.holds(card).into_any_element(),
+            None => card.into_any_element(),
+        }
     }
 
     fn bar(id: &'static str, fraction: f32, style: &Style) -> Div {
@@ -667,7 +683,47 @@ impl Launcher {
             .build(style)
     }
 
-    /// An installation, with its block beside its name.
+    /// What's on the card of `one`, but for its block: as it is there, for a
+    /// game's window to grow out of.
+    pub(super) fn words_on(
+        &self,
+        one: &Installation,
+        large: bool,
+        first: bool,
+        style: &Style,
+    ) -> [(Corner, Div); 2] {
+        let (named, lined, edge) = match large {
+            true => (text::TITLE_1, text::BODY, space::XL),
+            false => (text::TITLE_4, text::SECONDARY, space::L),
+        };
+        let line = match large {
+            true => self.hero_line(one, first),
+            false => div().child(one.version.clone()).into_any_element(),
+        };
+        let button = (!self.getting.contains_key(&one.id)).then(|| match large {
+            true => self.hero_play("was-large", one, style).build(style),
+            false => Button::new("was-small")
+                .size(ButtonSize::Medium)
+                .label("Launch")
+                .build(&PictureCard::inside(style)),
+        });
+        let name = div()
+            .text_size(named.px())
+            .line_height(named.line_px())
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(one.name.clone());
+        let line = small(style)
+            .text_size(lined.px())
+            .line_height(lined.line_px())
+            .child(line);
+        let held = || div().absolute().inset_0().p(px(edge)).flex().items_start();
+        [
+            (Corner::TopLeft, held().child(div().child(name).child(line))),
+            (Corner::BottomLeft, held().items_end().children(button)),
+        ]
+    }
+
+    /// An installation, with its block running out of its card.
     fn banner(
         &self,
         one: &Installation,
@@ -716,8 +772,8 @@ impl Launcher {
         });
         let page = Page::Installation(one.id.clone());
         let looks = Looks {
-            size: BLOCK,
-            corners: CORNERS,
+            size: 0.,
+            corners: radius::SURFACE,
             wide: false,
             within: Within::Banner,
         };
@@ -725,10 +781,12 @@ impl Launcher {
         let open = Self::act(cx, move |launcher, window, _| {
             launcher.go(page.clone(), window);
         });
-        let shown = small_picture(&one.block, CORNERS);
+        let stand = Stand::SMALL;
+        let shown = stand.holds(block(&one.block), style);
         let card = PictureCard::new(format!("open-{}", one.id), one.name.clone())
             .description("Open its page")
-            .picture_beside(place.holds(shown), (BLOCK, BLOCK))
+            .picture_behind(shown, TALL, stand.clear)
+            .grows_from(&place)
             .line(line)
             .focus_ring(&self.ring)
             .on_click(move |_, window, cx| open(window, cx));
@@ -738,7 +796,7 @@ impl Launcher {
         };
         div()
             .w(px(width))
-            .child(card.build(style, cx))
+            .child(place.holds(card.build(style, cx)))
             .into_any_element()
     }
 
@@ -823,41 +881,10 @@ pub(super) fn small(style: &Style) -> Div {
         .text_color(style.muted)
 }
 
-/// The block of `one`, with sparks and petals around it, filling what it's in.
-pub(super) fn picture(one: &Installation, wide: bool, corners: f32, size: u32) -> Div {
-    behind(one, wide, corners).children(in_front(one, size))
-}
-
-/// The block in it.
-pub(super) fn in_front(one: &Installation, size: u32) -> Option<Img> {
-    shown(block(&one.block), size)
-}
-
-/// What's behind that.
-pub(super) fn behind(one: &Installation, wide: bool, corners: f32) -> Div {
-    let block = block(&one.block);
-    let behind = img(block.behind(&one.id, wide))
-        .absolute()
-        .inset_0()
-        .size_full()
-        .rounded(px(corners))
-        .object_fit(ObjectFit::Cover);
-    // nothing-custom: block, a picture of a block on its colour.
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(corners))
-        .bg(rgb(block.shades()[1]))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(behind)
-}
-
 /// The block called `id` on its own colour, where there's little room.
 pub(super) fn small_picture(id: &str, corners: f32) -> Div {
     let block = block(id);
-    let shown = shown(block, blocks::SMALL).map(on_small);
+    let shown = stands::shown(block, blocks::SMALL).map(on_small);
     on_colour(block, corners).children(shown)
 }
 
@@ -885,26 +912,6 @@ pub(super) fn on_colour(block: &Block, corners: f32) -> Div {
         .items_center()
         .justify_center()
         .child(img(blocks::SHADOW).absolute().inset_0().size_full())
-}
-
-fn shown(block: &'static Block, size: u32) -> Option<Img> {
-    let picture = img(block.picture(size)?);
-    let shown = picture.size_full().object_fit(ObjectFit::Contain);
-    // A large one takes a moment to draw: a smaller one is there till then, the
-    // smallest as it's on the first page.
-    let smaller = match size {
-        blocks::SMALL => return Some(shown),
-        blocks::CARD => blocks::SMALL,
-        blocks::LARGE => blocks::CARD,
-        _ => blocks::LARGE,
-    };
-    let till = move || {
-        div()
-            .size_full()
-            .children(self::shown(block, smaller))
-            .into_any_element()
-    };
-    Some(shown.with_loading(till).loading_after(Duration::ZERO))
 }
 
 fn moment(seconds: u64) -> Timestamp {

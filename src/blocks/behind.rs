@@ -1,50 +1,18 @@
-//! What's behind an installation's block: the block's own colour, deep behind a
-//! light one and light behind a dark one. A large one has sparks and petals
-//! around it, scattered otherwise for each installation.
+//! What's round an installation's block: a soft light of its own colour, or where it's
+//! small, a square of that, deep behind a light one and light behind a dark one.
 
 use image::{ImageFormat, Rgba, RgbaImage};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
 
-/// How large it's drawn: on a card, and where it's as wide as the page.
-const CARD: (u32, u32) = (640, 360);
-const WIDE: (u32, u32) = (1560, 480);
-/// The side of the smallest square.
-const DOT: u32 = 9;
-/// How far from the middle the block reaches, of the height.
-const BLOCK: f32 = 0.45;
-/// Where words start on a wide one, of the height.
-const WORDS: f32 = 0.6;
-
-/// What a spark or petal is made of, in dots across and down.
-const SHAPES: [&[(u32, u32)]; 6] = [
-    &[(0, 0)],
-    &[(0, 0)],
-    &[(0, 0)],
-    &[(0, 0), (1, 0), (0, 1), (1, 1)],
-    &[(0, 0), (1, 0), (1, 1)],
-    &[(1, 0), (0, 1), (1, 1), (2, 1), (1, 2)],
-];
-
-/// Its name among the app's assets, behind a block of this `tint` that stands
-/// for the installation called `of`.
-pub fn name(tint: u32, of: &str, wide: bool) -> String {
-    let mut hasher = DefaultHasher::new();
-    of.hash(&mut hasher);
-    let size = if wide { "wide" } else { "card" };
-    format!("blocks/behind/{size}/{tint:06x}/{:016x}", hasher.finish())
-}
-
-/// The picture with the rest of that name.
-pub fn load(rest: &str) -> Option<Vec<u8>> {
-    let (size, rest) = rest.split_once('/')?;
-    let (tint, seed) = rest.split_once('/')?;
-    let size = if size == "wide" { WIDE } else { CARD };
-    let tint = u32::from_str_radix(tint, 16).ok()?;
-    let picture = draw(tint, u64::from_str_radix(seed, 16).ok()?, size);
-    let mut bytes = Cursor::new(Vec::new());
-    picture.write_to(&mut bytes, ImageFormat::Png).ok()?;
-    Some(bytes.into_inner())
+/// The colour of the light round a block of this `tint`, on a `light` card or a
+/// dark one.
+pub fn shine(tint: u32, light: bool) -> u32 {
+    let [bright, strong, hue] = seen(tint);
+    // A dark colour is dirt on a light card, and nothing on a dark one.
+    match light {
+        true => colour(0.8, (strong * 1.4).min(0.16), hue),
+        false => colour(bright.max(0.5), strong, hue),
+    }
 }
 
 /// The two shades a block of this `tint` stands on, which go into each other.
@@ -71,82 +39,6 @@ pub fn shades(tint: u32) -> [u32; 2] {
 /// Whether a block of this `tint` is so light that it stands on a deep colour.
 fn is_deep(tint: u32) -> bool {
     seen(tint)[0] > 0.63
-}
-
-fn draw(tint: u32, seed: u64, (wide, tall): (u32, u32)) -> RgbaImage {
-    let [middle, edge] = shades(tint);
-    let (w, h) = (wide as f32, tall as f32);
-    let mut picture = RgbaImage::from_fn(wide, tall, |x, y| {
-        let across = (x as f32 - w / 2.) / (w * 0.62).max(h);
-        let far = across.hypot((y as f32 - h / 2.) / h) / 0.8;
-        mix(middle, edge, far.min(1.))
-    });
-
-    let [_, strong, hue] = seen(middle);
-    let strong = strong.max(0.06);
-    let colours = match is_deep(tint) {
-        true => [
-            0xffffff,
-            colour(0.86, strong, hue),
-            colour(0.72, strong, hue + 0.4),
-        ],
-        false => [
-            0xffffff,
-            colour(0.97, strong * 0.4, hue),
-            colour(0.74, strong * 1.5, hue),
-        ],
-    };
-    let mut random = Random(seed);
-    let (columns, rows) = (wide / DOT, tall / DOT);
-    let mut placed: Vec<(f32, f32)> = Vec::new();
-    for _ in 0..columns * rows / 9 {
-        let (x, y) = (random.below(columns), random.below(rows));
-        let shape = SHAPES[random.below(SHAPES.len() as u32) as usize];
-        let colour = colours[random.below(colours.len() as u32) as usize];
-        let (at, down) = ((x * DOT) as f32, (y * DOT) as f32);
-        let behind =
-            (at + 13. - w / 2.).abs() < h * BLOCK && (down + 13. - h / 2.).abs() < h * BLOCK;
-        let near = |(a, b): &(f32, f32)| (a - at).hypot(b - down) < DOT as f32 * 5.;
-        // On a wide one there are fewer further out, and none under the words.
-        let far = (at - w / 2.).abs() / w * 2.;
-        let thin =
-            wide == WIDE.0 && (down > h * WORDS || random.below(100) as f32 > 85. * (1. - far));
-        if behind || thin || placed.iter().any(near) {
-            continue;
-        }
-        placed.push((at, down));
-        for (a, b) in shape {
-            for place in 0..DOT * DOT {
-                let x = (x + a) * DOT + place % DOT;
-                let y = (y + b) * DOT + place / DOT;
-                if let Some(pixel) = picture.get_pixel_mut_checked(x, y) {
-                    *pixel = mix(colour, colour, 0.);
-                }
-            }
-        }
-    }
-    picture
-}
-
-fn mix(from: u32, to: u32, part: f32) -> Rgba<u8> {
-    let ([_, a, b, c], [_, x, y, z]) = (from.to_be_bytes(), to.to_be_bytes());
-    let between = |from: u8, to: u8| {
-        (f32::from(from) + (f32::from(to) - f32::from(from)) * part).round() as u8
-    };
-    Rgba([between(a, x), between(b, y), between(c, z), 255])
-}
-
-/// Numbers that are the same each time from the same start: splitmix64.
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, most: u32) -> u32 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut now = self.0;
-        now = (now ^ (now >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        now = (now ^ (now >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        ((now ^ (now >> 31)) % u64::from(most)) as u32
-    }
 }
 
 /// The colour as light as `whole`, the mean of a block's dots, and otherwise
@@ -231,13 +123,12 @@ mod tests {
     use std::f32::consts::TAU;
 
     #[test]
-    fn each_installation_has_its_own() {
-        let one = name(0x5a94c4, "one", false);
-        assert_eq!(one, name(0x5a94c4, "one", false));
-        let two = name(0x5a94c4, "two", false);
-        let load = |name: &str| load(name.strip_prefix("blocks/behind/").unwrap()).unwrap();
-        assert_eq!(load(&one), load(&one));
-        assert_ne!(load(&one), load(&two));
+    fn its_light_is_light() {
+        let of = |tint, light| seen(shine(tint, light))[0];
+        for tint in [0x100c1c, 0x4a7a2c, 0xe8b4cc, 0x7e7e7e] {
+            assert!(of(tint, true) > 0.75, "{tint:06x}");
+            assert!(of(tint, false) > 0.45, "{tint:06x}");
+        }
     }
 
     #[test]
@@ -270,28 +161,5 @@ mod tests {
         let [first, _] = shades(0xe8b4cc).map(|shade| shade.to_be_bytes());
         assert!(first[1] > first[3] && first[3] > first[2], "{first:?}");
         assert!(seen(shades(0xe8b4cc)[0])[0] < 0.6);
-    }
-
-    #[test]
-    fn sparks_keep_clear_of_the_block() {
-        for seed in 0..20 {
-            let glow = draw(0x5a94c4, seed, CARD);
-            // Its middle has no white in it, and there's some around it.
-            let white = |from: u32, to: u32| {
-                (from..to).any(|x| (60..300).any(|y| glow.get_pixel(x, y).0 == [255; 4]))
-            };
-            assert!(!white(190, 450));
-            assert!(white(0, 160) || white(480, 640));
-        }
-    }
-
-    #[test]
-    fn words_have_none_under_them() {
-        for seed in 0..20 {
-            let glow = draw(0x5a94c4, seed, WIDE);
-            let white = |y| (0..WIDE.0).any(|x| glow.get_pixel(x, y).0 == [255; 4]);
-            assert!(!(330..WIDE.1).any(white));
-            assert!((0..280).any(white));
-        }
     }
 }

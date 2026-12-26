@@ -3,10 +3,10 @@
 //! bar comes down to close it, which goes back to the launcher.
 
 use super::grow::Origin;
-use super::home::picture;
+use super::stands::{in_middle, lit};
 use super::worlds::full_picture;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
-use crate::blocks;
+use crate::blocks::{self, Block, block};
 use crate::holds::Change;
 use crate::work::{Ask, News};
 use frogspawn_core::fetch::Progress;
@@ -22,9 +22,9 @@ use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{size, space};
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
 use skaera::{
-    AnyElement, Bounds, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, KeyDownEvent,
+    AnyElement, Bounds, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla, KeyDownEvent,
     KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta,
-    Window, black, canvas, div, prelude::*, px, white,
+    Window, black, canvas, div, prelude::*, px, rgb, white,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -149,6 +149,25 @@ impl Game {
             Some(_) => "Nearly there",
         }
     }
+}
+
+/// Behind an installation's block while its game opens.
+const GROUND: u32 = 0x0f0f0f;
+
+/// A block so much of the way from its place on a card to the middle of the
+/// window.
+fn block_on_way(
+    block: &'static Block,
+    (size, style): (u32, &Style),
+    (from, to): (Bounds<Pixels>, Bounds<Pixels>),
+    part: f32,
+) -> Div {
+    let between = |from: Pixels, to: Pixels| from + (to - from) * part;
+    let there = lit(block, size, style)
+        .left(between(from.left(), to.left()))
+        .top(between(from.top(), to.top()))
+        .size(between(from.size.width, to.size.width));
+    div().absolute().inset_0().overflow_hidden().child(there)
 }
 
 impl Launcher {
@@ -607,7 +626,7 @@ impl Launcher {
         let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
         let left = from
             .filter(|_| left > 0.)
-            .and_then(|origin| Some(self.origin_looks(origin, corners)?.opacity(left)));
+            .and_then(|origin| Some(self.origin_looks(origin, corners, style)?.opacity(left)));
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
             let playing = self.playing(game, shown, corners, window, cx);
@@ -624,11 +643,34 @@ impl Launcher {
                 Place::World(folder) => Some(Page::World(id, folder)),
                 Place::Server(address) => Some(Page::Server(id, address)),
             };
+            let spot = page.is_some();
             let behind = match page.and_then(|page| self.spot(&page)) {
-                Some((_, spot)) => full_picture(&spot, corners),
-                None => picture(one, true, corners, size),
+                Some((_, spot)) => div().child(full_picture(&spot, corners)),
+                None => {
+                    let room = self.room().map_or(room, |room| room.size);
+                    let from = from.and_then(|origin| Some(origin.stand()?.at(game.was?.size)));
+                    let from = from.unwrap_or_else(|| in_middle(room));
+                    // As lit as its card is.
+                    let light = game.origin.as_ref().map(Self::origin_light);
+                    let lit = light.map_or(style.inset, |light| style.inset.blend(light));
+                    // nothing-custom: block, what's behind it as it fills the window.
+                    block_on_way(
+                        block(&one.block),
+                        (size, style),
+                        (from, in_middle(room)),
+                        eased,
+                    )
+                    .rounded(px(corners))
+                    .bg(lit.blend(Hsla::from(rgb(GROUND)).opacity(eased)))
+                }
             };
-            self.starting(game, behind, corners, come, style, cx)
+            let shade = div().absolute().inset_0().opacity(match spot {
+                true => 1.,
+                false => eased,
+            });
+            let shade = shade.child(picture_shade(corners, 0.35, 0.62));
+            let behind = div().absolute().inset_0().child(behind).child(shade);
+            self.starting(game, behind, come, style, cx)
         });
         let bar = (down > 0.).then(|| {
             // As it was until it's gone.
@@ -725,7 +767,6 @@ impl Launcher {
         &self,
         game: &Game,
         behind: Div,
-        corners: f32,
         come: f32,
         style: &Style,
         cx: &Context<Self>,
@@ -761,7 +802,6 @@ impl Launcher {
             .absolute()
             .inset_0()
             .child(behind)
-            .child(picture_shade(corners, 0.35, 0.62))
             .child(
                 div()
                     .absolute()

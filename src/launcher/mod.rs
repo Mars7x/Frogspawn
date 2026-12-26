@@ -18,6 +18,7 @@ pub mod settings;
 mod share;
 mod signin;
 mod skins;
+mod stands;
 #[cfg(test)]
 mod tests;
 mod trouble;
@@ -1325,8 +1326,8 @@ impl Render for Launcher {
         let phone = room < 550.;
         let grows = leaving.as_ref().and_then(|left| {
             let shown = self.pages.last();
-            let opened = shown.and_then(|page| self.grows(left.as_ref(), page, phone));
-            opened.or_else(|| self.grows(shown, left.as_ref()?, phone))
+            let opened = shown.and_then(|page| self.grows(left.as_ref(), page, phone, &style));
+            opened.or_else(|| self.grows(shown, left.as_ref()?, phone, &style))
         });
         let leaving = leaving.map(|page| {
             let page = self.page_of(page.as_ref(), room, &style, window, cx);

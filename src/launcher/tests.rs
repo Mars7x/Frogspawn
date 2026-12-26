@@ -271,9 +271,10 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
         "its page"
     );
     // It grows out of its picture, which one that's gone has none of.
-    assert!(tried.has(|launcher| launcher.grows(None, &page, false).is_some()));
+    let style = tried.window.update(|_, cx| cx.global::<Style>().clone());
+    assert!(tried.has(|launcher| launcher.grows(None, &page, false, &style).is_some()));
     let gone = Page::World(id.clone(), "Gone".into());
-    assert!(tried.has(|launcher| launcher.grows(None, &gone, false).is_none()));
+    assert!(tried.has(|launcher| launcher.grows(None, &gone, false, &style).is_none()));
     assert!(tried.offers("Play"), "from its page");
     tried.press("escape");
     assert!(tried.has(|launcher| launcher.pages.is_empty()));
