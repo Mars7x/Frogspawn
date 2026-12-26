@@ -71,6 +71,8 @@ the Flatpak portal:
 - It has the graphics card and the internet.
 - It has no display but the connection it's given to our own, so it can't see other
   windows, read the clipboard or listen to the keyboard. There is no X11.
+- It's given what's on the clipboard as Ctrl+V or Shift+Insert is pressed. What it copies
+  only leaves it just after a key that copies or a click.
 - `frogspawn-box` uses Landlock to keep it from sockets that have no file, such as
   X11's.
 

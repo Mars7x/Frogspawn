@@ -487,14 +487,11 @@ pub fn send(
     let all = mods::identify(fetcher, store, one)?;
     let sums: Vec<String> = all.iter().map(|added| added.sha1.clone()).collect();
     let known = modrinth::known(fetcher, &sums)?;
-    save(
-        store,
-        one,
-        &all,
-        &known,
-        worlds,
-        &mut std::fs::File::create(to)?,
-    )
+    let mut file = std::fs::File::create(to)?;
+    save(store, one, &all, &known, worlds, &mut file).inspect_err(|_| {
+        // Half a pack is no use to anyone.
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 fn save(
@@ -527,7 +524,7 @@ fn save(
                 "downloads": [file.url],
                 "fileSize": file.size,
             })),
-            None => own.push(path),
+            None => own.push((path, mods::folder(store, one, added.sort).join(&added.file))),
         }
     }
     let mut needs = HashMap::from([("minecraft".to_owned(), one.version.clone())]);
@@ -557,9 +554,9 @@ fn save(
         begin(&mut zip, MARK)?;
         zip.write_all(serde_json::json!({ "id": id }).to_string().as_bytes())?;
     }
-    for path in own {
+    for (path, here) in own {
         begin(&mut zip, &format!("overrides/{path}"))?;
-        std::io::copy(&mut guard::open(&game, &game.join(path))?, &mut zip)?;
+        std::io::copy(&mut guard::open(&game, &here)?, &mut zip)?;
     }
     for path in settings(&game) {
         begin(&mut zip, &format!("overrides/{path}"))?;
@@ -793,6 +790,27 @@ mod tests {
     }
 
     /// A game can leave links in its folder for a pack to be put through.
+    #[test]
+    fn an_old_version_sends_its_texture_packs() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "Old", "hill", "1.5.2").unwrap();
+        let place = mods::folder(&store, &one, Sort::Textures);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join("Own.zip"), "own").unwrap();
+        std::fs::write(
+            one.game_folder(&store).join("options.txt"),
+            "skin:Own.zip\n",
+        )
+        .unwrap();
+        let path = folder.path().join("Old.mrpack");
+        let all = mods::list(&store, &one);
+        let mut to = std::fs::File::create(&path).unwrap();
+        save(&store, &one, &all, &HashMap::new(), false, &mut to).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        assert!(zip.by_name("overrides/resourcepacks/Own.zip").is_ok());
+    }
+
     #[test]
     fn a_pack_goes_through_no_links() {
         let folder = tempfile::tempdir().unwrap();

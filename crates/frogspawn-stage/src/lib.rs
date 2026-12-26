@@ -42,6 +42,9 @@ pub enum Input {
     Scroll(f64, f64),
     /// This picture is on screen.
     Drawn(u64),
+    /// What to paste, just before the key that does: the game can't read the
+    /// clipboard on its own.
+    Paste(String),
     /// The game's own window is asked to close.
     Close,
 }
@@ -56,6 +59,8 @@ pub enum Event {
         hidden: bool,
         locked: bool,
     },
+    /// What it copied.
+    Copied(String),
     /// Whether it wants the whole screen.
     Fill(bool),
     /// Whether it has stopped answering, for a good while.

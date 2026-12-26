@@ -64,6 +64,26 @@ void glfwDestroyWindow(void *window)
     REAL(void (*)(void *), "glfwDestroyWindow")(window);
 }
 
+/* Under X11 a key held with Ctrl or Alt types nothing. Here GLFW says what it
+   would have typed and that they're held, and the game only looks at the
+   first: Ctrl+A would write an "a". */
+typedef void (*letter_callback)(void *, unsigned int, int);
+static letter_callback typed;
+
+static void letter(void *window, unsigned int letter, int held)
+{
+    enum { CONTROL = 2, ALT = 4 };
+    if (typed && !(held & (CONTROL | ALT))) typed(window, letter, held);
+}
+
+letter_callback glfwSetCharModsCallback(void *window, letter_callback callback)
+{
+    letter_callback before = typed;
+    typed = callback;
+    REAL(letter_callback (*)(void *, letter_callback), "glfwSetCharModsCallback")(window, callback ? letter : NULL);
+    return before;
+}
+
 /* No title bar of its own: GLFW_WAYLAND_LIBDECOR, GLFW_WAYLAND_DISABLE_LIBDECOR. */
 int glfwInit(void)
 {

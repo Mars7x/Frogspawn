@@ -45,6 +45,9 @@ pub struct From {
     pub version: String,
     /// What its maker calls that version.
     pub number: String,
+    /// "release", "beta" or "alpha", or nothing where it wasn't kept yet.
+    #[serde(default)]
+    pub kind: String,
     pub published: String,
     /// What that version is for.
     pub games: Vec<String>,
@@ -162,6 +165,10 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
             };
             let ends = if sort == Sort::Mod { ".jar" } else { ".zip" };
             if !found.is_file() || !file.to_ascii_lowercase().ends_with(ends) {
+                continue;
+            }
+            // Put there again by hand while it's off: only one can be told of.
+            if sort == Sort::Mod && !on && place.join(&file).exists() {
                 continue;
             }
             // As they were turned off once.
@@ -396,6 +403,7 @@ fn from(release: &Release, icon: Option<String>) -> From {
         project: release.project_id.clone(),
         version: release.id.clone(),
         number: release.version_number.clone(),
+        kind: release.version_type.clone(),
         published: release.date_published.clone(),
         games: release.game_versions.clone(),
         loaders: release.loaders.clone(),
@@ -596,13 +604,14 @@ fn newest(
             .iter()
             .filter(|one| one.sort == sort && one.from.is_some());
         let these: Vec<&Added> = these.collect();
-        let sums: Vec<String> = these.iter().map(|one| one.sha1.clone()).collect();
         let loaders: &[&str] = match sort {
             Sort::Mod => loader.map_or(&[], |loader| loader.kind.runs()),
             Sort::Textures => &["minecraft"],
             Sort::Shaders | Sort::Pack => &["iris", "optifine", "canvas", "vanilla"],
         };
-        let newest = modrinth::newest(fetcher, &sums, game, loaders)?;
+        let ask =
+            |sums: &[String], kinds: &[&str]| modrinth::newest(fetcher, sums, game, loaders, kinds);
+        let newest = finished(&these, ask)?;
         for there in these {
             let Some(release) = newest.get(&there.sha1) else {
                 continue;
@@ -616,6 +625,29 @@ fn newest(
             }
             found.push((there.file.clone(), next));
         }
+    }
+    Ok(found)
+}
+
+/// The newest of `these`, by their sums: a finished version, or else a beta,
+/// or else an alpha. One that's a beta itself is followed by betas.
+fn finished(
+    these: &[&Added],
+    ask: impl Fn(&[String], &[&str]) -> Result<HashMap<String, Release>>,
+) -> Result<HashMap<String, Release>> {
+    const KINDS: [&str; 3] = ["release", "beta", "alpha"];
+    let mut found: HashMap<String, Release> = HashMap::new();
+    for least in 0..KINDS.len() {
+        let follows = |there: &Added| {
+            let kind = there.from.as_ref().map_or("", |from| &*from.kind);
+            KINDS.iter().position(|one| *one == kind).unwrap_or(0)
+        };
+        let sums = these
+            .iter()
+            .filter(|there| follows(there) >= least || !found.contains_key(&there.sha1))
+            .map(|there| there.sha1.clone());
+        let sums: Vec<String> = sums.collect();
+        found.extend(ask(&sums, &KINDS[..=least])?);
     }
     Ok(found)
 }
@@ -1010,6 +1042,17 @@ fn move_all(
     Ok(())
 }
 
+/// Makes room at `to` in the game's folder: what's there goes to the trash.
+/// It's the same mod, turned off, with another put there by hand since.
+fn make_room(store: &Store, game: &Path, to: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(to).is_err() {
+        return Ok(());
+    }
+    let place = store.trash_place()?;
+    let name = to.file_name().unwrap_or_default();
+    guard::shift((game, to), (&place, &place.join(name)))
+}
+
 /// Has the game use those that are on, once they're where they belong. What
 /// can't be written leaves the game as it was, and isn't worth undoing it all.
 fn choose_or_say(store: &Store, one: &Installation, all: &[Added]) {
@@ -1035,6 +1078,7 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
             Some(then) => {
                 let then = then.path(store, &last);
                 if then != path {
+                    make_room(store, &game, &then)?;
                     guard::shift((&game, &path), (&game, &then))?;
                 }
             }
@@ -1089,6 +1133,7 @@ pub fn turn(store: &Store, one: &Installation, sort: Sort, file: &str, on: bool)
         let (from, to) = (was.path(store, one), added.path(store, one));
         if from != to {
             let game = one.game_folder(store);
+            make_room(store, &game, &to)?;
             guard::shift((&game, &from), (&game, &to))?;
         }
     }
@@ -1214,7 +1259,12 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
     let to = folder(store, one, sort).join(&name);
     let game = one.game_folder(store);
     let place = guard::to_be(&game, &to)?;
-    if std::fs::symlink_metadata(&place).is_ok() {
+    // Or there, and off.
+    let there = list(store, one);
+    let there = there
+        .iter()
+        .any(|one| (one.sort, &one.file) == (sort, &name));
+    if there || std::fs::symlink_metadata(&place).is_ok() {
         return Err(Error::Here);
     }
     guard::put(&game, &to, &mut std::fs::File::open(file)?)?;
@@ -1242,6 +1292,7 @@ mod tests {
                 project: name.to_owned(),
                 version: version.to_owned(),
                 number: version.to_owned(),
+                kind: "release".to_owned(),
                 published: version.to_owned(),
                 games: Vec::new(),
                 loaders: Vec::new(),
@@ -1283,6 +1334,71 @@ mod tests {
         // An older one isn't an update.
         let found = held_back(&all, vec![next(&sodium, "0", &[])]);
         assert_eq!(found, Updates::default());
+    }
+
+    #[test]
+    fn updates_are_finished_versions_first() {
+        let kinds = |kinds: [&str; 4]| {
+            let all = kinds.iter().enumerate().map(|(at, kind)| {
+                let mut one = added("mod", "1", &[]);
+                one.sha1 = at.to_string();
+                one.from.as_mut().unwrap().kind = (*kind).to_owned();
+                one
+            });
+            all.collect::<Vec<Added>>()
+        };
+        // The first two have a finished version, the third only a beta.
+        let all = kinds(["release", "beta", "", "release"]);
+        let ask = |sums: &[String], kinds: &[&str]| {
+            let has = |sum: &String| match (sum.as_str(), kinds.len()) {
+                ("3", _) | ("2", 1) => None,
+                (sum, 1) => Some((sum.to_owned(), "release")),
+                (sum, _) => Some((sum.to_owned(), "beta")),
+            };
+            let found = sums.iter().filter_map(has).map(|(sum, kind)| {
+                let release = serde_json::json!({
+                    "id": "1", "project_id": "mod", "version_type": kind, "files": [],
+                });
+                (sum, serde_json::from_value(release).unwrap())
+            });
+            Ok(found.collect())
+        };
+        let these: Vec<&Added> = all.iter().collect();
+        let found = finished(&these, ask).unwrap();
+        let kind = |sum: &str| {
+            found
+                .get(sum)
+                .map(|one: &Release| one.version_type.as_str())
+        };
+        assert_eq!(kind("0"), Some("release"));
+        assert_eq!(kind("1"), Some("beta"));
+        assert_eq!(kind("2"), Some("beta"));
+        assert_eq!(kind("3"), None);
+    }
+
+    #[test]
+    fn a_mod_there_twice_loses_neither() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "Twice", "hill", "1.20.1").unwrap();
+        let there = added("sodium", "1", &[]);
+        put(&store, &one, std::slice::from_ref(&there));
+        let off = Added {
+            on: false,
+            ..there.clone()
+        };
+        write(&off.path(&store, &one), b"older").unwrap();
+        assert_eq!(list(&store, &one).len(), 1);
+        turn(&store, &one, Sort::Mod, &there.file, false).unwrap();
+        assert_eq!(list(&store, &one).len(), 1);
+        assert_eq!(std::fs::read(off.path(&store, &one)).unwrap(), b"abc");
+        let trash = folder.path().join("trash");
+        let kept = std::fs::read_dir(trash).unwrap().flatten();
+        let kept = kept.flat_map(|place| std::fs::read_dir(place.path()).unwrap().flatten());
+        let kept: Vec<_> = kept
+            .map(|file| std::fs::read(file.path()).unwrap())
+            .collect();
+        assert_eq!(kept, [b"older"]);
     }
 
     fn put(store: &Store, one: &Installation, all: &[Added]) {

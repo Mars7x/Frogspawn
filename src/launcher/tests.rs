@@ -1100,6 +1100,7 @@ fn a_mods_bar_ends_before_it_says_added(cx: &mut TestAppContext) {
             project: "menu".into(),
             version: String::new(),
             number: String::new(),
+            kind: String::new(),
             published: String::new(),
             games: Vec::new(),
             loaders: Vec::new(),

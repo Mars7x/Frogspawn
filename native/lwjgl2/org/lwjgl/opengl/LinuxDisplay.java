@@ -37,6 +37,9 @@ final class LinuxDisplay implements DisplayImplementation {
     static native long nSize(long window);
     /** Draws the picture as large as the window has room for. Returns its size, as nSize does, or 0. */
     static native long nFit(long window);
+    /** What's on the clipboard, or null, and what's to be on it. */
+    static native String nPasted();
+    static native void nCopied(String text);
     /** Fills with what happened since the last time, four numbers each. Returns how many. */
     static native int nPoll(long[] into);
 
@@ -71,6 +74,10 @@ final class LinuxDisplay implements DisplayImplementation {
     /** Where the pointer is, how far it went since it was asked, and the rest of a step. */
     private int x, y, wentX, wentY, wheel;
     private double lastX, lastY, restX, restY, restWheel;
+    /** How far it went, or that it's elsewhere, not told yet, and when. */
+    private int toldX, toldY;
+    private boolean moves;
+    private long movedAt;
     private boolean grabbed, known;
 
     /** A key that's waiting for the letter it types, so that both arrive as one. */
@@ -93,6 +100,17 @@ final class LinuxDisplay implements DisplayImplementation {
         Dimension room = Windows.room();
         if (window == 0) window = nWindow(room.width, room.height, title);
         if (window == 0) throw new LWJGLException("Could not create the window");
+        final Thread players = Thread.currentThread();
+        Windows.board = new Windows.Board() {
+            // GLFW takes these only from the thread its window is on.
+            public String pasted() {
+                return Thread.currentThread() == players ? nPasted() : null;
+            }
+
+            public void copied(String text) {
+                if (Thread.currentThread() == players) nCopied(text);
+            }
+        };
         long size = nSize(window);
         sized((int) (size >> 32), (int) size);
         tell("current_mode", new DisplayMode(width, height, 32, 60));
@@ -264,6 +282,7 @@ final class LinuxDisplay implements DisplayImplementation {
             for (int i = 0; i < count; i++)
                 happened((int) happened[i * 4], happened[i * 4 + 1], happened[i * 4 + 2], happened[i * 4 + 3]);
         } while (count == happened.length / 4);
+        went();
         typed();
     }
 
@@ -451,15 +470,27 @@ final class LinuxDisplay implements DisplayImplementation {
         if (!grabbed) {
             x = Math.max(0, Math.min(width - 1, (int) toX));
             y = Math.max(0, Math.min(height - 1, height - 1 - (int) toY));
-            mouse(-1, 0, x, y, 0, now);
+            moves = true;
         } else if (right != 0 || up != 0) {
             wentX += right;
             wentY += up;
-            mouse(-1, 0, right, up, 0, now);
+            toldX += right;
+            toldY += up;
+            moves = true;
         }
+        movedAt = now;
+    }
+
+    /** All of its way at once: LWJGL has room for 200, and a mouse can tell of 8000 a second. */
+    private void went() {
+        if (!moves) return;
+        mouse(-1, 0, grabbed ? toldX : x, grabbed ? toldY : y, 0, movedAt);
+        moves = false;
+        toldX = toldY = 0;
     }
 
     private void clicked(int button, int state, int steps, long now) {
+        went();
         mouse(button, state, grabbed ? 0 : x, grabbed ? 0 : y, steps, now);
     }
 
@@ -493,6 +524,8 @@ final class LinuxDisplay implements DisplayImplementation {
         known = false;
         restX = restY = 0;
         wentX = wentY = 0;
+        toldX = toldY = 0;
+        moves = false;
         mice = new EventQueue(Mouse.EVENT_SIZE);
     }
 

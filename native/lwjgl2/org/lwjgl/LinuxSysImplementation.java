@@ -1,5 +1,8 @@
 package org.lwjgl;
 
+import java.awt.Toolkit;
+import java.awt.datatransfer.DataFlavor;
+
 /** What LWJGL asks of the system, without X11. */
 final class LinuxSysImplementation extends DefaultSysImplementation {
     public int getRequiredJNIVersion() {
@@ -23,6 +26,10 @@ final class LinuxSysImplementation extends DefaultSysImplementation {
     }
 
     public String getClipboard() {
-        return "";
+        try {
+            return (String) Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
+        } catch (Exception nothingThere) {
+            return "";
+        }
     }
 }

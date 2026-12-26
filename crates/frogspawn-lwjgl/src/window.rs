@@ -3,7 +3,7 @@
 //! LWJGL 2 did.
 
 use crate::java::{self, Env, Object};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::os::unix::ffi::OsStringExt;
 use std::sync::{Mutex, OnceLock};
@@ -58,6 +58,10 @@ const CURSOR_NORMAL: c_int = 0x34001;
 const CURSOR_HELD: c_int = 0x34003;
 
 extern "C" fn failed(code: c_int, why: *const c_char) {
+    // There's nothing to paste.
+    if code == 0x10009 {
+        return;
+    }
     let why = unsafe { CStr::from_ptr(why) }.to_string_lossy();
     eprintln!("GLFW {code}: {why}");
 }
@@ -71,7 +75,48 @@ extern "C" fn closed(_: Window) {
     happened(3, [0; 3]);
 }
 extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int) {
-    happened(4, [number.into(), action.into(), held.into()]);
+    // Which key each was as it was pressed, in case the layout changes.
+    static PRESSED: Mutex<BTreeMap<c_int, c_int>> = Mutex::new(BTreeMap::new());
+    let mut pressed = PRESSED.lock().unwrap_or_else(|broken| broken.into_inner());
+    let is = match action {
+        0 => pressed.remove(&number),
+        _ => pressed.get(&number).copied(),
+    };
+    let is = is.unwrap_or_else(|| {
+        let name =
+            unsafe { glfw!(c"glfwGetKeyName", fn(c_int, c_int) -> *const c_char)(-1, number) };
+        let name = match name.is_null() {
+            true => c"",
+            false => unsafe { CStr::from_ptr(name) },
+        };
+        let is = by_layout(number, &name.to_string_lossy());
+        if action != 0 {
+            pressed.insert(number, is);
+        }
+        is
+    });
+    happened(4, [is.into(), action.into(), held.into()]);
+}
+
+/// The key LWJGL 2 took `number` for, which types `name`: it went by the
+/// layout, so that A is where the A is. Others, the digits among them, are
+/// where they'd be on an American keyboard.
+fn by_layout(number: c_int, name: &str) -> c_int {
+    const ROWS: [(c_int, &str); 4] = [
+        (12, "-="),
+        (16, "qwertyuiop[]"),
+        (30, "asdfghjkl;'`"),
+        (43, "\\zxcvbnm,./"),
+    ];
+    // Those beside the letters type some of the same.
+    if !(12..=53).contains(&number) {
+        return number;
+    }
+    let place = |(first, row): (c_int, &str)| Some(first + row.find(name)? as c_int);
+    match name.len() {
+        1 => ROWS.into_iter().find_map(place).unwrap_or(number),
+        _ => number,
+    }
 }
 extern "C" fn letter(_: Window, letter: c_uint) {
     happened(5, [letter.into(), 0, 0]);
@@ -353,6 +398,34 @@ pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nFit(
     }
 }
 
+/// What's on the clipboard, or nothing.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nPasted(
+    env: Env,
+    _: Object,
+) -> Object {
+    unsafe {
+        let read = glfw!(c"glfwGetClipboardString", fn(Window) -> *const c_char);
+        java::text(env, read(std::ptr::null_mut()) as isize)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_lwjgl_opengl_LinuxDisplay_nCopied(
+    env: Env,
+    _: Object,
+    text: Object,
+) {
+    unsafe {
+        java::read(env, text, |text| {
+            glfw!(c"glfwSetClipboardString", fn(Window, *const c_char))(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+            )
+        });
+    }
+}
+
 /// Fills `into` with what happened since the last time, four numbers each.
 /// Returns how many.
 #[unsafe(no_mangle)]
@@ -432,4 +505,40 @@ pub unsafe extern "system" fn Java_org_lwjgl_BufferUtils_getBufferAddress(
     buffer: Object,
 ) -> i64 {
     unsafe { java::address(env, buffer) as i64 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::by_layout;
+
+    #[test]
+    fn letters_go_by_the_layout() {
+        // French: Q and A, W and Z, M and the comma change places.
+        assert_eq!(by_layout(16, "a"), 30);
+        assert_eq!(by_layout(30, "q"), 16);
+        assert_eq!(by_layout(17, "z"), 44);
+        assert_eq!(by_layout(39, "m"), 50);
+        assert_eq!(by_layout(50, ","), 51);
+        // German.
+        assert_eq!(by_layout(21, "z"), 44);
+        // Every key of an American one is itself.
+        let rows = [
+            (12, "-="),
+            (16, "qwertyuiop[]"),
+            (30, "asdfghjkl;'`"),
+            (43, "\\zxcvbnm,./"),
+        ];
+        for (first, row) in rows {
+            for (at, name) in (first..).zip(row.chars()) {
+                assert_eq!(by_layout(at, &name.to_string()), at);
+            }
+        }
+        // Accents, other alphabets, digits, and those beside the letters.
+        assert_eq!(by_layout(40, "é"), 40);
+        assert_eq!(by_layout(30, "ф"), 30);
+        assert_eq!(by_layout(3, "é"), 3);
+        assert_eq!(by_layout(83, "."), 83);
+        assert_eq!(by_layout(57, ""), 57);
+        assert_eq!(by_layout(28, ""), 28);
+    }
 }

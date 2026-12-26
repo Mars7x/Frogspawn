@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 async-channel.workspace = true
 log.workspace = true
-rustix = { version = "1", features = ["event", "fs", "net"] }
+rustix = { version = "1", features = ["event", "fs", "net", "pipe"] }
 # Its limit on what waits for a game that's busy can be set.
 wayland-server = { version = "0.31", features = ["libwayland_1_23"] }
 wayland-client = "0.31"

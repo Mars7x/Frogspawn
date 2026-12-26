@@ -63,6 +63,9 @@ const MOVES: usize = 4000;
 /// at once. No game has more than a few.
 const DEVICES: usize = 16;
 const CALLS: usize = 1024;
+/// The longest text that's copied or pasted, and what text is called.
+const LONGEST: usize = 1 << 20;
+const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 /// How often a game may go in and out of filling the screen.
 const TURNS: Duration = Duration::from_millis(250);
 
@@ -142,6 +145,7 @@ fn run(
     handle.create_global::<State, constraints::ZwpPointerConstraintsV1, _>(1, ());
     handle.create_global::<State, wp_viewporter::WpViewporter, _>(1, ());
     handle.create_global::<State, decorations::ZxdgDecorationManagerV1, _>(1, ());
+    handle.create_global::<State, wl_data_device_manager::WlDataDeviceManager, _>(3, ());
     handle.set_default_max_buffer_size(WAITS);
     handle.insert_client(game, Arc::new(Connected(state.events.clone())))?;
 
@@ -161,6 +165,9 @@ fn run(
                 // A picture's memory can be read once it's finished.
                 wait.push(PollFd::new(picture, PollFlags::IN));
             }
+            if let Some((copying, _)) = &state.copying {
+                wait.push(PollFd::new(copying, PollFlags::IN));
+            }
             let patience = Timespec {
                 tv_sec: 0,
                 tv_nsec: PATIENCE.as_nanos() as i64,
@@ -179,6 +186,7 @@ fn run(
             }
         }
         display.dispatch_clients(&mut state)?;
+        state.hear_copied();
         state.pass_on_finished();
         state.say_changes();
         state.go_on_undrawn();
@@ -208,6 +216,13 @@ impl Waiting {
     }
 }
 
+/// A window of the game's, and whether it asked to fill the screen.
+struct Opened {
+    surface: wl_surface::WlSurface,
+    window: (xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel),
+    fills: bool,
+}
+
 struct State {
     desktop: Desktop,
     events: async_channel::Sender<Event>,
@@ -221,6 +236,8 @@ struct State {
     /// The game's window, once it has one.
     surface: Option<wl_surface::WlSurface>,
     window: Option<(xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel)>,
+    /// Those it had before, which are seen again once this one goes.
+    under: Vec<Opened>,
     /// Whether it has shown a picture.
     shown: bool,
 
@@ -257,6 +274,15 @@ struct State {
     /// key held.
     stays: (u32, u32),
 
+    /// What the game copies with and hears of it from.
+    boards: Vec<wl_data_device::WlDataDevice>,
+    /// What it copied last, till something else was.
+    copied: Option<wl_data_source::WlDataSource>,
+    /// That, as it comes in.
+    copying: Option<(UnixStream, Vec<u8>)>,
+    /// The text on the clipboard, as far as the game knows.
+    text: Option<String>,
+
     /// Pictures the graphics card is still drawing.
     finishing: VecDeque<Waiting>,
     /// Those the window has, the one on screen and the one before among them.
@@ -277,6 +303,7 @@ impl State {
             number: 0,
             surface: None,
             window: None,
+            under: Vec::new(),
             shown: false,
             base: None,
             asked: Instant::now(),
@@ -298,6 +325,10 @@ impl State {
             at: (0., 0.),
             keys: HashSet::new(),
             stays: (0, 0),
+            boards: Vec::new(),
+            copied: None,
+            copying: None,
+            text: None,
             finishing: VecDeque::new(),
             passed: VecDeque::new(),
             callbacks: Vec::new(),
@@ -606,6 +637,7 @@ impl State {
                     keyboard.modifiers(serial, held, latched, locked, layout);
                 }
             }
+            Input::Paste(text) => self.paste(text),
             Input::Motion(x, y) => self.moved(x, y),
             Input::Turn { by, raw } => {
                 self.turned += 1;
@@ -689,6 +721,110 @@ impl State {
         }
     }
 
+    /// The game opened a window. It's in front of those it had.
+    fn open_window(&mut self, opened: Opened) {
+        if let (Some(surface), Some(window)) = (self.surface.take(), self.window.take()) {
+            if self.under.len() >= DEVICES {
+                self.under.remove(0);
+            }
+            let fills = self.fills;
+            self.under.push(Opened {
+                surface,
+                window,
+                fills,
+            });
+        }
+        self.show_window(opened);
+    }
+
+    fn show_window(&mut self, opened: Opened) {
+        self.forget_window();
+        self.surface = Some(opened.surface);
+        self.window = Some(opened.window);
+        self.fills = opened.fills;
+        self.configure();
+    }
+
+    fn surface_of(&self, toplevel: &xdg_toplevel::XdgToplevel) -> Option<wl_surface::WlSurface> {
+        let front = self.window.as_ref().zip(self.surface.as_ref());
+        let front = front.map(|(window, surface)| (&window.1, surface));
+        let under = self.under.iter().map(|one| (&one.window.1, &one.surface));
+        let mut all = front.into_iter().chain(under);
+        all.find(|(window, _)| *window == toplevel)
+            .map(|(_, surface)| surface.clone())
+    }
+
+    /// One of the game's windows closed. If it was the one in front, the one
+    /// before is again.
+    fn close_window(&mut self, surface: &wl_surface::WlSurface) {
+        self.under.retain(|under| under.surface != *surface);
+        if self.surface.as_ref() == Some(surface) {
+            self.forget_window();
+            if let Some(before) = self.under.pop() {
+                self.show_window(before);
+            }
+        }
+    }
+
+    /// The game copied something, or takes back what it had.
+    fn copy(&mut self, source: Option<wl_data_source::WlDataSource>) {
+        if let Some(before) = self.copied.take()
+            && Some(&before) != source.as_ref()
+        {
+            before.cancelled();
+        }
+        (self.copying, self.text) = (None, None);
+        self.copied = source;
+        let Some(source) = &self.copied else {
+            return;
+        };
+        let kinds = source.data::<Kinds>().and_then(|kinds| kinds.lock().ok());
+        let Some(kind) = kinds.and_then(|kinds| kinds.iter().min().copied()) else {
+            return;
+        };
+        if let Ok((ours, games)) = UnixStream::pair()
+            && ours.set_nonblocking(true).is_ok()
+        {
+            source.send(TEXT[kind].to_owned(), games.as_fd());
+            self.copying = Some((ours, Vec::new()));
+        }
+    }
+
+    /// Takes in what the game copied, as far as it's there.
+    fn hear_copied(&mut self) {
+        let Some((from, text)) = &mut self.copying else {
+            return;
+        };
+        let mut some = [0; 4096];
+        let whole = loop {
+            match from.read(&mut some) {
+                Ok(0) => break true,
+                Ok(read) if text.len() + read <= LONGEST => text.extend(&some[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => break false,
+            }
+        };
+        let text = std::mem::take(text);
+        self.copying = None;
+        if let Some(text) = String::from_utf8(text).ok().filter(|_| whole) {
+            self.text = Some(text.clone());
+            self.tell(Event::Copied(text));
+        }
+    }
+
+    /// Has `text` on the clipboard the game knows.
+    fn paste(&mut self, text: String) {
+        if text.len() > LONGEST || self.text.as_ref() == Some(&text) {
+            return;
+        }
+        self.copy(None);
+        for board in &self.boards {
+            offer(board, &text);
+        }
+        self.text = Some(text);
+    }
+
     /// The game's window is gone, though the game may open another.
     fn forget_window(&mut self) {
         self.surface = None;
@@ -699,6 +835,42 @@ impl State {
         self.finishing.clear();
         self.passed.clear();
         self.callbacks.clear();
+    }
+}
+
+/// Which of [`TEXT`] the game has something as, by their places.
+type Kinds = Mutex<HashSet<usize>>;
+
+/// Lets the game have `text` when it asks what's on the clipboard.
+fn offer(board: &wl_data_device::WlDataDevice, text: &str) {
+    let (Some(game), Some(handle)) = (board.client(), board.handle().upgrade()) else {
+        return;
+    };
+    let offered = game.create_resource::<wl_data_offer::WlDataOffer, String, State>(
+        &DisplayHandle::from(handle),
+        board.version(),
+        text.to_owned(),
+    );
+    if let Ok(offered) = offered {
+        board.data_offer(&offered);
+        for kind in TEXT {
+            offered.offer(kind.to_owned());
+        }
+        board.selection(Some(&offered));
+    }
+}
+
+/// Writes `text` where the game reads it. That has to have room for all of
+/// it: the game isn't waited for.
+fn give(text: &str, to: OwnedFd) {
+    let _ = rustix::pipe::fcntl_setpipe_size(&to, text.len().max(4096));
+    let flags = rustix::fs::fcntl_getfl(&to).unwrap_or(rustix::fs::OFlags::WRONLY);
+    if rustix::fs::fcntl_setfl(&to, flags | rustix::fs::OFlags::NONBLOCK).is_err() {
+        return;
+    }
+    let mut left = text.as_bytes();
+    while let Ok(written @ 1..) = rustix::io::write(&to, left) {
+        left = &left[written..];
     }
 }
 
@@ -807,6 +979,7 @@ quiet_global!(
     constraints::ZwpPointerConstraintsV1,
     wp_viewporter::WpViewporter,
     decorations::ZxdgDecorationManagerV1,
+    wl_data_device_manager::WlDataDeviceManager,
 );
 
 no_requests!(
@@ -943,9 +1116,7 @@ requests!(
                 }
             }
             wl_surface::Request::Commit => state.commit(surface),
-            wl_surface::Request::Destroy if state.surface.as_ref() == Some(surface) => {
-                state.forget_window();
-            }
+            wl_surface::Request::Destroy => state.close_window(surface),
             _ => {}
         }
     }
@@ -1000,6 +1171,70 @@ requests!(
             }
             wl_pointer::Request::Release => state.pointers.retain(|other| other != pointer),
             _ => {}
+        }
+    }
+);
+
+requests!(
+    wl_data_device_manager::WlDataDeviceManager,
+    (),
+    |state, _, request, _, init| {
+        match request {
+            wl_data_device_manager::Request::CreateDataSource { id } => {
+                init.init(id, Kinds::default());
+            }
+            wl_data_device_manager::Request::GetDataDevice { id, .. } => {
+                let board = init.init(id, ());
+                if state.boards.len() < DEVICES {
+                    if let (Some(text), None) = (&state.text, &state.copied) {
+                        offer(&board, text);
+                    }
+                    state.boards.push(board);
+                }
+            }
+            _ => {}
+        }
+    }
+);
+
+requests!(
+    wl_data_source::WlDataSource,
+    Kinds,
+    |state, source, request, kinds, _| {
+        match request {
+            wl_data_source::Request::Offer { mime_type } => {
+                if let Some(kind) = TEXT.iter().position(|kind| *kind == mime_type)
+                    && let Ok(mut kinds) = kinds.lock()
+                {
+                    kinds.insert(kind);
+                }
+            }
+            wl_data_source::Request::Destroy if state.copied.as_ref() == Some(source) => {
+                state.copied = None;
+            }
+            _ => {}
+        }
+    }
+);
+
+requests!(
+    wl_data_device::WlDataDevice,
+    (),
+    |state, board, request, _, _| {
+        match request {
+            wl_data_device::Request::SetSelection { source, .. } => state.copy(source),
+            wl_data_device::Request::Release => state.boards.retain(|other| other != board),
+            _ => {}
+        }
+    }
+);
+
+requests!(
+    wl_data_offer::WlDataOffer,
+    String,
+    |_, _, request, text, _| {
+        if let wl_data_offer::Request::Receive { fd, .. } = request {
+            give(text, fd);
         }
     }
 );
@@ -1096,10 +1331,11 @@ requests!(
         match request {
             xdg_surface::Request::GetToplevel { id } => {
                 let toplevel = init.init(id, ());
-                state.forget_window();
-                state.surface = Some(surface.clone());
-                state.window = Some((xdg.clone(), toplevel));
-                state.configure();
+                state.open_window(Opened {
+                    surface: surface.clone(),
+                    window: (xdg.clone(), toplevel),
+                    fills: false,
+                });
             }
             xdg_surface::Request::GetPopup { id, .. } => {
                 init.init(id, ());
@@ -1114,26 +1350,24 @@ requests!(
     (),
     |state, toplevel, request, _, _| {
         use xdg_toplevel::Request;
+        let front = state.window.as_ref().map(|(_, window)| window) == Some(toplevel);
         match request {
             // Whatever size it asks for, it has all the room there is.
-            Request::SetFullscreen { .. } => {
+            Request::SetFullscreen { .. } if front => {
                 state.fills = true;
                 state.fill = Some(true);
                 state.configure();
             }
-            Request::UnsetFullscreen => {
+            Request::UnsetFullscreen if front => {
                 state.fills = false;
                 state.fill = Some(false);
                 state.configure();
             }
             Request::SetMaximized | Request::UnsetMaximized => state.configure(),
-            Request::Destroy
-                if state
-                    .window
-                    .as_ref()
-                    .is_some_and(|(_, window)| window == toplevel) =>
-            {
-                state.forget_window();
+            Request::Destroy => {
+                if let Some(surface) = state.surface_of(toplevel) {
+                    state.close_window(&surface);
+                }
             }
             _ => {}
         }

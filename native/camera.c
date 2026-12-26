@@ -200,6 +200,14 @@ static void describe(struct camera *camera, struct v4l2_buffer *buffer, uint32_t
     };
 }
 
+/* Whether there's another picture to take. */
+static int more(struct camera *camera)
+{
+    for (int at = 0; at < COUNT; at++)
+        if (camera->shared->each[at].state == FULL) return 1;
+    return 0;
+}
+
 /* The oldest one that's full. Waits for it without the lock, so that another
    thread can stop. */
 static int take(struct camera *camera, struct v4l2_buffer *buffer)
@@ -217,6 +225,10 @@ static int take(struct camera *camera, struct v4l2_buffer *buffer)
             }
             if (oldest >= 0) {
                 camera->shared->each[oldest].state = GAMES;
+                /* It rang once for all that came: again, or the rest would
+                   each wait for the next to come. */
+                rung = 1;
+                if (more(camera) && write(camera->file, &rung, sizeof rung) < 0) {}
                 describe(camera, buffer, oldest);
                 return 0;
             }

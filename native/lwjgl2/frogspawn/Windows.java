@@ -2,6 +2,11 @@ package frogspawn;
 
 import java.awt.*;
 import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.ClipboardOwner;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.dnd.DragGestureEvent;
 import java.awt.dnd.InvalidDnDOperationException;
 import java.awt.dnd.peer.DragSourceContextPeer;
@@ -11,6 +16,7 @@ import java.awt.im.spi.InputMethodDescriptor;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
 import java.awt.peer.*;
+import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -22,12 +28,56 @@ import sun.awt.datatransfer.DataTransferer;
 /**
  * AWT with windows that are never seen, in place of the one that needs X11. The game draws in
  * LWJGL's window; before 1.6 it only wants one of AWT's round it. Later ones use the clipboard,
- * which here is the game's own.
+ * which here is what LWJGL's window has.
  *
  * <p>Java finds this by its name, in {@code awt.toolkit}.
  */
 public final class Windows extends SunToolkit {
-    private final Clipboard clipboard = new Clipboard("game");
+    /** The clipboard of the window, once there is one. */
+    public interface Board {
+        String pasted();
+
+        void copied(String text);
+    }
+
+    public static volatile Board board;
+
+    /** Java's, which has what's on that one. */
+    private final Clipboard clipboard = new Clipboard("game") {
+        private void look() {
+            String text = board == null ? null : board.pasted();
+            if (text != null) contents = new StringSelection(text);
+        }
+
+        public synchronized Transferable getContents(Object asks) {
+            look();
+            return contents;
+        }
+
+        public Object getData(DataFlavor flavor) throws UnsupportedFlavorException, IOException {
+            look();
+            return super.getData(flavor);
+        }
+
+        public boolean isDataFlavorAvailable(DataFlavor flavor) {
+            look();
+            return super.isDataFlavorAvailable(flavor);
+        }
+
+        public DataFlavor[] getAvailableDataFlavors() {
+            look();
+            return super.getAvailableDataFlavors();
+        }
+
+        public synchronized void setContents(Transferable of, ClipboardOwner owner) {
+            super.setContents(of, owner);
+            try {
+                if (board != null && of != null) board.copied((String) of.getTransferData(DataFlavor.stringFlavor));
+            } catch (UnsupportedFlavorException | IOException noText) {
+                // A picture, say: it's only the game's.
+            }
+        }
+    };
     private Window focusedWindow;
     private Component focused;
 

@@ -41,6 +41,10 @@ What changed in Frogspawn, newest first.
 - Send an installation to a friend as a file, with your worlds if you like. Other
   launchers can open it too, and when you send it again it updates theirs.
 - A mod pack that was stopped partway goes on from there.
+- Copy and paste between Minecraft and your other apps. A game sees what you copied elsewhere
+  only when you paste it.
+- Updates are finished versions. A beta is offered only for a mod that has nothing else, or
+  that you have a beta of.
 - The mouse is held while you look around, and the screen stays on while you play.
 - Choose a skin or a cape you own and everyone sees it. A cape you don't own is yours alone
   to see, and you choose what others see instead.

@@ -22,9 +22,9 @@ use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{size, space};
 use skaera::widgets::{Button, ButtonSize, ProgressBar, Style, Toast};
 use skaera::{
-    AnyElement, Bounds, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla, KeyDownEvent,
-    KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta,
-    Window, black, canvas, div, prelude::*, px, rgb, white,
+    AnyElement, Bounds, ClipboardItem, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla,
+    KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent,
+    ScrollDelta, Window, black, canvas, div, prelude::*, px, rgb, white,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -85,6 +85,8 @@ pub(super) struct Game {
     area: Rc<Cell<Bounds<Pixels>>>,
     /// Whether the window filled the screen for it.
     filled: bool,
+    /// When whoever plays last did something that copies.
+    copies: Rc<Cell<Option<Instant>>>,
     /// What's to happen once it's closed.
     then: Then,
 }
@@ -109,6 +111,24 @@ enum Then {
     Stay,
     Quit,
     Play(String, Place),
+}
+
+/// How long after that what the game copies still is what they meant.
+const MEANT: Duration = Duration::from_secs(1);
+
+/// The keys that copy, with Ctrl or whatever the game or a mod wants.
+fn copies(event: &KeyDownEvent) -> bool {
+    ["c", "x", "insert"].contains(&&*event.keystroke.key)
+}
+
+/// Those that paste.
+fn pastes(event: &KeyDownEvent) -> bool {
+    let held = event.keystroke.modifiers;
+    match &*event.keystroke.key {
+        "v" => held.control,
+        "insert" => held.shift,
+        _ => false,
+    }
 }
 
 /// F11, by itself.
@@ -269,6 +289,7 @@ impl Launcher {
         }
         let game = Game {
             filled,
+            copies: Rc::default(),
             id: id.to_owned(),
             place,
             began: now(),
@@ -451,6 +472,11 @@ impl Launcher {
                 game.hidden = hidden;
                 game.locked = locked;
                 game.bar &= !locked;
+            }
+            Event::Copied(text) => {
+                if game.shown && game.copies.get().is_some_and(|at| at.elapsed() < MEANT) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
             }
             Event::Fill(on) => {
                 if game.shown && window.is_fullscreen() != on {
@@ -985,6 +1011,7 @@ impl Launcher {
         let (pressing, letting_go, held) = (stage.clone(), stage.clone(), stage.clone());
         let (down, up, wheel) = (stage.clone(), stage.clone(), stage.clone());
         let moved = at.clone();
+        let copying = game.copies.clone();
         // nothing-custom: game, what's behind its picture.
         div()
             .id("playing")
@@ -1009,6 +1036,15 @@ impl Launcher {
                 }
                 if let Some(code) = event.keycode {
                     if !event.is_held {
+                        // The game can't look by itself.
+                        if pastes(event)
+                            && let Some(text) = cx.read_from_clipboard().and_then(|it| it.text())
+                        {
+                            pressing.send(Input::Paste(text));
+                        }
+                        if copies(event) {
+                            copying.set(Some(Instant::now()));
+                        }
                         pressing.send(Input::Key(code.saturating_sub(8), true));
                     }
                     cx.stop_propagation();
@@ -1049,8 +1085,12 @@ impl Launcher {
             ))
             .on_any_mouse_down(cx.listener(
                 move |launcher, event: &skaera::MouseDownEvent, window, _| {
-                    if launcher.game.is_none() {
+                    let Some(game) = &launcher.game else {
                         return;
+                    };
+                    // A link or a button that copies.
+                    if !game.locked {
+                        game.copies.set(Some(Instant::now()));
                     }
                     window.focus(&focus);
                     launcher.tell_focus(window);

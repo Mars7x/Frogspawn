@@ -280,12 +280,13 @@ pub fn known(fetcher: &Fetcher, sums: &[String]) -> Result<HashMap<String, Relea
 }
 
 /// The newest version of each of these files for `game` and any of
-/// `loaders`, by SHA-1. Those with none are left out.
+/// `loaders` and of these `kinds`, by SHA-1. Those with none are left out.
 pub fn newest(
     fetcher: &Fetcher,
     sums: &[String],
     game: &str,
     loaders: &[&str],
+    kinds: &[&str],
 ) -> Result<HashMap<String, Release>> {
     if sums.is_empty() {
         return Ok(HashMap::new());
@@ -295,6 +296,7 @@ pub fn newest(
         "algorithm": "sha1",
         "loaders": loaders,
         "game_versions": [game],
+        "version_types": kinds,
     });
     read(&fetcher.ask(
         &format!("{API}/version_files/update"),
