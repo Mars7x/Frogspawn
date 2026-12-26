@@ -267,6 +267,8 @@ pub struct Launcher {
     waiting: VecDeque<Open>,
     /// Whether [`Launcher::watch`] is at it.
     watching: Cell<bool>,
+    /// Whether the window is as narrow as a phone's.
+    phone: bool,
     /// How often what others see has been chosen: only the last is sent.
     shows: u64,
     /// The mods each was played with though they won't work, by file.
@@ -468,6 +470,7 @@ impl Launcher {
             then_play: None,
             waiting: VecDeque::new(),
             watching: Cell::new(false),
+            phone: false,
             shows: 0,
             dared: HashMap::new(),
             waits: HashMap::new(),
@@ -1461,6 +1464,7 @@ impl Render for Launcher {
         drop(left);
         let leaving = self.left.clone().filter(|_| motion::animate(cx));
         let phone = room < 550.;
+        self.phone = phone;
         // The ring goes at once, and is back once what it's round is in place.
         let moving = leaving.is_some();
         let grows = leaving.as_ref().and_then(|left| {

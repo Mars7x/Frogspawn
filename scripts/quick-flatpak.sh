@@ -27,7 +27,9 @@ flatpak run --share=network --filesystem="$root" \
             native/sound.c -lasound
         cc -shared -fPIC -O2 -Wall -o target/quick/libcamera-frogspawn.so native/camera.c'
 # Without what's only for finding faults: target/quick still has that.
+# The folder itself has to be there, for flatpak to put more in.
 rm -rf "$made/files/lib/debug"
+mkdir "$made/files/lib/debug"
 install -s -m755 "$root/target/quick/release/frogspawn" "$made/files/bin/"
 install -s -m755 "$root/target/quick/release/frogspawn-box" "$made/files/libexec/"
 install -s -m755 "$root/target/quick/release/liblwjgl.so" "$made/files/lib/frogspawn/"
@@ -38,4 +40,6 @@ cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
 flatpak build-export "$root/target/quick-repo" "$made" >/dev/null
 flatpak build-bundle "$root/target/quick-repo" "$root/target/quick.flatpak" $app
 flatpak install --user --noninteractive --reinstall --bundle "$root/target/quick.flatpak"
+# It has to open too.
+flatpak run --user --command=true $app
 echo "Installed what changed."

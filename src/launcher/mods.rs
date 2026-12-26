@@ -1168,6 +1168,8 @@ impl Launcher {
         )
     }
 
+    /// A mod or a pack in its list. There's no room on a phone to remove it
+    /// from there: that's on its own page.
     pub(super) fn mod_row(
         &self,
         one: &Installation,
@@ -1191,7 +1193,8 @@ impl Launcher {
         let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
         let free = self.free(&one.id);
         let ends = ((!needed || !added.on) && free).then(|| {
-            let remove = (!needed).then(|| self.remove_button(one, added, style, cx));
+            let remove =
+                (!needed && !self.phone).then(|| self.remove_button(one, added, style, cx));
             let id = format!("turn-{key}");
             let (of, file) = (one.clone(), added.file.clone());
             let launcher = cx.entity().downgrade();

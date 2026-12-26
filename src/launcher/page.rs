@@ -176,7 +176,8 @@ impl Launcher {
         let looks = |added: &&Added| added.sort != Sort::Mod;
         let looks = held.map_or(0, |held| held.mods.iter().filter(looks).count());
         let count = held.map_or(0, |held| held.worlds.len() + held.servers.len());
-        // All four fit a phone without their symbols.
+        // All four fit a phone without their symbols and numbers.
+        let [mods, looks, count] = [mods, looks, count].map(|all| if phone { 0 } else { all });
         let item = |id: &'static str, name: &'static str, symbol: &'static str| {
             let item = ViewSwitcherItem::new(id, name);
             if phone { item } else { item.icon(symbol) }

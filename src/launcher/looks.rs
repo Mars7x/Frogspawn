@@ -206,15 +206,18 @@ impl Launcher {
                 cx,
                 move |launcher, window, cx| launcher.go(page.clone(), window, cx),
             )
-            // Where the arrow of any other row is, and as bright.
-            .mr(px(-9.))
+            // As bright as the arrow of any other row.
             .text_color(style.muted);
         let ends = div()
             .block_mouse_except_scroll()
+            // That arrow is a button, with room round it: moved over to be
+            // where the others are.
+            .relative()
+            .left(px(9.))
             .flex()
             .items_center()
             .gap(px(space::S))
-            .children(free.then(|| self.remove_button(one, added, style, cx)))
+            .children((free && !self.phone).then(|| self.remove_button(one, added, style, cx)))
             .child(about);
         let (of, file) = (one.clone(), added.file.clone());
         let mut row = RadioRow::new(
