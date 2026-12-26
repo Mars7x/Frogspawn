@@ -551,8 +551,6 @@ impl Launcher {
     /// nothing else has been chosen for a moment. A cape they don't own is
     /// theirs alone to see: what others see stays.
     fn show_everyone(&mut self, kind: Kind, cx: &mut Context<Self>) {
-        self.shows += 1;
-        let shows = self.shows;
         if kind == Kind::Cape {
             let Some(me) = self.settings.account_mut() else {
                 return;
@@ -566,10 +564,11 @@ impl Launcher {
             self.seen(worn.as_deref(), cx);
             return;
         }
+        self.shows += 1;
+        let (shows, me) = (self.shows, self.me());
         cx.spawn(async move |launcher, cx| {
             cx.background_executor().timer(SETTLED).await;
             let _ = launcher.update(cx, |launcher, _| {
-                let me = launcher.me();
                 let path = skins::skin(&launcher.store, &me.skin, me.slim);
                 if let (true, Some(member), Some(path)) =
                     (launcher.shows == shows, member(&me), path)

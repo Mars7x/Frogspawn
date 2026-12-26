@@ -71,7 +71,7 @@ impl Launcher {
             .value(one.name.clone())
             .on_click(move |_, window, cx| edit(window, cx))
             .build(style);
-        let free = !self.plays(&id) && !self.busy(&id) && !self.getting.contains_key(&id);
+        let free = self.free(&id) && !self.getting.contains_key(&id);
         let change = |id: &'static str, title: &'static str, value: String, open: Open| {
             let row = ActionRow::new(title).id(id).value(value);
             // Not while it's open, or being changed.
@@ -158,8 +158,8 @@ impl Launcher {
             .rows(loader)
             .row(memory)
             .rows(uses);
-        // Not while it's open: its files are in use.
-        let delete = (!self.plays(&id)).then(|| {
+        // Not while its files are in use. One that's still being made can be.
+        let delete = (self.free(&id) || self.getting.contains_key(&id)).then(|| {
             self.deleting(
                 "delete-this",
                 "Delete this installation",

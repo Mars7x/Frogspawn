@@ -271,12 +271,15 @@ impl Launcher {
                     self.say(format!("{} is ready to play", job.name), cx);
                     self.tell_of(job.name, window, cx);
                 }
+                // It was kept as it was when the change began: a new name or
+                // more memory given since is kept as well.
+                self.change(&id, cx, |_| {});
                 self.newer.remove(&id);
                 self.look_at(&id);
                 if !matches!(job.task, Some(Task::Add { .. })) {
                     self.look_for_newer(&id);
                 }
-                self.go_on_playing(window, cx);
+                self.go_on_playing(number, window, cx);
             }
             Ok(Outcome::Clash(with)) => {
                 let job = self.jobs.remove(at);
@@ -288,10 +291,11 @@ impl Launcher {
                         name: job.name,
                         with: Box::new(with),
                     };
-                    self.show_dialog(open, window, cx);
+                    self.show_next(open, window, cx);
                 }
             }
             Err(None) => {
+                self.then_play.take_if(|(job, ..)| *job == number);
                 let job = self.jobs.remove(at);
                 // A pack's installation stays, to go on with.
                 if let Some(id) = job.of.filter(|_| pack) {
@@ -300,7 +304,7 @@ impl Launcher {
                 }
             }
             Err(Some(why)) => {
-                self.then_play = None;
+                self.then_play.take_if(|(job, ..)| *job == number);
                 let job = &mut self.jobs[at];
                 job.failed = Some(why.clone());
                 let name = job.name.clone();
@@ -414,7 +418,12 @@ impl Launcher {
         .detach();
     }
 
-    pub(super) fn found(&mut self, search: &Search, mut results: Result<Results, String>) {
+    pub(super) fn found(
+        &mut self,
+        search: &Search,
+        mut results: Result<Results, String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(asked) = &self.finds.asked else {
             return;
         };
@@ -432,6 +441,9 @@ impl Launcher {
             self.want_pictures(icons);
         }
         if search.skip > 0 {
+            if let Err(why) = &results {
+                self.fail("No more could be found", why, cx);
+            }
             if let (Some(Ok(before)), Ok(next)) = (&mut self.finds.results, &mut results) {
                 before.found.hits.append(&mut next.found.hits);
             }
@@ -1101,10 +1113,13 @@ impl Launcher {
             if !added.fits(one) {
                 return (Some(self.why_not(one, &from.games, &from.loaders)), true);
             }
-            let lacks = frogspawn_core::mods::lacking(all);
-            let lacks = lacks.iter().find(|(needing, _)| *needing == added);
-            let lacks = lacks.map(|(_, project)| {
-                let named = all.iter().find(|one| one.project() == Some(*project));
+            let on = |project: &str| {
+                let mut all = all.iter();
+                all.any(|one| one.on && one.project() == Some(project))
+            };
+            let lacks = from.needs.iter().find(|(project, _)| !on(project));
+            let lacks = lacks.map(|(project, _)| {
+                let named = all.iter().find(|one| one.project() == Some(project));
                 (named, named.is_none() && added.packed)
             });
             if let Some((named, false)) = lacks {
@@ -1155,7 +1170,7 @@ impl Launcher {
         let url = added.from.as_ref().and_then(|from| from.icon.as_deref());
         // One another needs stays with it, and can only be turned on again.
         let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
-        let free = !self.plays(&one.id) && !self.busy(&one.id);
+        let free = self.free(&one.id);
         let ends = ((!needed || !added.on) && free).then(|| {
             let remove = (!needed).then(|| self.remove_button(one, added, style, cx));
             let id = format!("turn-{key}");

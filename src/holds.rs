@@ -16,10 +16,10 @@ use frogspawn_core::store::{Store, write};
 use frogspawn_core::worlds::{self, Backup, Mode, Server, World};
 use frogspawn_core::{Error, Result};
 use image::imageops::FilterType;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The small square picture the game makes of a world, or a server sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,10 +94,7 @@ pub enum Change {
     Turn(String, bool),
     /// Its packs in this order, the one on top first.
     Order(Vec<String>),
-    TurnOff(Vec<String>),
     RemoveMod(String),
-    /// None, but what waits for the last one hears it's done.
-    Nothing,
     /// The last change to its mods stays: no more way back.
     Keep,
     /// The game has closed: what was played since then is backed up.
@@ -131,11 +128,41 @@ pub enum Done {
     Deleted(String, Undo),
 }
 
-/// One at a time: two changes to a world would trip over each other.
-static CHANGES: Mutex<()> = Mutex::new(());
+/// Does `work` with nothing else changing the installations `ids`: two
+/// changes to one would trip over each other.
+pub fn alone<T>(ids: &[&str], work: impl FnOnce() -> T) -> T {
+    static ALL: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    // In one order, so that two that wait for each other can't be.
+    let ids: BTreeSet<&str> = ids.iter().copied().collect();
+    let locks: Vec<_> = {
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        ids.iter()
+            .map(|id| all.entry((*id).to_owned()).or_default().clone())
+            .collect()
+    };
+    let _alone: Vec<_> = locks
+        .iter()
+        .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner))
+        .collect();
+    work()
+}
 
 pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) -> Result<Done> {
-    let _alone = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
+    let other = match &change {
+        Change::Move(_, other)
+        | Change::Undo(
+            Undo::Installation(other, _)
+            | Undo::World(other, ..)
+            | Undo::Servers(other, _)
+            | Undo::Mods(other, _),
+        ) => other.id.clone(),
+        _ => one.id.clone(),
+    };
+    let ids = [&*one.id, &*other];
+    alone(&ids, || changed(store, one, change, keep))
+}
+
+fn changed(store: &Store, one: &Installation, change: Change, keep: usize) -> Result<Done> {
     match change {
         Change::NewWorld(name, mode) => {
             worlds::create(store, one, &name, mode, seed(&name))?;
@@ -190,18 +217,12 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             mods::reorder(store, one, &files)?;
             return Ok(Done::Chosen(one.id.clone()));
         }
-        Change::TurnOff(files) => {
-            for file in files {
-                mods::turn(store, one, &file, false)?;
-            }
-        }
         Change::RemoveMod(file) => {
             let name = mod_name(store, one, &file);
             let removed = mods::remove(store, one, &file)?;
             let undo = Undo::Mods(one.clone(), removed);
             return Ok(Done::Deleted(format!("{name} removed"), undo));
         }
-        Change::Nothing => {}
         Change::Keep => mods::keep(store, one)?,
         Change::Played(since) => {
             let played = worlds::list(store, one)

@@ -42,7 +42,7 @@ const BAR_IN: f32 = 0.24;
 const BAR_OUT: f32 = 0.18;
 /// How long the game's first picture takes to come in over the block.
 const FIRST: f32 = 0.45;
-/// How long a game may take to close by itself before it's stopped.
+/// How long a game may take to close by itself before it's asked about.
 const PATIENCE: Duration = Duration::from_secs(20);
 
 pub(super) struct Game {
@@ -188,7 +188,7 @@ impl Launcher {
         let animate = motion::animate(cx);
         if let Some(game) = &self.game {
             if !game.shown {
-                self.close_game(Then::Play(id.to_owned(), place));
+                self.close_game(Then::Play(id.to_owned(), place), cx);
             }
             return;
         }
@@ -197,6 +197,9 @@ impl Launcher {
         };
         if one.coming.is_some() {
             self.get_ready(id, cx);
+            return;
+        }
+        if self.quitting || !self.can_change(id, cx) {
             return;
         }
         let troubles = self.troubles(id).into_iter().map(|(file, ..)| file);
@@ -299,9 +302,21 @@ impl Launcher {
     }
 
     pub(super) fn wants(&mut self, sense: Sense) {
-        if self.game.is_some() && self.open.is_none() {
-            self.open = Some(Open::Uses(sense));
+        if self.game.is_some() {
+            self.waiting.push_back(Open::Uses(sense));
         }
+    }
+
+    /// Quits once every change that was asked for is made.
+    fn quit_when_kept(&mut self, cx: &mut Context<Self>) {
+        self.quitting = true;
+        let asks = self.asks.clone();
+        let kept = cx.background_spawn(async move { crate::work::finish(&asks) });
+        cx.spawn(async move |_, cx| {
+            kept.await;
+            let _ = cx.update(|cx| cx.quit());
+        })
+        .detach();
     }
 
     /// Tells the game whether the keyboard is its own.
@@ -450,6 +465,7 @@ impl Launcher {
         if game.holds {
             window.unlock_pointer(None, cx);
         }
+        self.waiting.retain(|next| !matches!(next, Open::Uses(_)));
         window.focus(&self.surface);
         // What was played is backed up, and shown as it is now.
         let one = self.one(&game.id).cloned();
@@ -472,7 +488,8 @@ impl Launcher {
             self.gone = Some(game);
         }
         match then {
-            Then::Quit if backs_up => self.quitting = true,
+            // Once what was played is backed up.
+            Then::Quit if backs_up => self.quit_when_kept(cx),
             Then::Quit => cx.quit(),
             Then::Play(next, place) => self.play_at(&next, place, window, cx),
             Then::Stay => {}
@@ -509,12 +526,13 @@ impl Launcher {
     }
 
     /// Closes the game, which saves its world, and goes back to the launcher.
-    pub(super) fn exit(&mut self) {
-        self.close_game(Then::Stay);
+    pub(super) fn exit(&mut self, cx: &mut Context<Self>) {
+        self.close_game(Then::Stay, cx);
     }
 
-    /// Asks the game to close, and stops it if it doesn't.
-    fn close_game(&mut self, then: Then) {
+    /// Asks the game to close. A large world can take long to save: whether to
+    /// stop one that takes too long is for the player to say.
+    fn close_game(&mut self, then: Then, cx: &mut Context<Self>) {
         let Some(game) = &mut self.game else {
             return;
         };
@@ -525,11 +543,18 @@ impl Launcher {
             game.progress.stop.store(true, Ordering::Relaxed);
         } else if !asked {
             game.tell(Input::Close);
-            let progress = game.progress.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(PATIENCE);
-                progress.stop.store(true, Ordering::Relaxed);
-            });
+            let began = game.began;
+            cx.spawn(async move |launcher, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = launcher.update(cx, |launcher, cx| {
+                    let there = launcher.game.as_ref();
+                    if there.is_some_and(|game| game.began == began) && launcher.open.is_none() {
+                        launcher.open = Some(Open::Frozen);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -543,7 +568,7 @@ impl Launcher {
 
     pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
         match self.game {
-            Some(_) => self.close_game(Then::Quit),
+            Some(_) => self.close_game(Then::Quit, cx),
             None => cx.quit(),
         }
     }
@@ -686,7 +711,7 @@ impl Launcher {
                     .disabled(closing),
                 style,
                 cx,
-                |launcher, _, _| launcher.exit(),
+                |launcher, _, cx| launcher.exit(cx),
             );
             let name = self.name_of(game).unwrap_or(name);
             let full = window.is_fullscreen();
@@ -791,7 +816,7 @@ impl Launcher {
                 style,
                 cx,
                 |launcher, window, cx| {
-                    launcher.close_game(Then::Stay);
+                    launcher.close_game(Then::Stay, cx);
                     launcher.show_launcher(window, cx);
                 },
             )

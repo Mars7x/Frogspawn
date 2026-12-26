@@ -455,8 +455,8 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let world = &held.world.folder;
-        // Its files are in use while its game is open.
-        let free = !self.plays(&one.id);
+        // Its files are in use while its game is open, or it's being changed.
+        let free = self.free(&one.id);
         let now = {
             let (of, world) = (one.clone(), world.clone());
             let button = Button::new("back-up")
@@ -530,11 +530,13 @@ impl Launcher {
                 launcher.save_world(&of, &world, &name, window, cx);
             })
         };
-        group = group.row(
-            link("save-world", "Save as a file")
-                .on_click(move |_, window, cx| save(window, cx))
-                .build(style),
-        );
+        if free {
+            group = group.row(
+                link("save-world", "Save as a file")
+                    .on_click(move |_, window, cx| save(window, cx))
+                    .build(style),
+            );
+        }
         let (of, world) = (one.clone(), world.clone());
         let delete = self.deleting("delete-world", "Delete this world", style, cx, {
             move |launcher, window, _| {
@@ -543,11 +545,10 @@ impl Launcher {
                 launcher.alter(&of, Change::DeleteWorld(world.clone()));
             }
         });
-        let mut parts = vec![
-            backups.into_any_element(),
-            group.build(style).into_any_element(),
-        ];
-        parts.extend(free.then_some(delete));
+        let mut parts = vec![backups.into_any_element()];
+        if free {
+            parts.extend([group.build(style).into_any_element(), delete]);
+        }
         parts
     }
 
@@ -579,7 +580,7 @@ impl Launcher {
                 .build(style)
                 .into_any_element(),
         ];
-        if !self.plays(&one.id) {
+        if self.free(&one.id) {
             let (of, server) = (one.clone(), held.server.clone());
             parts.push(self.deleting(
                 "remove-server",
@@ -640,7 +641,7 @@ impl Launcher {
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {
-                Ok(Ok(Some(files))) => files
+                Ok(Ok(Some(files))) if launcher.can_change(&one.id, cx) => files
                     .into_iter()
                     .for_each(|file| launcher.alter(&one, Change::AddWorld(file))),
                 Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
@@ -664,7 +665,9 @@ impl Launcher {
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {
-                Ok(Ok(Some(file))) => launcher.alter(&one, Change::SaveAs(world, file)),
+                Ok(Ok(Some(file))) if launcher.can_change(&one.id, cx) => {
+                    launcher.alter(&one, Change::SaveAs(world, file));
+                }
                 Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
                 _ => {}
             });

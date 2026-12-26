@@ -2,7 +2,6 @@
 
 use super::{Launcher, Open};
 use crate::finds::Task;
-use crate::holds::Change;
 use crate::work::Ask;
 use frogspawn_core::crash::{Cause, Crash};
 use frogspawn_core::installation::MEMORY;
@@ -57,9 +56,7 @@ impl Launcher {
         let waiting = self.crashed.as_mut().filter(|crashed| crashed.id == id);
         if let Some(crashed) = waiting {
             crashed.crash = Some(crash);
-            if self.open.is_none() && self.game.is_none() {
-                self.show_dialog(Open::Crashed, window, cx);
-            }
+            self.show_next(Open::Crashed, window, cx);
         }
     }
 
@@ -123,10 +120,10 @@ impl Launcher {
             None => dialog.response("close", "Close", ResponseAppearance::Default),
         };
         let mend = mend.map(|(mend, _)| mend);
-        let act = Self::act(cx, move |launcher, _, cx| {
+        let act = Self::act(cx, move |launcher, window, cx| {
             launcher.close_dialog();
             if let Some(mend) = &mend {
-                launcher.mend(mend, cx);
+                launcher.mend(mend, window, cx);
             }
         });
         // Details may have opened another.
@@ -145,27 +142,39 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn mend(&mut self, mend: &Mend, cx: &mut Context<Self>) {
+    fn mend(&mut self, mend: &Mend, window: &mut Window, cx: &mut Context<Self>) {
         let Some(crashed) = self.crashed.take() else {
             return;
         };
         let Some(one) = self.one(&crashed.id).cloned() else {
             return;
         };
-        self.then_play = Some((crashed.id, crashed.place));
+        let (id, place) = (crashed.id, crashed.place);
         match mend {
-            Mend::GoBack => self.begin(&one, "Going back".to_owned(), Task::GoBack, cx),
-            Mend::TurnOff(file) => self.alter(&one, Change::Turn(file.clone(), false)),
+            Mend::GoBack => {
+                self.begin(&one, "Going back".to_owned(), Task::GoBack, cx);
+                self.then_play = Some((self.last_job, id, place));
+            }
+            // It's played once these are done.
+            Mend::TurnOff(file) => {
+                self.turn(&one, file, false);
+                self.play_at(&id, place, window, cx);
+            }
             Mend::Memory(memory) => {
                 self.change(&one.id, cx, |one| one.memory = *memory);
-                self.alter(&one, Change::Nothing);
+                self.play_at(&id, place, window, cx);
             }
         }
     }
 
-    /// Plays what was to be played once a change was made.
-    pub(super) fn go_on_playing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((id, place)) = self.then_play.take() {
+    /// Plays what was to be played once this job was done.
+    pub(super) fn go_on_playing(
+        &mut self,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, id, place)) = self.then_play.take_if(|(job, ..)| *job == number) {
             self.play_at(&id, place, window, cx);
         }
     }

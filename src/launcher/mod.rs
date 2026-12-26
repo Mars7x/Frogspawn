@@ -71,7 +71,7 @@ use skaera::{
 };
 use skins::{Drawn, Figure};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -262,7 +262,11 @@ pub struct Launcher {
     /// Why the last game stopped, and what's played once a change that may
     /// mend it is made.
     crashed: Option<Crashed>,
-    then_play: Option<(String, Place)>,
+    then_play: Option<(u64, String, Place)>,
+    /// Dialogs that show themselves, once nothing else is in the way.
+    waiting: VecDeque<Open>,
+    /// Whether [`Launcher::watch`] is at it.
+    watching: Cell<bool>,
     /// How often what others see has been chosen: only the last is sent.
     shows: u64,
     /// The mods each was played with though they won't work, by file.
@@ -462,6 +466,8 @@ impl Launcher {
             undo: None,
             crashed: None,
             then_play: None,
+            waiting: VecDeque::new(),
+            watching: Cell::new(false),
             shows: 0,
             dared: HashMap::new(),
             waits: HashMap::new(),
@@ -576,6 +582,48 @@ impl Launcher {
         self.game.as_ref().is_some_and(|game| game.id == id)
     }
 
+    /// Whether `id` can be changed now: it isn't open, or being changed.
+    fn free(&self, id: &str) -> bool {
+        !self.plays(id) && !self.busy(id)
+    }
+
+    /// The same, and says so if it can't.
+    fn can_change(&self, id: &str, cx: &mut Context<Self>) -> bool {
+        let name = self.one(id).map_or("It", |one| &one.name);
+        let words = if self.plays(id) {
+            format!("Close {name} first")
+        } else if self.busy(id) || self.getting.contains_key(id) {
+            format!("{name} is still being changed")
+        } else {
+            return true;
+        };
+        self.say(words, cx);
+        false
+    }
+
+    /// Shows a dialog nobody asked for: at once, or once nothing else is
+    /// open.
+    fn show_next(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        self.waiting.push_back(open);
+        self.show_waiting(window, cx);
+    }
+
+    fn show_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.is_some() {
+            return;
+        }
+        // What the game asks for is asked while it's played, and the rest
+        // once it isn't.
+        let plays = self.game.is_some();
+        let next = self
+            .waiting
+            .iter()
+            .position(|next| matches!(next, Open::Uses(_)) == plays);
+        if let Some(next) = next.and_then(|at| self.waiting.remove(at)) {
+            self.show_dialog(next, window, cx);
+        }
+    }
+
     /// A change to the installation `id`, kept.
     fn change(&mut self, id: &str, cx: &mut Context<Self>, change: impl FnOnce(&mut Installation)) {
         let Some(one) = self.all.iter_mut().find(|one| one.id == id) else {
@@ -676,7 +724,7 @@ impl Launcher {
                 self.want_pictures(icons);
                 self.hold_all(holds, window, cx);
             }
-            News::Found(search, results) => self.found(&search, results),
+            News::Found(search, results) => self.found(&search, results, cx),
             News::About(key, about) => self.heard_about(key, about),
             News::Picture(url, view) => {
                 self.pictures.insert(url, view);
@@ -697,13 +745,19 @@ impl Launcher {
                 }
             }
             News::LeftOut(version, loader, out) => {
-                if let Ok((files, unsure)) = out {
-                    self.left_out = Some(LeftOut {
-                        version,
-                        loader,
-                        files,
-                        unsure,
-                    });
+                // Another may have been chosen since.
+                if self.moves_to() == Some((version.clone(), loader.clone())) {
+                    match out {
+                        Ok((files, unsure)) => {
+                            self.left_out = Some(LeftOut {
+                                version,
+                                loader,
+                                files,
+                                unsure,
+                            });
+                        }
+                        Err(why) => self.fail("What works with it isn’t known", why, cx),
+                    }
                 }
             }
             News::SignIn(of, step) => self.signing_says(&of, step, window, cx),
@@ -725,26 +779,22 @@ impl Launcher {
                 self.fail(what, why, cx);
             }
             News::LookAdded(kind, added) => self.look_added(kind, added, cx),
-            News::Changed(_) if self.quitting => cx.quit(),
-            News::Changed(Ok(done)) => {
-                match done {
-                    Done::Quietly => {}
-                    Done::Chosen(id) => {
-                        if let Some(left) = self.choosing.get_mut(&id) {
-                            *left -= 1;
-                            if *left == 0 {
-                                self.choosing.remove(&id);
-                            }
+            News::Changed(Ok(done)) => match done {
+                Done::Quietly => {}
+                Done::Chosen(id) => {
+                    if let Some(left) = self.choosing.get_mut(&id) {
+                        *left -= 1;
+                        if *left == 0 {
+                            self.choosing.remove(&id);
                         }
                     }
-                    Done::Say(words) => self.say(words, cx),
-                    Done::Made(one) => self.copied(one, window, cx),
-                    Done::Deleted(words, undo) => self.deleted(words, undo, cx),
                 }
-                self.go_on_playing(window, cx);
-            }
+                Done::Say(words) => self.say(words, cx),
+                Done::Made(one) => self.copied(one, window, cx),
+                Done::Deleted(words, undo) => self.deleted(words, undo, cx),
+            },
             News::Changed(Err(why)) => {
-                (self.then_play, self.then_change) = (None, None);
+                self.then_change = None;
                 // What’s shown may not be so.
                 for id in std::mem::take(&mut self.choosing).into_keys() {
                     self.look_at(&id);
@@ -780,6 +830,9 @@ impl Launcher {
 
     /// Draws what's under way a few times a second, till it's done.
     fn watch(&self, cx: &mut Context<Self>) {
+        if self.watching.replace(true) {
+            return;
+        }
         cx.spawn(async move |launcher, cx| {
             loop {
                 cx.background_executor()
@@ -788,10 +841,12 @@ impl Launcher {
                 let going = launcher.update(cx, |launcher, cx| {
                     launcher.settle(cx);
                     cx.notify();
-                    !launcher.getting.is_empty()
+                    let going = !launcher.getting.is_empty()
                         || !launcher.arrived.is_empty()
                         || launcher.jobs.iter().any(|job| job.failed.is_none())
-                        || launcher.game.as_ref().is_some_and(Game::is_starting)
+                        || launcher.game.as_ref().is_some_and(Game::is_starting);
+                    launcher.watching.set(going);
+                    going
                 });
                 if !matches!(going, Ok(true)) {
                     return;
@@ -977,9 +1032,11 @@ impl Launcher {
                     self.versions = Versions::Asked;
                     self.ask(Ask::Versions);
                 }
-                if let Versions::Known(versions) = &self.versions {
-                    self.version = newest(versions);
-                }
+                // Not one that was chosen for something else.
+                self.version = match &self.versions {
+                    Versions::Known(versions) => newest(versions),
+                    _ => None,
+                };
                 self.versions_scroll.to_top();
                 Some(free_name("My Minecraft", &self.all))
             }
@@ -1260,7 +1317,7 @@ impl Launcher {
     }
 
     fn delete(&mut self, id: &str, window: &mut Window) {
-        if self.plays(id) {
+        if !self.free(id) && !self.getting.contains_key(id) {
             return;
         }
         if let Some(progress) = self.getting.remove(id) {
@@ -1380,6 +1437,7 @@ impl Render for Launcher {
             None => {}
         }
         self.follow_origin();
+        self.show_waiting(window, cx);
         let style = cx.global::<Style>().clone();
         let floating = window::floating(window);
         window::set_inset(floating, window);

@@ -10,6 +10,9 @@ pub struct Store {
     root: PathBuf,
 }
 
+/// On the front of the name of a trash that's being emptied.
+const EMPTYING: &str = ".emptying-";
+
 impl Store {
     pub fn new(root: impl Into<PathBuf>) -> Store {
         Store { root: root.into() }
@@ -70,11 +73,22 @@ impl Store {
     }
 
     /// Deletes what's in the trash for good.
+    ///
+    /// It's moved away first: what's deleted meanwhile goes to a new trash.
     pub fn empty_trash(&self) -> Result<()> {
-        match std::fs::remove_dir_all(self.trash()) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+        if self.trash().exists() {
+            let place = tempfile::Builder::new()
+                .prefix(EMPTYING)
+                .tempdir_in(&self.root)?;
+            std::fs::rename(self.trash(), place.keep().join("trash"))?;
         }
+        // Those from before too, if it was closed as it did this.
+        for entry in std::fs::read_dir(&self.root)?.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(EMPTYING) {
+                std::fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(())
     }
 
     pub fn installations(&self) -> PathBuf {
@@ -136,6 +150,19 @@ pub fn write(path: &Path, contents: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_trash_is_emptied_and_used_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        store.empty_trash().unwrap();
+        std::fs::write(store.trash_place().unwrap().join("a"), "a").unwrap();
+        // Closed as it was being emptied once.
+        std::fs::create_dir_all(folder.path().join(".emptying-x/trash/b")).unwrap();
+        store.empty_trash().unwrap();
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        assert!(store.trash_place().unwrap().exists());
+    }
 
     #[test]
     fn paths_stay_inside() {

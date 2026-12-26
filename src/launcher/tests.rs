@@ -1,7 +1,7 @@
 //! The window from the keyboard, and what a screen reader hears of it.
 
 use super::*;
-use crate::finds::{Differs, Results};
+use crate::finds::{Differs, Outcome, Results};
 use crate::holds::Holds;
 use crate::settings::{Account, Look};
 use frogspawn_core::crash::{Cause, Crash};
@@ -694,9 +694,59 @@ fn a_crash_is_explained_and_mended(cx: &mut TestAppContext) {
     tried.hear(News::Crash(id.clone(), crash(Cause::Memory)));
     tried.choose("Give it 6 GB and play");
     assert_eq!(tried.has(|launcher| launcher.all[0].memory), 6);
-    assert!(tried.has(|launcher| launcher.game.is_none()));
-    tried.hear(News::Changed(Ok(Done::Quietly)));
     assert!(tried.has(|launcher| launcher.game.is_some()));
+}
+
+/// While mods are downloaded for one, nothing else is done to its files, and
+/// what's changed about it meanwhile stays.
+#[skaera::test]
+fn one_thing_is_done_to_an_installation_at_a_time(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    let before = tried.has(|launcher| launcher.all[0].clone());
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.begin(&before, "Updating mods".into(), Task::Update, cx);
+            launcher.play(&id, window, cx);
+            launcher.delete(&id, window);
+            launcher.change(&id, cx, |one| one.name = "Another name".into());
+        });
+    });
+    assert!(tried.has(|launcher| launcher.game.is_none() && launcher.all.len() == 1));
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    let now = Installation {
+        version: "26.4".into(),
+        ..before
+    };
+    let number = tried.has(|launcher| launcher.last_job);
+    tried.hear(News::Tasked(number, Ok(Outcome::Done(now))));
+    let kept = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|ask| match ask {
+        Ask::Keep(path, bytes) if path.ends_with("installation.json") => Some(bytes),
+        _ => None,
+    });
+    let kept: Installation = serde_json::from_slice(&kept.unwrap()).unwrap();
+    assert_eq!((&*kept.name, &*kept.version), ("Another name", "26.4"));
+}
+
+/// A dialog that shows itself never takes the place of one that's used.
+#[skaera::test]
+fn a_dialog_waits_for_the_one_thats_open(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| launcher.play(&id, window, cx));
+    });
+    tried.hear(News::Ended(Ok(false)));
+    tried.press("ctrl-,");
+    let (cause, report) = (Cause::Memory, String::new());
+    tried.hear(News::Crash(id, Crash { cause, report }));
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Settings)));
+    tried.press("escape");
+    assert!(tried.has(|launcher| launcher.open == Some(Open::Crashed)));
 }
 
 #[skaera::test]
@@ -773,7 +823,7 @@ fn a_game_closes_as_its_left(cx: &mut TestAppContext) {
     let launcher = tried.launcher.clone();
     tried
         .window
-        .update(|_, cx| launcher.update(cx, |launcher, _| launcher.exit()));
+        .update(|_, cx| launcher.update(cx, Launcher::exit));
     assert!(tried.has(|launcher| {
         let game = launcher.game.as_ref().unwrap();
         launcher.is_closing() && game.is_shown()

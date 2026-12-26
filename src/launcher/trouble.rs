@@ -1,7 +1,6 @@
 //! What won't work, said before it's played rather than after.
 
 use super::{Launcher, Open};
-use crate::holds::Change;
 use frogspawn_core::launch::Place;
 use frogspawn_core::mods::{self, Trouble};
 use skaera::widgets::motion::Phase;
@@ -64,11 +63,13 @@ impl Launcher {
                 launcher.play_at(&id, place.clone(), window, cx);
             }
         });
-        let turn = Self::act(cx, move |launcher, _, _| {
+        let turn = Self::act(cx, move |launcher, window, cx| {
             launcher.close_dialog();
             if let Some(one) = launcher.one(&id).cloned() {
-                launcher.then_play = Some((id.clone(), place.clone()));
-                launcher.alter(&one, Change::TurnOff(files.clone()));
+                for file in &files {
+                    launcher.turn(&one, file, false);
+                }
+                launcher.play_at(&id, place.clone(), window, cx);
             }
         });
         let shut = Rc::new(Self::act(cx, |launcher, _, _| {

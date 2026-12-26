@@ -210,11 +210,7 @@ impl Launcher {
         };
         if *differs == Default::default() {
             self.say(format!("{} is up to date", one.name), cx);
-        } else if self.plays(&one.id) {
-            self.say(format!("Close {} first", one.name), cx);
-        } else if self.busy(&one.id) || self.getting.contains_key(&one.id) {
-            self.say(format!("{} is still being changed", one.name), cx);
-        } else {
+        } else if self.can_change(&one.id, cx) {
             self.show_dialog(Open::Newer(Box::new(sent)), window, cx);
         }
     }

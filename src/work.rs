@@ -181,21 +181,9 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
     let first = First::read(&store, &tell);
-    // Changes one after another, as they were made.
-    let (change, changes) = async_channel::unbounded();
-    let (store_of, tell_of) = (store.clone(), tell.clone());
-    away("changes", move || {
-        while let Ok(ask) = changes.recv_blocking() {
-            match ask {
-                Ask::Kept(done) => {
-                    let _ = done.send(());
-                }
-                ask => answer(&store_of, ask, &tell_of),
-            }
-        }
-    });
     away("work", move || {
         let mut next = None;
+        let mut lines = HashMap::new();
         while let Some(ask) = next.take().or_else(|| asked.recv_blocking().ok()) {
             match ask {
                 Ask::Keep(path, bytes) => {
@@ -208,10 +196,25 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                         let _ = tell.try_send(News::NotKept(error.to_string()));
                     }
                 }
-                // Changes are made in order, so once this comes to its turn
-                // they all are.
-                ask @ (Ask::Change(..) | Ask::Kept(_)) => {
-                    let _ = change.try_send(ask);
+                // Once each line has let go of its own, all of it's done.
+                Ask::Kept(done) => {
+                    for line in lines.values() {
+                        let line: &Sender<Ask> = line;
+                        let _ = line.try_send(Ask::Kept(done.clone()));
+                    }
+                }
+                ask @ (Ask::Change(..) | Ask::Play { .. }) => {
+                    let (Ask::Change(one, ..)
+                    | Ask::Play {
+                        installation: one, ..
+                    }) = &ask
+                    else {
+                        continue;
+                    };
+                    let line = lines
+                        .entry(one.id.clone())
+                        .or_insert_with(|| in_line(&store, &tell));
+                    let _ = line.try_send(ask);
                 }
                 ask => {
                     let (store, tell) = (store.clone(), tell.clone());
@@ -221,6 +224,26 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
         }
     });
     (ask, news, first)
+}
+
+/// Takes what's asked about one installation. Its changes are made one after
+/// another, and it's played with all that were asked for before.
+fn in_line(store: &Store, tell: &Sender<News>) -> Sender<Ask> {
+    let (ask, asked) = async_channel::unbounded();
+    let (store, tell) = (store.clone(), tell.clone());
+    away("changes", move || {
+        while let Ok(ask) = asked.recv_blocking() {
+            match ask {
+                Ask::Kept(done) => drop(done),
+                ask @ Ask::Play { .. } => {
+                    let (store, tell) = (store.clone(), tell.clone());
+                    away("game", move || answer(&store, ask, &tell));
+                }
+                ask => answer(&store, ask, &tell),
+            }
+        }
+    });
+    ask
 }
 
 /// What the first page shows, read while the GPU starts, so that it's all
@@ -258,6 +281,7 @@ impl First {
 pub fn finish(asks: &Sender<Ask>) {
     let (done, kept) = std::sync::mpsc::channel();
     if asks.try_send(Ask::Kept(done)).is_ok() {
+        // Nobody says anything: it's done when nobody could any more.
         let _ = kept.recv();
     }
 }
@@ -472,7 +496,8 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let free = free.map_or(0, |disk| disk.f_bavail * disk.f_frsize);
             News::Storage(storage::measure(store, &all), free)
         }
-        Ask::Delete(one) => match installation::delete(store, &one) {
+        // A change to it that's under way ends first.
+        Ask::Delete(one) => match holds::alone(&[&one.id], || installation::delete(store, &one)) {
             Ok(place) => {
                 let words = format!("“{}” deleted", one.name);
                 News::Changed(Ok(Done::Deleted(words, Undo::Installation(one, place))))
@@ -545,7 +570,12 @@ fn pack(
         }
         (None, None) => return Err(Error::NotAPack),
     };
-    packs::install(&fetcher, store, &mut one, pack, from, None, progress)?;
+    let id = one.id.clone();
+    holds::alone(&[&id], || {
+        // It may have been deleted meanwhile.
+        progress.check()?;
+        packs::install(&fetcher, store, &mut one, pack, from, None, progress)
+    })?;
     let step = |step: &_| play::step(step, progress);
     let loader = one.loader.clone();
     prepare(
@@ -557,7 +587,10 @@ fn pack(
         &step,
     )?;
     one.coming = None;
-    installation::save(store, &one)?;
+    holds::alone(&[&id], || {
+        progress.check()?;
+        installation::save(store, &one)
+    })?;
     let _ = std::fs::remove_file(packs::waiting(store, &one));
     Ok(one)
 }
@@ -674,6 +707,27 @@ fn game(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use frogspawn_core::worlds;
+
+    /// Quitting right after a few changes loses none of them.
+    #[test]
+    fn all_that_was_asked_for_is_done_before_it_quits() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let make = |name| installation::create(&store, name, "hill", "1.20.1").unwrap();
+        let all = [make("One"), make("Two")];
+        let (asks, _news, _first) = start(store.clone());
+        for name in ["a", "b", "c", "d"] {
+            for one in &all {
+                let change = Change::NewWorld(name.to_owned(), worlds::Mode::Survival);
+                asks.try_send(Ask::Change(one.clone(), change, 5)).unwrap();
+            }
+        }
+        finish(&asks);
+        for one in &all {
+            assert_eq!(worlds::list(&store, one).len(), 4);
+        }
+    }
 
     /// The window goes on at once, and what was last to be kept is there by the
     /// time the app goes, or anything asked after it begins.

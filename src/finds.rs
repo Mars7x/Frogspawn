@@ -135,9 +135,6 @@ pub enum Outcome {
     Clash(Added),
 }
 
-/// Two changes to one installation would trip over each other.
-static CHANGES: Mutex<()> = Mutex::new(());
-
 pub fn run(
     store: &Store,
     one: &Installation,
@@ -145,10 +142,18 @@ pub fn run(
     keep: usize,
     progress: &Progress,
 ) -> Result<Outcome> {
+    let id = one.id.clone();
+    crate::holds::alone(&[&id], || run_alone(store, one, task, keep, progress))
+}
+
+fn run_alone(
+    store: &Store,
+    one: &Installation,
+    task: Task,
+    keep: usize,
+    progress: &Progress,
+) -> Result<Outcome> {
     let fetcher = Fetcher::default();
-    let _alone = CHANGES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Another change may have been made while this one waited.
     let mut one = frogspawn_core::installation::list(store)?
         .into_iter()
