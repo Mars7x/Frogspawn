@@ -194,20 +194,18 @@ impl Launcher {
         }
         let page = Page::Project(Some(one.id.clone()), key.clone());
         let about = format!("about-{key}");
-        let about = self
-            .button(
-                about.clone(),
-                Button::new(about)
-                    .flat()
-                    .size(ButtonSize::Icon)
-                    .icon("go-next")
-                    .label(format!("About {}", added.name)),
-                style,
-                cx,
-                move |launcher, window, cx| launcher.go(page.clone(), window, cx),
-            )
-            // As bright as the arrow of any other row.
-            .text_color(style.muted);
+        let about = self.button(
+            about.clone(),
+            Button::new(about)
+                .flat()
+                .quiet()
+                .size(ButtonSize::Icon)
+                .icon("go-next")
+                .label(format!("About {}", added.name)),
+            style,
+            cx,
+            move |launcher, window, cx| launcher.go(page.clone(), window, cx),
+        );
         let ends = div()
             .block_mouse_except_scroll()
             // That arrow is a button, with room round it: moved over to be
