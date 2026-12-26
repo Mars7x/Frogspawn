@@ -725,7 +725,10 @@ impl Launcher {
         let open = Self::act(cx, move |launcher, window, _| {
             launcher.go(page.clone(), window);
         });
-        let shown = small_picture(&one.block, CORNERS);
+        // The banner lights, and shows round the block.
+        let shown = div()
+            .size_full()
+            .children(shown(block(&one.block), blocks::SMALL));
         let card = PictureCard::new(format!("open-{}", one.id), one.name.clone())
             .description("Open its page")
             .fill(colour)
