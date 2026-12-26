@@ -195,7 +195,10 @@ fn said(mode: Mode, numbers: &Numbers) -> Said {
 /// it, with so many screenshots.
 fn inside(one: &Installation, holds: &Holds, shots: usize) -> Said {
     let number = |of: usize| count(of as u64);
-    let sum = |of: fn(&Numbers) -> u64| holds.worlds.iter().map(|held| of(&held.numbers)).sum();
+    let sum = |of: fn(&Numbers) -> u64| {
+        let each = holds.worlds.iter().map(|held| of(&held.numbers));
+        each.fold(0, u64::saturating_add)
+    };
     let first = match &one.loader {
         Some(_) => {
             let on = |added: &&Added| added.on && added.sort == Sort::Mod;

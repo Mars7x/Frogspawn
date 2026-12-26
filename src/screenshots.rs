@@ -6,7 +6,9 @@ use frogspawn_core::store::Store;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 /// How wide a small copy is: twice the widest it's shown on the page.
@@ -15,6 +17,8 @@ const SMALL: u32 = 720;
 const TALL: u32 = 2880;
 /// Longer than any side of a picture the game takes.
 const LARGEST: u32 = 16_384;
+/// And more than it takes unpacked, even eight times as wide as a screen.
+const UNPACKED: u64 = 640 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Screenshot {
@@ -36,14 +40,27 @@ pub fn list(store: &Store) -> Vec<Screenshot> {
         })
         .collect();
     all.sort_by(|a, b| b.taken.cmp(&a.taken).then_with(|| b.path.cmp(&a.path)));
-    all.retain(|shot| match shot.small.exists() {
-        true => true,
-        false => shrink(&shot.path, &shot.small)
-            .inspect_err(|error| log::warn!("{} isn’t shown: {error}", shot.path.display()))
-            .is_ok(),
+    let mut broken = BROKEN.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|shot| {
+        if shot.small.exists() {
+            return true;
+        }
+        let which = (shot.path.clone(), shot.taken);
+        if broken.contains(&which) {
+            return false;
+        }
+        let made = shrink(&shot.path, &shot.small);
+        if let Err(error) = &made {
+            log::warn!("{} isn’t shown: {error}", shot.path.display());
+            broken.insert(which);
+        }
+        made.is_ok()
     });
     all
 }
+
+/// Those that can't be shown, which trying again wouldn't change.
+static BROKEN: Mutex<BTreeSet<(PathBuf, SystemTime)>> = Mutex::new(BTreeSet::new());
 
 /// The pictures in `folder`. The game can put anything there, so links out of
 /// it are passed over.
@@ -74,7 +91,7 @@ fn shrink(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let file = guard::open(from.parent().unwrap_or(from), from)?;
     let picture = PngDecoder::new(std::io::BufReader::new(file))?;
     let (width, height) = picture.dimensions();
-    if width.max(height) > LARGEST {
+    if width.max(height) > LARGEST || picture.total_bytes() > UNPACKED {
         return Err("it’s too large".into());
     }
     let mut picture = DynamicImage::from_decoder(picture)?;

@@ -197,6 +197,7 @@ fn walk_in(
                 walk_in(&next, &path, depth + 1, each)?;
             }
             Err(Errno::NOTDIR | Errno::LOOP) => match open_in(folder, name.as_ref()) {
+                Ok(file) if is_hollow(&file) => return Err(no_place(&path)),
                 Ok(file) => each(&path, Some(file))?,
                 // Gone since, or nothing to keep.
                 Err(None | Some(Errno::NOENT | Errno::NXIO)) => {}
@@ -207,6 +208,15 @@ fn walk_in(
         }
     }
     Ok(())
+}
+
+/// Whether a file only says it's huge: reading that would take hours. Some
+/// mods keep files that are larger than what's in them, but not like this.
+fn is_hollow(file: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    const HUGE: u64 = 64 << 30;
+    let about = file.metadata();
+    about.is_ok_and(|about| about.len() > HUGE && about.len() / 64 > about.blocks() * 512)
 }
 
 #[cfg(test)]
@@ -263,6 +273,22 @@ mod tests {
                 ("link", true)
             ]
         );
+    }
+
+    #[test]
+    fn a_file_with_nothing_in_it_isnt_read_for_hours() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = File::create(temp.path().join("a")).unwrap();
+        let mut read = 0;
+        for (size, right) in [(1 << 30, true), (1 << 40, false)] {
+            file.set_len(size).unwrap();
+            let walked = walk(temp.path(), temp.path(), &mut |_, _| {
+                read += 1;
+                Ok(())
+            });
+            assert_eq!(walked.is_ok(), right);
+        }
+        assert_eq!(read, 1);
     }
 
     #[test]

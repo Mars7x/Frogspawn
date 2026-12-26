@@ -38,6 +38,11 @@ const SEEN: f32 = 32.;
 const FAR_OUT: u32 = 12_550_821;
 /// The most parts looked up only for what's built there.
 const STARTS: usize = 48;
+/// How much a part of the world can tell of: more structures and mobs than
+/// the game or a farm ever puts in one.
+const MOST_BUILT: usize = 64;
+const MOST_REACHING: usize = 1024;
+const MOST_MOBS: usize = 2000;
 
 /// The scene round whoever played last in the world kept in `home` or, with
 /// nobody there yet, where players start. Nothing where there's no land yet,
@@ -301,6 +306,8 @@ fn things(
         }
     }
     let mut seen: Vec<(f32, Thing, Place)> = Vec::new();
+    // Those read for this: many can stand in one.
+    let mut more: HashMap<(i32, i32), Option<Part>> = HashMap::new();
     for one in &built {
         let Some(thing) = Thing::of(plain(&one.name)) else {
             continue;
@@ -309,11 +316,12 @@ fn things(
         let middle = [0, 2].map(|at| one.least[at].midpoint(one.most[at]));
         let key = (middle[0].div_euclid(PART), middle[1].div_euclid(PART));
         // Not all of those further off were read.
-        let more = match parts.contains_key(&key) || far > CLOSE_LARGE {
-            true => None,
-            false => world.part(key.0, key.1).ok().flatten(),
-        };
-        let part = parts.get(&key).or(more.as_ref());
+        let read = !parts.contains_key(&key) && far <= CLOSE_LARGE && more.len() < STARTS;
+        if read {
+            more.entry(key)
+                .or_insert_with(|| world.part(key.0, key.1).ok().flatten());
+        }
+        let part = parts.get(&key).or(more.get(&key).and_then(Option::as_ref));
         let there = part.and_then(|part| part.ground(middle[0], middle[1]));
         let stands = part.zip(there).and_then(|(part, ground)| {
             Some(Place::of(plain(part.biome(middle[0], ground, middle[1])?)))
@@ -447,7 +455,10 @@ struct Found {
 
 fn found(part: &Value) -> Vec<Found> {
     match part.get("Entities") {
-        Some(Value::List(all)) => all.iter().filter_map(Found::of).collect(),
+        Some(Value::List(all)) => {
+            let all = all.iter().take(MOST_MOBS);
+            all.filter_map(Found::of).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -946,7 +957,7 @@ impl Built {
                 most,
             })
         };
-        starts.iter().filter_map(one).collect()
+        starts.iter().filter_map(one).take(MOST_BUILT).collect()
     }
 
     fn far_from(&self, x: i32, z: i32) -> f32 {
@@ -1172,6 +1183,9 @@ impl Part {
                     let place = |at: &i64| (*at as i32, (*at >> 32) as i32);
                     reaching.extend(places.iter().take(64).map(place));
                 }
+                if reaching.len() > MOST_REACHING {
+                    break;
+                }
             }
         }
         reaching
@@ -1220,6 +1234,18 @@ impl Part {
 /// How high each of a part's 256 columns goes, from numbers of nine bits, or
 /// more in a world made taller.
 fn heights(data: &[i64]) -> Vec<i32> {
+    // Before 1.16 one could start in one number and end in the next.
+    if data.len() == 36 {
+        let one = |at: usize| {
+            let (long, shift) = (at * 9 / 64, at * 9 % 64);
+            let high = match data.get(long + 1) {
+                Some(next) if shift > 64 - 9 => (*next as u64) << (64 - shift),
+                _ => 0,
+            };
+            ((data[long] as u64 >> shift | high) & 0x1ff) as i32
+        };
+        return (0..256).map(one).collect();
+    }
     let bits = (4..=16)
         .find(|bits| 256usize.div_ceil(64 / bits) >= data.len())
         .filter(|_| !data.is_empty());
@@ -1620,6 +1646,33 @@ mod tests {
         data[0] = 100 | 141 << 9;
         let all = heights(&data);
         assert_eq!((all[0], all[1], all.len()), (100, 141, 256));
+        // As 1.13 to 1.15 have them, with none left out between.
+        let mut data = vec![0u64; 36];
+        for at in 0..256 {
+            let (long, shift) = (at * 9 / 64, at * 9 % 64);
+            data[long] |= (at as u64 + 200) << shift;
+            if shift > 55 {
+                data[long + 1] |= (at as u64 + 200) >> (64 - shift);
+            }
+        }
+        let data: Vec<i64> = data.into_iter().map(u64::cast_signed).collect();
+        assert_eq!(heights(&data), (200..456).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_part_says_only_so_much() {
+        let map = |of: Vec<(String, Value)>| Value::Map(of);
+        let piece = map(vec![("BB".into(), Value::Ints(vec![0, 60, 0, 9, 70, 9]))]);
+        let start = map(vec![("Children".into(), Value::List(vec![piece]))]);
+        let starts = (0..5000).map(|at| (format!("village_{at}"), start.clone()));
+        let far = (0..5000).map(|at| (format!("village_{at}"), Value::Longs(vec![at; 100])));
+        let all = map(vec![
+            ("starts".into(), map(starts.collect())),
+            ("References".into(), map(far.collect())),
+        ]);
+        let part = map(vec![("structures".into(), all)]);
+        assert_eq!(Built::all(&part).len(), MOST_BUILT);
+        assert!(Part::reaching(&part).len() <= MOST_REACHING + 64);
     }
 
     #[test]

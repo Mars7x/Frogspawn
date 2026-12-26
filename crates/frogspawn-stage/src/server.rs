@@ -56,6 +56,13 @@ const SHOWN: usize = 8;
 /// files of pictures a game may have open. Each takes one of the launcher's.
 const DRAWING: usize = 64;
 const FILES: usize = 128;
+/// How often the mouse may turn before the game is asked whether it's still
+/// there, however long ago that was: some mice tell of it 8000 times a second.
+const MOVES: usize = 4000;
+/// How many keyboards, mice and calls for the next picture a game may have
+/// at once. No game has more than a few.
+const DEVICES: usize = 16;
+const CALLS: usize = 1024;
 /// How often a game may go in and out of filling the screen.
 const TURNS: Duration = Duration::from_millis(250);
 
@@ -222,6 +229,8 @@ struct State {
     base: Option<xdg_wm_base::XdgWmBase>,
     asked: Instant,
     waiting: Option<Instant>,
+    /// How often the mouse has turned since the game was last asked.
+    turned: usize,
     frozen: bool,
 
     keyboards: Vec<wl_keyboard::WlKeyboard>,
@@ -272,6 +281,7 @@ impl State {
             base: None,
             asked: Instant::now(),
             waiting: None,
+            turned: 0,
             frozen: false,
             keyboards: Vec::new(),
             pointers: Vec::new(),
@@ -437,7 +447,8 @@ impl State {
             }
             return;
         }
-        self.callbacks.extend(callbacks);
+        let room = CALLS.saturating_sub(self.callbacks.len());
+        self.callbacks.extend(callbacks.into_iter().take(room));
         let Some(Some(buffer)) = buffer else {
             return;
         };
@@ -530,7 +541,8 @@ impl State {
             return;
         };
         match self.waiting {
-            None if self.asked.elapsed() >= ASK => {
+            None if self.asked.elapsed() >= ASK || self.turned >= MOVES => {
+                self.turned = 0;
                 self.asked = Instant::now();
                 self.waiting = Some(self.asked);
                 base.ping(self.serial());
@@ -596,6 +608,7 @@ impl State {
             }
             Input::Motion(x, y) => self.moved(x, y),
             Input::Turn { by, raw } => {
+                self.turned += 1;
                 let now = self.start.elapsed().as_micros() as u64;
                 for relative in &self.relatives {
                     let (high, low) = ((now >> 32) as u32, now as u32);
@@ -650,6 +663,7 @@ impl State {
         let Some(surface) = self.surface.clone().filter(|_| self.shown) else {
             return;
         };
+        self.turned += 1;
         let (dx, dy) = (x - self.at.0, y - self.at.1);
         self.at = (x, y);
         if !self.entered {
@@ -921,7 +935,10 @@ requests!(
             }
             wl_surface::Request::Frame { callback } => {
                 let callback = init.init(callback, ());
-                if let Ok(mut pending) = pending.lock() {
+                // Those over it are never called.
+                if let Ok(mut pending) = pending.lock()
+                    && pending.callbacks.len() < CALLS
+                {
                     pending.callbacks.push(callback);
                 }
             }
@@ -944,12 +961,17 @@ requests!(wl_seat::WlSeat, (), |state, _, request, _, init| {
             if keyboard.version() >= 4 {
                 keyboard.repeat_info(25, 500);
             }
-            state.keyboards.push(keyboard);
-            state.give_keyboard();
+            if state.keyboards.len() < DEVICES {
+                state.keyboards.push(keyboard);
+                state.give_keyboard();
+            }
         }
         wl_seat::Request::GetPointer { id } => {
-            state.pointers.push(init.init(id, ()));
-            state.entered = false;
+            let pointer = init.init(id, ());
+            if state.pointers.len() < DEVICES {
+                state.pointers.push(pointer);
+                state.entered = false;
+            }
         }
         wl_seat::Request::GetTouch { id } => {
             init.init(id, ());
@@ -987,7 +1009,10 @@ requests!(
     (),
     |state, _, request, _, init| {
         if let relative_manager::Request::GetRelativePointer { id, .. } = request {
-            state.relatives.push(init.init(id, ()));
+            let relative = init.init(id, ());
+            if state.relatives.len() < DEVICES {
+                state.relatives.push(relative);
+            }
         }
     }
 );

@@ -65,6 +65,60 @@ pub struct Death {
     pub by: Option<String>,
 }
 
+/// The blocks there were before 1.13, by the names they had as items: more
+/// than one could go by the same. Its jars only name how each looks.
+const OLD: &str = "stone grass dirt cobblestone planks sapling bedrock sand gravel gold_ore iron_ore coal_ore \
+    log log2 leaves leaves2 sponge glass lapis_ore lapis_block dispenser sandstone noteblock bed \
+    golden_rail detector_rail sticky_piston web tallgrass deadbush piston wool yellow_flower \
+    red_flower brown_mushroom red_mushroom gold_block iron_block stone_slab brick_block tnt \
+    bookshelf mossy_cobblestone obsidian torch mob_spawner oak_stairs chest diamond_ore \
+    diamond_block crafting_table farmland furnace wooden_door spruce_door birch_door jungle_door \
+    acacia_door dark_oak_door ladder rail stone_stairs lever stone_pressure_plate iron_door \
+    wooden_pressure_plate redstone_ore redstone_torch stone_button snow_layer ice snow cactus \
+    clay reeds jukebox fence spruce_fence birch_fence jungle_fence dark_oak_fence acacia_fence \
+    pumpkin netherrack soul_sand glowstone lit_pumpkin cake trapdoor monster_egg stonebrick \
+    brown_mushroom_block red_mushroom_block iron_bars glass_pane melon_block vine fence_gate \
+    spruce_fence_gate birch_fence_gate jungle_fence_gate dark_oak_fence_gate acacia_fence_gate \
+    brick_stairs stone_brick_stairs mycelium waterlily nether_brick nether_brick_fence \
+    nether_brick_stairs nether_wart enchanting_table brewing_stand cauldron end_portal_frame \
+    end_stone dragon_egg redstone_lamp wooden_slab sandstone_stairs emerald_ore ender_chest \
+    tripwire_hook emerald_block spruce_stairs birch_stairs jungle_stairs command_block beacon \
+    cobblestone_wall flower_pot wooden_button skull anvil trapped_chest \
+    light_weighted_pressure_plate heavy_weighted_pressure_plate daylight_detector redstone_block \
+    quartz_ore hopper quartz_block quartz_stairs activator_rail dropper stained_hardened_clay \
+    barrier iron_trapdoor hay_block carpet hardened_clay coal_block packed_ice acacia_stairs \
+    dark_oak_stairs slime double_plant stained_glass stained_glass_pane prismarine sea_lantern \
+    red_sandstone red_sandstone_stairs stone_slab2 end_rod chorus_plant chorus_flower \
+    purpur_block purpur_pillar purpur_stairs purpur_slab end_bricks grass_path \
+    repeating_command_block chain_command_block magma nether_wart_block red_nether_brick \
+    bone_block structure_void observer concrete concrete_powder structure_block sign banner \
+    repeater comparator";
+
+/// Whether `name` was a block's before 1.13.
+fn was_block(name: &str) -> bool {
+    let ends = ["_shulker_box", "_glazed_terracotta"];
+    ends.iter().any(|end| name.ends_with(end)) || OLD.split_whitespace().any(|old| old == name)
+}
+
+/// What a block from before 1.13 has been called since, where it's just one.
+fn renamed(name: &str) -> &str {
+    match name {
+        "grass" => "grass_block",
+        "brick_block" => "bricks",
+        "hardened_clay" => "terracotta",
+        "noteblock" => "note_block",
+        "web" => "cobweb",
+        "waterlily" => "lily_pad",
+        "lit_pumpkin" => "jack_o_lantern",
+        "slime" => "slime_block",
+        "magma" => "magma_block",
+        "golden_rail" => "powered_rail",
+        "nether_brick" => "nether_bricks",
+        "melon_block" => "melon",
+        name => name,
+    }
+}
+
 /// What a version has, from its jar.
 #[derive(Default, Serialize, Deserialize)]
 struct Known {
@@ -148,6 +202,8 @@ fn since(name: &str) -> String {
 struct Counts {
     /// By what's counted: `play_time`, `used`.
     all: HashMap<String, HashMap<String, u64>>,
+    /// Whether it's from before 1.13.
+    old: bool,
 }
 
 impl Counts {
@@ -168,6 +224,7 @@ impl Counts {
             return counts;
         }
         // Before 1.13: `stat.mineBlock.minecraft.stone`.
+        counts.old = true;
         for (name, count) in &all {
             let Some(name) = name.strip_prefix("stat.") else {
                 continue;
@@ -189,7 +246,8 @@ impl Counts {
     fn add(&mut self, kind: &str, name: &str, count: &Json) {
         let count = count.as_u64().unwrap_or(0);
         let of = self.all.entry(kind.to_owned()).or_default();
-        *of.entry(name.to_owned()).or_default() += count;
+        let so_far = of.entry(name.to_owned()).or_default();
+        *so_far = so_far.saturating_add(count);
     }
 
     fn of(&self, kind: &str, name: &str) -> u64 {
@@ -322,9 +380,14 @@ fn of(home: &Path, mode: Mode, known: &Known, died: Option<Death>) -> Numbers {
     let dead = mode == Mode::Hardcore && (counts.custom("deaths") > 0 || health == Some(0));
 
     // Most of what's used is no block.
-    let blocks = counts
-        .each("used")
-        .filter(|(name, count)| *count > 0 && known.blocks.contains(*name));
+    let blocks = counts.each("used").filter(|(name, count)| {
+        let block = match counts.old {
+            true => was_block(name),
+            false => known.blocks.contains(*name),
+        };
+        // Wheat is a block as it grows, but it's used on cows.
+        *count > 0 && block && *name != "wheat"
+    });
     let blocks: Vec<(&str, u64)> = blocks.collect();
     // The same one each time, where two are used as often.
     let most = blocks
@@ -368,7 +431,10 @@ fn of(home: &Path, mode: Mode, known: &Known, died: Option<Death>) -> Numbers {
         placed: blocks
             .iter()
             .fold(0, |all, (_, count)| all.saturating_add(*count)),
-        most: most.map(|(name, count)| ((*name).to_owned(), *count)),
+        most: most.map(|(name, count)| {
+            let name = if counts.old { renamed(name) } else { name };
+            (name.to_owned(), *count)
+        }),
         kinds: blocks.len(),
         death: dead.then(|| {
             // The game counts who did it, and that needs no words.
@@ -659,6 +725,29 @@ mod tests {
     }
 
     /// Whatever's there, it's read without a word.
+    #[test]
+    fn what_was_placed_long_ago() {
+        let read = |text: &[u8]| {
+            let folder = tempfile::tempdir().unwrap();
+            let stats = folder.path().join("stats");
+            std::fs::create_dir(&stats).unwrap();
+            std::fs::write(stats.join("one.json"), text).unwrap();
+            let numbers = of(folder.path(), Mode::Creative, &Known::default(), None);
+            (numbers.placed, numbers.kinds, numbers.most)
+        };
+        let placed = read(
+            br#"{"stat.useItem.minecraft.grass":9,"stat.useItem.minecraft.planks":7,
+                "stat.useItem.minecraft.white_shulker_box":1,"stat.useItem.minecraft.wheat":50,
+                "stat.useItem.minecraft.iron_pickaxe":90}"#,
+        );
+        assert_eq!(placed, (17, 3, Some(("grass_block".into(), 9))));
+        // The same one by both its names, more than can be counted.
+        let much = u64::MAX;
+        let text = format!(r#"{{"stats":{{"used":{{"minecraft:a":{much},"a":{much}}}}}}}"#);
+        assert_eq!(read(text.as_bytes()).0, 0);
+        assert_eq!(Counts::read(text.as_bytes()).of("used", "a"), much);
+    }
+
     #[test]
     fn nonsense_is_nothing() {
         let folder = tempfile::tempdir().unwrap();
