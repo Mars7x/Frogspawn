@@ -34,7 +34,7 @@ impl Launcher {
             "installation-still",
             same,
             move |launcher, style, window, cx| {
-                launcher.installation_inside(&of, phone, style, window, cx)
+                launcher.installation_inside(&of, width, phone, style, window, cx)
             },
         );
         NavigationPage::new(format!("installation-{}", one.id), one.name.clone())
@@ -54,6 +54,7 @@ impl Launcher {
     fn installation_inside(
         &self,
         one: &Installation,
+        width: f32,
         phone: bool,
         style: &Style,
         window: &mut Window,
@@ -130,7 +131,7 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap(px(space::M))
-                    .child(div().w(px(if phone { 130. } else { 260. })).child(memory))
+                    .child(div().w(px((width * 0.4).clamp(130., 260.))).child(memory))
                     .child(
                         div()
                             .w(px(48.))
