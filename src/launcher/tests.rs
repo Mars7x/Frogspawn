@@ -1023,7 +1023,10 @@ fn a_copy_is_made_and_changed_instead(cx: &mut TestAppContext) {
     tried.window.update(|_, cx| {
         launcher.update(cx, |launcher, _| {
             launcher.then_change = Some(("Changing version".into(), Task::GoBack));
+            launcher.pages = vec![Page::Installation(of.clone())];
             launcher.copy(&of);
+            // Not twice, and not played halfway.
+            assert!(!launcher.free(&of));
         });
     });
     let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
@@ -1039,6 +1042,9 @@ fn a_copy_is_made_and_changed_instead(cx: &mut TestAppContext) {
         .any(|ask| matches!(ask, Ask::Task(_, one, Task::GoBack, ..) if one.id == made.id));
     assert!(changed);
     assert_eq!(tried.has(|launcher| launcher.all.len()), 2);
+    let shown = Some(Page::Installation(made.id.clone()));
+    assert_eq!(tried.has(|launcher| launcher.pages.last().cloned()), shown);
+    assert!(tried.has(|launcher| launcher.free(&id)));
 }
 
 #[skaera::test]
@@ -1171,7 +1177,7 @@ fn many_worlds_are_drawn_in_part(cx: &mut TestAppContext) {
     holds.worlds = (0..300)
         .map(|at| {
             let mut held = first.clone();
-            held.world.folder = format!("world-{at}").into();
+            held.world.folder = format!("world-{at}");
             held.world.name = format!("World {at}");
             held
         })

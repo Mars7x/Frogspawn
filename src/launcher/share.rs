@@ -1,6 +1,6 @@
 //! An installation copied, or sent to a friend as a file and opened from one.
 
-use super::{Launcher, Open};
+use super::{Launcher, Open, Page};
 use crate::finds::{Sent, Task};
 use crate::holds::Change;
 use crate::work::{Ask, Wanted};
@@ -28,6 +28,9 @@ impl Launcher {
             send = send.value("Changed since you sent it");
         }
         let mut copy = row("copy", "Make a copy");
+        if self.copying.as_ref() == Some(&id) {
+            copy = copy.value("Copying");
+        }
         // Not while it's open, or being changed.
         if free {
             let of = id.clone();
@@ -61,10 +64,12 @@ impl Launcher {
             let name = free_name(&format!("{} copy", one.name), &self.all);
             let block = crate::blocks::free(&self.all);
             self.alter(&one, Change::Copy(name, block));
+            self.copying = Some(one.id);
         }
     }
 
-    /// The copy is there: what was to be done with it is, or it's shown.
+    /// The copy is there: it's shown, if the one it's of still is, and what
+    /// was to be done with it is.
     pub(super) fn copied(
         &mut self,
         one: Installation,
@@ -73,7 +78,12 @@ impl Launcher {
     ) {
         self.all.insert(0, one.clone());
         self.look_at(&one.id);
-        self.show_top(window);
+        let of = self.copying.take().map(Page::Installation);
+        if of.is_some() && self.pages.last() == of.as_ref() {
+            self.go(Page::Installation(one.id.clone()), window, cx);
+        } else {
+            self.say(format!("{} is ready", one.name), cx);
+        }
         if let Some((name, task)) = self.then_change.take() {
             self.begin(&one, name, task, cx);
         }

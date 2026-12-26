@@ -151,7 +151,8 @@ impl Launcher {
     /// Whether something about `id` is being changed.
     pub(super) fn busy(&self, id: &str) -> bool {
         let mut jobs = self.jobs.iter();
-        jobs.any(|job| job.of.as_deref() == Some(id) && job.failed.is_none())
+        self.copying.as_deref() == Some(id)
+            || jobs.any(|job| job.of.as_deref() == Some(id) && job.failed.is_none())
     }
 
     /// Starts a change to the mods of `one`, called `name` in the downloads.

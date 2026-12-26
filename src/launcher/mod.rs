@@ -284,6 +284,8 @@ pub struct Launcher {
     /// once it's made.
     on_copy: bool,
     then_change: Option<(String, Task)>,
+    /// The one a copy is being made of.
+    copying: Option<String>,
     /// How many of its choices each installation is still to keep.
     choosing: HashMap<String, usize>,
     /// The page of the settings that's shown, and how large everything is.
@@ -481,6 +483,7 @@ impl Launcher {
             with_worlds: false,
             on_copy: false,
             then_change: None,
+            copying: None,
             choosing: HashMap::new(),
             settings_page: 0,
             kept: None,
@@ -814,6 +817,7 @@ impl Launcher {
             },
             News::Changed(Err(why)) => {
                 self.then_change = None;
+                self.copying = None;
                 // What’s shown may not be so.
                 for id in std::mem::take(&mut self.choosing).into_keys() {
                     self.look_at(&id);
