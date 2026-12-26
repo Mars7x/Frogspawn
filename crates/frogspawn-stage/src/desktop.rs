@@ -10,14 +10,15 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 };
 
 /// A picture's kind: its four letters, and how it lies in memory.
-pub(crate) type Format = (u32, u64);
+pub type Format = (u32, u64);
 
 /// The desktop's keyboard layout, and the pictures its graphics take.
 #[derive(Default)]
 pub struct Desktop {
     /// An XKB keymap and its length.
     pub(crate) keymap: Option<(OwnedFd, u32)>,
-    pub(crate) formats: Vec<Format>,
+    /// The kinds of picture it takes.
+    pub formats: Vec<Format>,
     pub(crate) device: Vec<u8>,
     table: Vec<Format>,
     keyboard: bool,

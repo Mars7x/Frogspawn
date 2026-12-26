@@ -42,6 +42,8 @@ pub enum Input {
     Scroll(f64, f64),
     /// This picture is on screen.
     Drawn(u64),
+    /// This one never will be, as a newer one came before it was drawn.
+    Unseen(u64),
     /// What to paste, just before the key that does: the game can't read the
     /// clipboard on its own.
     Paste(String),

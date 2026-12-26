@@ -1,5 +1,6 @@
 //! A small program in the place of a game, for what a real one does now and
-//! then: copying, pasting and opening more than one window.
+//! then: copying, pasting, opening more than one window and drawing as fast as
+//! it can.
 
 use frogspawn_stage::{Desktop, Event, Input, Stage};
 use std::io::{Read, Write};
@@ -7,11 +8,14 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
     wl_data_source, wl_registry, wl_seat, wl_surface,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
+};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+    zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_v1 as dmabuf,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -27,6 +31,23 @@ struct Game {
     told: Vec<xdg_toplevel::XdgToplevel>,
     /// How often it was told to draw again.
     draws: usize,
+    /// The pictures it can draw into.
+    free: Vec<wl_buffer::WlBuffer>,
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for Game {
+    fn event(
+        game: &mut Self,
+        buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            game.free.push(buffer.clone());
+        }
+    }
 }
 
 impl Dispatch<wl_callback::WlCallback, ()> for Game {
@@ -116,6 +137,8 @@ delegate_noop!(Game: ignore wl_surface::WlSurface);
 delegate_noop!(Game: ignore wl_data_offer::WlDataOffer);
 delegate_noop!(Game: ignore xdg_wm_base::XdgWmBase);
 delegate_noop!(Game: ignore xdg_surface::XdgSurface);
+delegate_noop!(Game: ignore dmabuf::ZwpLinuxDmabufV1);
+delegate_noop!(Game: ignore params::ZwpLinuxBufferParamsV1);
 
 struct Playing {
     stage: Stage,
@@ -126,8 +149,12 @@ struct Playing {
 }
 
 fn play() -> Playing {
+    play_on(Desktop::default())
+}
+
+fn play_on(desktop: Desktop) -> Playing {
     let (tell, events) = async_channel::unbounded();
-    let (stage, line) = Stage::open(Desktop::default(), (640, 480), tell).unwrap();
+    let (stage, line) = Stage::open(desktop, (640, 480), tell).unwrap();
     let connection = Connection::from_socket(UnixStream::from(line)).unwrap();
     let (globals, queue) = registry_queue_init::<Game>(&connection).unwrap();
     Playing {
@@ -239,4 +266,56 @@ fn a_window_is_back_once_the_one_over_it_closes() {
     assert_eq!(told(&mut playing), [first.2.id().protocol_id()]);
     playing.stage.send(Input::Size(800, 600));
     assert_eq!(told(&mut playing), [first.2.id().protocol_id()]);
+}
+
+/// A game that doesn't wait for the display draws many pictures for each that's
+/// shown, into the few it has.
+#[test]
+fn a_game_that_does_not_wait_never_runs_out_of_pictures() {
+    const KIND: u32 = u32::from_le_bytes(*b"XR24");
+    let mut desktop = Desktop::default();
+    desktop.formats.push((KIND, 0));
+    let mut playing = play_on(desktop);
+    let handle = playing.queue.handle();
+    let globals = &playing.globals;
+    let compositor: wl_compositor::WlCompositor = globals.bind(&handle, 1..=5, ()).unwrap();
+    let base: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=3, ()).unwrap();
+    let pictures: dmabuf::ZwpLinuxDmabufV1 = globals.bind(&handle, 4..=4, ()).unwrap();
+    let surface = compositor.create_surface(&handle, ());
+    let role = base.get_xdg_surface(&surface, &handle, ());
+    let _window = role.get_toplevel(&handle, ());
+    // Mesa has four.
+    for _ in 0..4 {
+        // Any memory will do, as nothing looks at it.
+        let memory = rustix::fs::memfd_create("picture", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        rustix::fs::ftruncate(&memory, 64 * 64 * 4).unwrap();
+        let described = pictures.create_params(&handle, ());
+        described.add(memory.as_fd(), 0, 0, 64 * 4, 0, 0);
+        let flags = params::Flags::empty();
+        let buffer = described.create_immed(64, 64, KIND, flags, &handle, ());
+        playing.game.free.push(buffer);
+    }
+    let (mut shown, mut drawn) = (0, 0);
+    for turn in 1..=40 {
+        let next = playing.game.free.pop();
+        let next = next.unwrap_or_else(|| panic!("none left for picture {turn}"));
+        surface.attach(Some(&next), 0, 0);
+        surface.commit();
+        playing.listen();
+        // What the window does with it.
+        while let Ok(event) = playing.events.try_recv() {
+            if let Event::Picture(picture) = event {
+                if shown > drawn {
+                    playing.stage.send(Input::Unseen(shown));
+                }
+                shown = picture.number;
+            }
+        }
+        if turn % 10 == 0 {
+            drawn = shown;
+            playing.stage.send(Input::Drawn(shown));
+        }
+        playing.listen();
+    }
+    assert_eq!(shown, 40);
 }

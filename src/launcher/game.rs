@@ -60,6 +60,8 @@ pub(super) struct Game {
     /// When its display opened: from then on it's starting.
     since: Option<Instant>,
     picture: Option<Rc<RefCell<Picture>>>,
+    /// The newest of its pictures that was drawn.
+    drawn: Rc<Cell<u64>>,
     /// Whether it shows no pointer, or holds it to look around.
     hidden: bool,
     locked: bool,
@@ -323,6 +325,7 @@ impl Launcher {
             stage: None,
             since: None,
             picture: None,
+            drawn: Rc::default(),
             hidden: false,
             locked: false,
             holds: false,
@@ -490,10 +493,18 @@ impl Launcher {
     /// The game's next picture goes where its last one was, with nothing else
     /// of the window drawn again. Gives back any other news.
     pub(super) fn next_picture(&self, news: News, window: &mut Window) -> Option<News> {
-        let shown = self.game.as_ref().and_then(|game| game.picture.as_ref());
+        let game = self.game.as_ref();
+        let shown = game.and_then(|game| Some((game, game.picture.as_ref()?)));
         match (news, shown) {
-            (News::Game(which, Event::Picture(picture)), Some(shown)) if self.is_open(&which) => {
-                shown.replace(picture);
+            (News::Game(which, Event::Picture(picture)), Some((game, shown)))
+                if self.is_open(&which) =>
+            {
+                let old = shown.replace(picture).number;
+                if let Some(stage) = &game.stage
+                    && old > game.drawn.get()
+                {
+                    stage.send(Input::Unseen(old));
+                }
                 window.live_on();
                 None
             }
@@ -1035,6 +1046,7 @@ impl Launcher {
         };
         let scale = window.scale_factor();
         let area = game.area.clone();
+        let newest = game.drawn.clone();
         let at = {
             let area = area.clone();
             move |point: Point<Pixels>| {
@@ -1064,6 +1076,7 @@ impl Launcher {
                         let shown = shown.borrow();
                         let buffer = &shown.buffer;
                         shapes.paint_dma_buf(bounds, frame(buffer), buffer.opaque);
+                        newest.set(shown.number);
                         stage.send(Input::Drawn(shown.number));
                     });
                 },

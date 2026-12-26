@@ -545,6 +545,16 @@ impl State {
         self.go_on();
     }
 
+    /// Picture `number` goes back to the game at once. One that doesn't wait for
+    /// the display would soon have none left to draw into.
+    fn unseen(&mut self, number: u64) {
+        if let Some(at) = self.passed.iter().position(|one| one.number == number)
+            && let Some(old) = self.passed.remove(at)
+        {
+            old.buffer.release();
+        }
+    }
+
     /// The game may draw its next picture.
     fn go_on(&mut self) {
         self.drawn = Instant::now();
@@ -610,6 +620,7 @@ impl State {
                 }
             }
             Input::Drawn(number) => self.drawn(number),
+            Input::Unseen(number) => self.unseen(number),
             Input::Focus(focused) => {
                 if self.focused != focused {
                     self.focused = focused;
