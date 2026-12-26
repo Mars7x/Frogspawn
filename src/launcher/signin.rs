@@ -366,8 +366,11 @@ impl Launcher {
 
     /// Microsoft wants to know again who they are, before `place` opens.
     pub(super) fn signed_out(&mut self) {
-        let game = self.game.as_ref();
-        if let Some((id, place)) = game.map(|game| (game.id.clone(), game.place.clone())) {
+        let game = self.game.as_mut().map(|game| {
+            game.wont_begin();
+            (game.id.clone(), game.place.clone())
+        });
+        if let Some((id, place)) = game {
             self.stop_signing();
             self.open = Some(Open::Again(id, place));
         }

@@ -836,7 +836,7 @@ fn game(
     if let Err(error) = kept {
         log::warn!("How a world ended isn’t noted down: {error}");
     }
-    ended
+    Ok(ended? && !crash::broke_off(store, one, began))
 }
 
 #[cfg(test)]

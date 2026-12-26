@@ -669,6 +669,12 @@ fn a_game_that_shows_nothing_is_looked_into(cx: &mut TestAppContext) {
         let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
         assert_eq!(asked.any(|ask| matches!(ask, Ask::Crash(..))), looked);
     }
+    // Not when it's known why.
+    tried.choose("Launch");
+    tried.hear(News::SignedOut);
+    tried.ended(Ok(true));
+    let mut asked = std::iter::from_fn(|| tried.asked.try_recv().ok());
+    assert!(!asked.any(|ask| matches!(ask, Ask::Crash(..))));
 }
 
 #[test]

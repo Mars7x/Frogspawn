@@ -6,6 +6,7 @@
 
 use crate::installation::Installation;
 use crate::loader::{Jar, open, part};
+use crate::looks;
 use crate::modrinth::Sort;
 use crate::mods::{self, Added};
 use crate::store::Store;
@@ -52,6 +53,33 @@ pub fn look(store: &Store, one: &Installation, began: u64) -> Crash {
         cause: cause(&text, known),
         report: shown(&text),
     }
+}
+
+/// Whether `one`, which ended by itself as if all were well, broke off: the
+/// versions before 1.6 say so of a crash too. They write what went wrong where
+/// they run, and stop.
+pub fn broke_off(store: &Store, one: &Installation, began: u64) -> bool {
+    if looks::age(&one.version) >= (1, 6, 0) {
+        return false;
+    }
+    if written(&one.game_folder(store).join("crash-reports"), began).is_some() {
+        return true;
+    }
+    let log = end_of(&one.folder(store).join("log.txt"), LOG).unwrap_or_default();
+    let mut lines = log.lines().rev().map(str::trim);
+    if !lines.any(|line| line.ends_with("Stopping!")) {
+        return false;
+    }
+    let mut trace = lines
+        .skip_while(|line| line.is_empty())
+        .take_while(|line| line.starts_with("at ") || line.starts_with("... "));
+    trace.any(|line| {
+        let runs = |of| {
+            line.strip_prefix("at ")
+                .is_some_and(|line| line.starts_with(of))
+        };
+        line.contains(".run(") && (runs("net.minecraft.client.") || runs("com.mojang.minecraft."))
+    })
 }
 
 /// The newest report written since `began`.
@@ -333,6 +361,30 @@ mod tests {
         assert_eq!(look(&store, &one, 0).report, said);
         let later = installation::now() + 60;
         assert_eq!(look(&store, &one, later).cause, Cause::Unknown);
+    }
+
+    #[test]
+    fn the_oldest_say_all_is_well_when_it_isnt() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let one = installation::create(&store, "Old", "hill", "b1.7.3").unwrap();
+        let broke = |log: &str| {
+            std::fs::write(one.folder(&store).join("log.txt"), log).unwrap();
+            broke_off(&store, &one, 0)
+        };
+        let main = "java.lang.X: 9\n\tat kv.c(SourceFile:251)\n\
+            \tat net.minecraft.client.Minecraft.run(SourceFile:754)\n\
+            \tat java.lang.Thread.run(Thread.java:750)\n";
+        assert!(broke(&format!(
+            "{main}Stopping!\n\nSoundSystem shutting down...\n"
+        )));
+        // It went on after that one.
+        assert!(!broke(&format!("{main}Saving\nStopping!\n")));
+        assert!(!broke(main));
+        // Something else broke, not the game.
+        let other = "java.io.X\n\tat bkg.run(SourceFile:113)\n\tat java.lang.Thread.run(T:1)\n";
+        assert!(!broke(&format!("{other}2012 [CLIENT] [INFO] Stopping!\n")));
+        assert!(!broke(""));
     }
 
     #[test]

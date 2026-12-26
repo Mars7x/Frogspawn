@@ -138,6 +138,11 @@ pub(super) fn fills(event: &KeyDownEvent) -> bool {
 }
 
 impl Game {
+    /// It ends without having begun, and it's known why.
+    pub(super) fn wont_begin(&mut self) {
+        self.then = Then::Stay;
+    }
+
     /// Whether it's still to show its first picture.
     pub fn is_starting(&self) -> bool {
         self.picture.is_none()
