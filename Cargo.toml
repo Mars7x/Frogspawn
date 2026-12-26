@@ -34,11 +34,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
+frogspawn-box = { path = "crates/frogspawn-box" }
 frogspawn-core = { path = "crates/frogspawn-core" }
 frogspawn-stage = { path = "crates/frogspawn-stage" }
 frogspawn-sound = { path = "crates/frogspawn-sound" }
@@ -66,6 +68,68 @@ tempfile.workspace = true
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# What only waits for the network, the desktop or a key is made small, not fast:
+# together a megabyte less.
+[profile.release.package.zbus]
+opt-level = "s"
+
+[profile.release.package.zvariant]
+opt-level = "s"
+
+[profile.release.package.zbus_names]
+opt-level = "s"
+
+[profile.release.package.atspi-common]
+opt-level = "s"
+
+[profile.release.package.atspi-proxies]
+opt-level = "s"
+
+[profile.release.package.accesskit_unix]
+opt-level = "s"
+
+[profile.release.package.accesskit_atspi_common]
+opt-level = "s"
+
+[profile.release.package.accesskit_consumer]
+opt-level = "s"
+
+[profile.release.package.ureq]
+opt-level = "s"
+
+[profile.release.package.ureq-proto]
+opt-level = "s"
+
+[profile.release.package.http]
+opt-level = "s"
+
+[profile.release.package.httparse]
+opt-level = "s"
+
+[profile.release.package.rustls]
+opt-level = "s"
+
+[profile.release.package.rustls-webpki]
+opt-level = "s"
+
+[profile.release.package.kbvm]
+opt-level = "s"
+
+[profile.release.package.usvg]
+opt-level = "s"
+
+[profile.release.package.simplecss]
+opt-level = "s"
+
+[profile.release.package.roxmltree]
+opt-level = "s"
+
+[profile.release.package.svgtypes]
+opt-level = "s"
+
+[profile.release.package.seccompiler]
+opt-level = "s"
 
 # Dependencies are optimised in debug builds too, so a debug window starts
 # and scrolls as it should.

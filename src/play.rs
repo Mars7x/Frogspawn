@@ -80,15 +80,14 @@ pub fn run(
     };
     let mut boxed = Command::new("flatpak-spawn");
     boxed
-        .args(["--sandbox", "--watch-bus", "--clear-env"])
-        .args(passed_on())
+        .args(["--sandbox", "--watch-bus"])
+        .args(left_out())
         .arg("--sandbox-flag=share-gpu")
         .arg(path("--sandbox-expose-path=", &game.folder))
         .arg(path("--sandbox-expose-path=", &game.natives))
         .arg(path("--sandbox-expose-path-ro=", &game.reads))
         .arg(path("--directory=", &game.folder))
         .arg(format!("--forward-fd={number}"))
-        .args(["--unset-env=DISPLAY", "--unset-env=WAYLAND_DISPLAY"])
         .arg("--env=XDG_SESSION_TYPE=wayland")
         .arg(format!("--env=FROGSPAWN_SIZE={wide}x{high}"))
         .arg(path("--env=FROGSPAWN_SOUND=", &game.natives.join(SOUND)))
@@ -115,23 +114,17 @@ pub fn run(
     Ok(ended? || progress.check().is_err())
 }
 
-/// What a game is told of the desktop it's on: its language, the time where it
-/// is, and which graphics card to use. The rest could be anything, such as keys
-/// to other places, and a mod could read it.
-fn passed_on() -> Vec<std::ffi::OsString> {
-    const WHOLE: [&str; 4] = ["LANG", "LANGUAGE", "TZ", "DRI_PRIME"];
-    const STARTS: [&str; 5] = ["LC_", "MESA_", "__NV_", "__GLX_", "__EGL_"];
-    let known =
-        |name: &str| WHOLE.contains(&name) || STARTS.iter().any(|start| name.starts_with(start));
-    let all = std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(known));
-    let each = all.map(|(name, value)| {
-        let mut word = std::ffi::OsString::from("--env=");
+/// Has a sandbox start without what a game may not see. What the desktop has
+/// that Frogspawn hasn't is left out inside, by `frogspawn-box`.
+fn left_out() -> impl Iterator<Item = std::ffi::OsString> {
+    let all = std::env::vars_os().filter(|(name, _)| !frogspawn_box::may_see(name));
+    let display = ["DISPLAY", "WAYLAND_DISPLAY"].map(std::ffi::OsString::from);
+    let names = all.map(|(name, _)| name).chain(display);
+    names.map(|name| {
+        let mut word = std::ffi::OsString::from("--unset-env=");
         word.push(name);
-        word.push("=");
-        word.push(value);
         word
-    });
-    each.collect()
+    })
 }
 
 /// A way to the camera from the desktop, which asks whoever plays the first
@@ -150,12 +143,11 @@ pub fn step(step: &Step, progress: &Progress) -> frogspawn_core::Result<()> {
         words
     };
     let done = Command::new("flatpak-spawn")
-        .args(["--sandbox", "--watch-bus", "--no-network", "--clear-env"])
-        .args(passed_on())
+        .args(["--sandbox", "--watch-bus", "--no-network"])
+        .args(left_out())
         .arg(path("--sandbox-expose-path=", &step.writes))
         .arg(path("--sandbox-expose-path-ro=", &step.reads))
         .arg(path("--directory=", &step.writes))
-        .args(["--unset-env=DISPLAY", "--unset-env=WAYLAND_DISPLAY"])
         .arg(&step.program)
         .args(&step.args)
         .stdin(Stdio::null())

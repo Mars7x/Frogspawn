@@ -2,7 +2,7 @@
 //! for both kinds of computer and keeps getting security fixes for old ones.
 
 use crate::fetch::{Check, Fetcher, File, Progress};
-use crate::store::Store;
+use crate::store::{Store, is_old};
 use crate::{Arch, Error, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -152,6 +152,12 @@ pub fn put_renewed(store: &Store) -> Result<()> {
     let folder = store.shared().join("java");
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
+        // Left by one that was stopped as it was unpacked.
+        if name.as_encoded_bytes().starts_with(b".tmp") && is_old(&entry) {
+            let path = entry.path();
+            let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
+            continue;
+        }
         let major = name.to_str().and_then(|name| name.strip_suffix(NEW));
         let Some(major) = major.and_then(|major| major.parse().ok()) else {
             continue;

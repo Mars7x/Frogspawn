@@ -1016,6 +1016,7 @@ name = "frogspawn"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "frogspawn-box",
  "frogspawn-core",
  "frogspawn-sound",
  "frogspawn-stage",

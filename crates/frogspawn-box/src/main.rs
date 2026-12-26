@@ -3,7 +3,8 @@
 //! A game runs in a sandbox of its own, but one with the internet can still
 //! reach the desktop's X11 socket, which is found by name and not by file. So
 //! this runs inside the sandbox first: it gives up that reach for good
-//! (Landlock's "abstract socket" scope), then becomes the game.
+//! (Landlock's "abstract socket" scope), then becomes the game, which sees no
+//! more of the environment than it needs.
 //!
 //! `frogspawn-box SOCKET PROGRAM ARGS...`: SOCKET is the number of the open
 //! file that's the game's only way to a display.
@@ -63,8 +64,11 @@ fn main() {
     if let Err(error) = give_up_abstract_sockets() {
         eprintln!("Abstract sockets stay in reach: {error}");
     }
+    let seen = std::env::vars_os().filter(|(name, _)| frogspawn_box::may_see(name));
     let error = std::process::Command::new(&program)
         .args(args)
+        .env_clear()
+        .envs(seen)
         .env("WAYLAND_SOCKET", socket)
         .exec();
     eprintln!("Couldn’t start {}: {error}", program.display());
