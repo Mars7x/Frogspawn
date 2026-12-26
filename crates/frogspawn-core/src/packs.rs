@@ -103,6 +103,7 @@ struct Listed {
     path: String,
     hashes: modrinth::Hashes,
     downloads: Vec<String>,
+    /// Nothing where the pack doesn't say.
     #[serde(default)]
     file_size: u64,
     #[serde(default)]
@@ -273,7 +274,7 @@ pub fn install(
                     url,
                     path: here,
                     check: Check::Sha512(listed.hashes.sha512.clone()),
-                    size: Some(listed.file_size),
+                    size: (listed.file_size > 0).then_some(listed.file_size),
                 });
             }
         }

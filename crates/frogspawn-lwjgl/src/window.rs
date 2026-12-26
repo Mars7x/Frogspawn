@@ -86,7 +86,7 @@ extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int
     };
     let is = is.unwrap_or_else(|| {
         // GLFW complains of those that type nothing, Shift among them.
-        let name = match LETTERS.contains(&number) {
+        let name = match types(number) {
             true => unsafe {
                 glfw!(c"glfwGetKeyName", fn(c_int, c_int) -> *const c_char)(-1, number)
             },
@@ -105,21 +105,26 @@ extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int
     happened(4, [is.into(), action.into(), held.into()]);
 }
 
-/// From the key right of 0 to the last of the row below.
-const LETTERS: std::ops::RangeInclusive<c_int> = 12..=53;
+/// Whether a key is among those that change places from one layout to another.
+fn types(number: c_int) -> bool {
+    ROWS.iter()
+        .any(|(first, row)| (*first..first + row.len() as c_int).contains(&number))
+}
+
+/// The keys of an American keyboard, from the number of the first in each row.
+const ROWS: [(c_int, &str); 4] = [
+    (12, "-="),
+    (16, "qwertyuiop[]"),
+    (30, "asdfghjkl;'`"),
+    (43, "\\zxcvbnm,./"),
+];
 
 /// The key LWJGL 2 took `number` for, which types `name`: it went by the
 /// layout, so that A is where the A is. Others, the digits among them, are
 /// where they'd be on an American keyboard.
 fn by_layout(number: c_int, name: &str) -> c_int {
-    const ROWS: [(c_int, &str); 4] = [
-        (12, "-="),
-        (16, "qwertyuiop[]"),
-        (30, "asdfghjkl;'`"),
-        (43, "\\zxcvbnm,./"),
-    ];
     // Those beside the letters type some of the same.
-    if !LETTERS.contains(&number) {
+    if !types(number) {
         return number;
     }
     let place = |(first, row): (c_int, &str)| Some(first + row.find(name)? as c_int);
@@ -537,7 +542,7 @@ pub unsafe extern "system" fn Java_org_lwjgl_BufferUtils_getBufferAddress(
 
 #[cfg(test)]
 mod tests {
-    use super::{by_layout, on_pad};
+    use super::{by_layout, on_pad, types};
 
     #[test]
     fn the_number_pad_goes_by_num_lock() {
@@ -582,5 +587,7 @@ mod tests {
         assert_eq!(by_layout(83, "."), 83);
         assert_eq!(by_layout(57, ""), 57);
         assert_eq!(by_layout(28, ""), 28);
+        // Backspace, Tab, Enter, Ctrl and Shift type nothing.
+        assert_eq!([14, 15, 28, 29, 42, 54].map(types), [false; 6]);
     }
 }

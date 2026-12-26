@@ -945,7 +945,7 @@ pub fn apply(
     fetcher: &Fetcher,
     store: &Store,
     one: &mut Installation,
-    next: Next,
+    mut next: Next,
     why: Option<&str>,
     progress: &Progress,
 ) -> Result<()> {
@@ -958,11 +958,19 @@ pub fn apply(
             url: new.url.clone(),
             path: sorted(coming.path(), new.added.sort, &new.added.file)?,
             check: Check::Sha512(new.sha512.clone()),
-            size: Some(new.added.size),
+            size: (new.added.size > 0).then_some(new.added.size),
         })
     });
     fetcher.all(&files.collect::<Result<Vec<_>>>()?, progress)?;
     progress.check()?;
+    // Not every pack says how large its files are.
+    let unknown = next.new.iter_mut().map(|new| &mut new.added);
+    for added in unknown.chain(&mut next.all).filter(|one| one.size == 0) {
+        let here = sorted(coming.path(), added.sort, &added.file)?;
+        if let Ok(about) = std::fs::metadata(here) {
+            added.size = about.len();
+        }
+    }
 
     let was = list(store, one);
     let game = one.game_folder(store);
@@ -1428,6 +1436,39 @@ mod tests {
         // An older one isn't an update.
         let found = held_back(&all, vec![next(&sodium, "0", &[])]);
         assert_eq!(found, Updates::default());
+    }
+
+    #[test]
+    fn a_file_of_unknown_size_is_added() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one = installation::create(&store, "Pack", "hill", "1.20.1").unwrap();
+        let from = crate::fetch::tests::serve(|_| Some(b"a mod".to_vec())) + "/a";
+        let mut new = next(&added("sodium", "1", &[]), "1", &[]).1;
+        new.added.size = 0;
+        new.url = from;
+        new.sha512 = crate::sum::sum(crate::sum::Kind::Sha512, b"a mod");
+        let change = Next {
+            was: Vec::new(),
+            version: one.version.clone(),
+            loader: None,
+            all: vec![new.added.clone()],
+            new: vec![new],
+            files: Vec::new(),
+        };
+        let fetcher = Fetcher::plain();
+        apply(
+            &fetcher,
+            &store,
+            &mut one,
+            change,
+            None,
+            &Progress::default(),
+        )
+        .unwrap();
+        let there = list(&store, &one);
+        assert_eq!((there.len(), there[0].size), (1, 5));
+        assert_eq!(there[0].name, "sodium");
     }
 
     #[test]
