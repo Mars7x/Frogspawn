@@ -263,9 +263,9 @@ pub struct Launcher {
     under_way: HashMap<String, ToastId>,
     /// What was taken back while its installation was played, till it isn’t.
     undo_after: Vec<(Installation, Undo)>,
-    /// The cape others see of each account, by who it is, as far as is known:
-    /// kept as another’s asked for.
-    capes_seen: HashMap<String, Option<String>>,
+    /// What others see of each account's cape while another's asked for, by
+    /// who it is.
+    capes_seen: HashMap<String, skins::Seen>,
     /// Why the last game stopped, and what's played once a change that may
     /// mend it is made.
     crashed: Option<Crashed>,
@@ -285,9 +285,11 @@ pub struct Launcher {
     /// Whether the version chosen is for a copy, and what's done with that
     /// once it's made.
     on_copy: bool,
-    then_change: Option<(String, Task)>,
-    /// The one a copy is being made of.
-    copying: Option<String>,
+    /// Those a copy is being made of, and what's to be changed in the copy.
+    copying: HashMap<String, Option<(String, Task)>>,
+    /// The changes to each installation that are still to be made, in order:
+    /// what each is called, and whether it's a copy.
+    changes: HashMap<String, VecDeque<(Option<&'static str>, bool)>>,
     /// How many of its choices each installation is still to keep.
     choosing: HashMap<String, usize>,
     /// The page of the settings that's shown, and how large everything is.
@@ -416,7 +418,7 @@ impl Launcher {
             launcher
                 .update(cx, |launcher, cx| {
                     cx.notify();
-                    launcher.may_close()
+                    launcher.may_close(cx)
                 })
                 .unwrap_or(true)
         });
@@ -484,8 +486,8 @@ impl Launcher {
             waits: HashMap::new(),
             with_worlds: false,
             on_copy: false,
-            then_change: None,
-            copying: None,
+            copying: HashMap::new(),
+            changes: HashMap::new(),
             under_way: HashMap::new(),
             choosing: HashMap::new(),
             settings_page: 0,
@@ -595,6 +597,16 @@ impl Launcher {
         self.game.as_ref().is_some_and(|game| game.id == id)
     }
 
+    /// The oldest of the changes to `id` is over: which it was.
+    fn changed(&mut self, id: &str) -> Option<(Option<&'static str>, bool)> {
+        let going = self.changes.get_mut(id)?;
+        let done = going.pop_front();
+        if going.is_empty() {
+            self.changes.remove(id);
+        }
+        done
+    }
+
     /// Whether `id` can be changed now: it isn't open, or being changed.
     fn free(&self, id: &str) -> bool {
         !self.plays(id) && !self.busy(id)
@@ -602,7 +614,10 @@ impl Launcher {
 
     /// The same, and says so if it can't.
     fn can_change(&self, id: &str, cx: &mut Context<Self>) -> bool {
-        let name = self.one(id).map_or("It", |one| &one.name);
+        // Deleted meanwhile.
+        let Some(name) = self.one(id).map(|one| &one.name) else {
+            return false;
+        };
         let words = if self.plays(id) {
             format!("Close {name} first")
         } else if self.busy(id) || self.getting.contains_key(id) {
@@ -721,7 +736,13 @@ impl Launcher {
             News::Opened(stage) => self.opened(stage, window),
             News::Wants(sense) => self.wants(sense),
             News::Game(event) => self.game_says(event, window, cx),
-            News::Ended(ended) => self.ended(ended, window, cx),
+            News::Ended(which, ended) => {
+                // One that was cancelled before it began is gone already.
+                let game = self.game.as_ref();
+                if game.is_some_and(|game| Arc::ptr_eq(&game.told_by(), &which)) {
+                    self.ended(ended, window, cx);
+                }
+            }
             News::Screenshots(shots) => {
                 let of = self.shots_of.as_ref();
                 if !shots.iter().any(|shot| Some(&shot.of) == of) {
@@ -791,17 +812,17 @@ impl Launcher {
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
                 self.dress(cx);
             }
-            News::Shown(_, _, Ok(())) => {}
-            News::Shown(kind, member, Err(why)) => {
-                // What others see is as it was, and can be tried again.
+            News::Shown(kind, member, shown) => {
                 if kind == frogspawn_core::skins::Kind::Cape {
-                    self.cape_unseen(&member, cx);
+                    self.cape_told(&member, shown.is_ok(), cx);
                 }
-                let what = match kind {
-                    frogspawn_core::skins::Kind::Skin => "Others still see your old skin",
-                    frogspawn_core::skins::Kind::Cape => "Others still see your old cape",
-                };
-                self.fail(what, why, cx);
+                if let Err(why) = shown {
+                    let what = match kind {
+                        frogspawn_core::skins::Kind::Skin => "Others still see your old skin",
+                        frogspawn_core::skins::Kind::Cape => "Others still see your old cape",
+                    };
+                    self.fail(what, why, cx);
+                }
             }
             News::UnderWay(id, words) => {
                 let toast = words.map(|words| Toast::new(words).stays().closes(false));
@@ -815,23 +836,41 @@ impl Launcher {
                 self.under_way.extend(now.map(|now| (id, now)));
             }
             News::LookAdded(kind, added) => self.look_added(kind, added, cx),
-            News::Changed(Ok(done)) => match done {
-                Done::Quietly => {}
-                Done::Chosen(id) => {
-                    if let Some(left) = self.choosing.get_mut(&id) {
-                        *left -= 1;
-                        if *left == 0 {
-                            self.choosing.remove(&id);
+            News::Changed(of, Ok(done)) => {
+                self.changed(&of);
+                match done {
+                    Done::Quietly => {}
+                    Done::Chosen(id) => {
+                        if let Some(left) = self.choosing.get_mut(&id) {
+                            *left -= 1;
+                            if *left == 0 {
+                                self.choosing.remove(&id);
+                                self.look_whether_ready(&id);
+                            }
                         }
                     }
+                    Done::Say(words) => self.say(words, cx),
+                    Done::Added(words) => {
+                        self.say(words, cx);
+                        // Modrinth may know it.
+                        self.look_for_newer(&of);
+                        self.look_whether_ready(&of);
+                    }
+                    Done::Made(one) => self.copied(&of, one, window, cx),
+                    Done::Back(one) => {
+                        self.all.push(one);
+                        installation::sort(&mut self.all);
+                    }
+                    Done::Deleted(words, undo) => {
+                        self.deleted(words, undo, cx);
+                        self.look_whether_ready(&of);
+                    }
                 }
-                Done::Say(words) => self.say(words, cx),
-                Done::Made(one) => self.copied(one, window, cx),
-                Done::Deleted(words, undo) => self.deleted(words, undo, cx),
-            },
-            News::Changed(Err(why)) => {
-                self.then_change = None;
-                self.copying = None;
+            }
+            News::Changed(of, Err(why)) => {
+                if matches!(self.changed(&of), Some((_, true))) {
+                    self.copying.remove(&of);
+                }
                 // What’s shown may not be so.
                 for id in std::mem::take(&mut self.choosing).into_keys() {
                     self.look_at(&id);
@@ -840,8 +879,11 @@ impl Launcher {
             }
             News::NotKept(why) => self.fail("That couldn’t be saved", why, cx),
             News::NotDeleted(one, why) => {
+                self.changed(&one.id);
+                let id = one.id.clone();
                 self.all.push(one);
                 installation::sort(&mut self.all);
+                self.look_at(&id);
                 self.fail("It couldn’t be deleted", why, cx);
             }
         }
@@ -1040,24 +1082,15 @@ impl Launcher {
             return;
         };
         let one = match &undo {
-            Undo::Accounts(all, me) => return self.accounts_back(all.clone(), *me, cx),
-            Undo::Look(kind, bytes, all, me) => {
+            Undo::Account(gone, at) => return self.account_back(gone, *at, cx),
+            Undo::Look(kind, id, bytes, who) => {
                 self.look_back(*kind, bytes, cx);
-                let was = self.me().skin;
-                self.accounts_back(all.clone(), *me, cx);
-                if self.me().skin != was {
-                    self.show_everyone(*kind, cx);
-                }
-                return;
+                return self.worn_again(*kind, id, who, cx);
             }
-            Undo::Installation(one, _) => {
-                // Its worlds' pictures went with it, and are drawn anew.
-                self.holds.remove(&one.id);
-                self.all.push(one.clone());
-                installation::sort(&mut self.all);
-                one.clone()
-            }
-            Undo::World(one, ..) | Undo::Servers(one, _) | Undo::Mods(one, _) => one.clone(),
+            Undo::Installation(one, _)
+            | Undo::World(one, ..)
+            | Undo::Servers(one, _)
+            | Undo::Mods(one, _) => one.clone(),
         };
         // The game wouldn’t have its files change under it.
         match self.plays(&one.id) {
@@ -1204,8 +1237,7 @@ impl Launcher {
                     };
                     let task = Task::Move { version, loader };
                     if self.on_copy {
-                        self.then_change = Some((name.to_owned(), task));
-                        self.copy(&id);
+                        self.copy(&id, Some((name.to_owned(), task)));
                     } else {
                         self.pane = Pane::Mods;
                         self.begin(&one, name.to_owned(), task, cx);
@@ -1387,22 +1419,34 @@ impl Launcher {
         self.stopped.remove(id);
         if let Some(at) = self.all.iter().position(|one| one.id == id) {
             let one = self.all.remove(at);
+            self.jobs.retain(|job| job.of.as_deref() != Some(id));
+            // Its worlds' pictures go with it, and are drawn anew if it's back.
+            self.holds.remove(id);
+            self.newer.remove(id);
+            self.waits.remove(id);
+            self.dared.remove(id);
+            self.asked_of(id, None, false);
             self.ask(Ask::Delete(one));
         }
         self.go_home(window);
     }
 
-    /// Whether the window may close now. With a game open it asks first.
-    fn may_close(&mut self) -> bool {
+    /// Whether the window may close now. With a game open it asks first, and
+    /// what's still being done is done first. Asked again, it may.
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.game.is_none() {
-            return true;
+            if self.quitting || self.changes.is_empty() {
+                return true;
+            }
+            self.quit_when_kept(cx);
+            return false;
         }
         self.open = Some(Open::Leave);
         false
     }
 
     fn quit(&mut self, cx: &mut Context<Self>) {
-        if self.may_close() {
+        if self.may_close(cx) {
             cx.quit();
         }
         cx.notify();

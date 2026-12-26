@@ -28,7 +28,7 @@ impl Launcher {
             send = send.value("Changed since you sent it");
         }
         let mut copy = row("copy", "Make a copy");
-        if self.copying.as_ref() == Some(&id) {
+        if self.copying.contains_key(&id) {
             copy = copy.value("Copying");
         }
         // Not while it's open, or being changed.
@@ -46,7 +46,7 @@ impl Launcher {
             });
             send = send.on_click(move |_, window, cx| ask(window, cx));
             let of = id.clone();
-            let make = Self::act(cx, move |launcher, _, _| launcher.copy(&of));
+            let make = Self::act(cx, move |launcher, _, _| launcher.copy(&of, None));
             copy = copy.on_click(move |_, window, cx| make(window, cx));
         }
         let folder = one.game_folder(&self.store);
@@ -58,13 +58,14 @@ impl Launcher {
             .row(folder.build(style))
     }
 
-    /// Makes another just like `id`.
-    pub(super) fn copy(&mut self, id: &str) {
+    /// Makes another just like `id`, with something changed in it, if `then`
+    /// says so.
+    pub(super) fn copy(&mut self, id: &str, then: Option<(String, Task)>) {
         if let Some(one) = self.one(id).cloned() {
             let name = free_name(&format!("{} copy", one.name), &self.all);
             let block = crate::blocks::free(&self.all);
             self.alter(&one, Change::Copy(name, block));
-            self.copying = Some(one.id);
+            self.copying.insert(one.id, then);
         }
     }
 
@@ -72,19 +73,20 @@ impl Launcher {
     /// was to be done with it is.
     pub(super) fn copied(
         &mut self,
+        of: &str,
         one: Installation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.all.insert(0, one.clone());
         self.look_at(&one.id);
-        let of = self.copying.take().map(Page::Installation);
-        if of.is_some() && self.pages.last() == of.as_ref() {
+        let then = self.copying.remove(of).flatten();
+        if self.pages.last() == Some(&Page::Installation(of.to_owned())) {
             self.go(Page::Installation(one.id.clone()), window, cx);
         } else {
             self.say(format!("{} is ready", one.name), cx);
         }
-        if let Some((name, task)) = self.then_change.take() {
+        if let Some((name, task)) = then {
             self.begin(&one, name, task, cx);
         }
     }
@@ -125,7 +127,7 @@ impl Launcher {
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {
-                Ok(Ok(Some(file))) => {
+                Ok(Ok(Some(file))) if launcher.can_change(&id, cx) => {
                     let Some(one) = launcher.one(&id) else {
                         return;
                     };
@@ -137,8 +139,8 @@ impl Launcher {
                         one.shared.get_or_insert(known);
                         one.sent = Some(sum);
                     });
-                    if let Some(one) = launcher.one(&id) {
-                        launcher.alter(one, Change::Send(file, worlds));
+                    if let Some(one) = launcher.one(&id).cloned() {
+                        launcher.alter(&one, Change::Send(file, worlds));
                     }
                 }
                 Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
@@ -221,7 +223,7 @@ impl Launcher {
         if *differs == Default::default() {
             self.say(format!("{} is up to date", one.name), cx);
         } else if self.can_change(&one.id, cx) {
-            self.show_dialog(Open::Newer(Box::new(sent)), window, cx);
+            self.show_next(Open::Newer(Box::new(sent)), window, cx);
         }
     }
 
@@ -260,7 +262,8 @@ impl Launcher {
             .action("update", "Update", ResponseAppearance::Suggested)
             .on_action(Self::act(cx, move |launcher, _, cx| {
                 launcher.close_dialog();
-                if let Some(one) = launcher.one(&id).cloned() {
+                let one = launcher.one(&id).cloned();
+                if let Some(one) = one.filter(|one| launcher.can_change(&one.id, cx)) {
                     let name = format!("Updating {}", one.name);
                     launcher.begin(&one, name, Task::Friend(file.clone()), cx);
                 }

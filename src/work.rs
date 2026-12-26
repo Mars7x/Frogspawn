@@ -31,6 +31,7 @@ use frogspawn_stage::{Desktop, Event, Stage};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -139,11 +140,13 @@ pub enum News {
     Wants(Sense),
     /// Something from the running game.
     Game(Event),
-    /// It ended, by itself or as asked: whether it went well.
-    Ended(Result<bool, String>),
+    /// It ended, by itself or as asked: whether it went well. Which one is
+    /// told by its progress.
+    Ended(Arc<Progress>, Result<bool, String>),
     Screenshots(Vec<Screenshot>),
     Holds(AllHolds),
-    Changed(Result<Done, String>),
+    /// A change to this installation is made, or why it isn't.
+    Changed(String, Result<Done, String>),
     Sent(Result<Sent, String>),
     /// What an installation still waits for, and for which version.
     Waits(String, String, Vec<String>),
@@ -221,8 +224,9 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                         .or_insert_with(|| looks_in_line(&store, &tell));
                     let _ = line.send(ask);
                 }
-                ask @ (Ask::Change(..) | Ask::Play { .. }) => {
+                ask @ (Ask::Change(..) | Ask::Delete(_) | Ask::Play { .. }) => {
                     let (Ask::Change(one, ..)
+                    | Ask::Delete(one)
                     | Ask::Play {
                         installation: one, ..
                     }) = &ask
@@ -259,10 +263,14 @@ fn in_line(store: &Store, tell: &Sender<News>) -> Sender<Ask> {
                 }
                 // Should one fail badly, those after it are still made.
                 ask => {
+                    let id = match &ask {
+                        Ask::Change(one, ..) | Ask::Delete(one) => one.id.clone(),
+                        _ => String::new(),
+                    };
                     let work = AssertUnwindSafe(|| answer(&store, ask, &tell));
                     if catch_unwind(work).is_err() {
                         let why = "It couldn’t be done".to_owned();
-                        let _ = tell.try_send(News::Changed(Err(why)));
+                        let _ = tell.try_send(News::Changed(id, Err(why)));
                     }
                 }
             }
@@ -409,6 +417,11 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             may,
             progress,
         } => {
+            // Cancelled while it waited for changes before it.
+            if progress.stop.load(Ordering::Relaxed) {
+                let _ = tell.try_send(News::Ended(progress, Ok(true)));
+                return;
+            }
             if carry && let Err(error) = controls::give(store, &installation) {
                 log::warn!("The controls weren’t carried over: {error}");
             }
@@ -429,11 +442,11 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 log::warn!("The game didn’t start: {error}");
                 if error.downcast_ref() == Some(&Refused::SignedOut) {
                     let _ = tell.try_send(News::SignedOut);
-                    let _ = tell.try_send(News::Ended(Ok(true)));
+                    let _ = tell.try_send(News::Ended(progress, Ok(true)));
                     return;
                 }
             }
-            News::Ended(ended.map_err(|error| error.to_string()))
+            News::Ended(progress, ended.map_err(|error| error.to_string()))
         }
         Ask::Looks => {
             crate::blocks::look(store);
@@ -483,7 +496,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let held = |one: Installation| (one.id.clone(), holds::look(store, &one));
             // What's chosen is shown already: that it's kept comes first.
             let shown = matches!(done, Ok(Done::Chosen(_)));
-            let done = News::Changed(done.map_err(|error| error.to_string()));
+            let done = News::Changed(one.id, done.map_err(|error| error.to_string()));
             let held = || News::Holds(touched.into_iter().map(held).collect());
             if shown {
                 let _ = tell.try_send(done);
@@ -590,7 +603,9 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         Ask::Delete(one) => match holds::alone(&[&one.id], || installation::delete(store, &one)) {
             Ok(place) => {
                 let words = format!("“{}” deleted", one.name);
-                News::Changed(Ok(Done::Deleted(words, Undo::Installation(one, place))))
+                let id = one.id.clone();
+                let undo = Undo::Installation(one, place);
+                News::Changed(id, Ok(Done::Deleted(words, undo)))
             }
             Err(error) => News::NotDeleted(one, error.to_string()),
         },

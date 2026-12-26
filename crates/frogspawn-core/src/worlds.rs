@@ -501,12 +501,11 @@ pub fn go_back(
 /// Saves a world as a file another launcher or player can use.
 pub fn save_as(store: &Store, one: &Installation, world: &str, to: &Path) -> Result<()> {
     let from = home(store, one, world)?;
-    pack(
-        &one.game_folder(store),
-        &from,
-        world,
-        &mut File::create(to)?,
-    )
+    let mut file = File::create(to)?;
+    pack(&one.game_folder(store), &from, world, &mut file).inspect_err(|_| {
+        // Half a world is no use to anyone.
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 /// Adds the world in a file, which can come from anywhere. Its folder's name.
@@ -772,18 +771,42 @@ pub fn add_server(store: &Store, one: &Installation, server: &Server) -> Result<
     })
 }
 
-/// Takes one out of it. The list as it was, to put back.
-pub fn remove_server(store: &Store, one: &Installation, address: &str) -> Result<Value> {
-    let was = server_list(store, one)?;
+/// Takes one out of it. What the list had of it and where, to put back.
+pub fn remove_server(
+    store: &Store,
+    one: &Installation,
+    address: &str,
+) -> Result<Vec<(usize, Value)>> {
+    let mut gone = Vec::new();
     change_servers(store, one, |all| {
-        all.retain(|one| one.get("ip").and_then(Value::text) != Some(address));
+        let (out, stay) = std::mem::take(all)
+            .into_iter()
+            .enumerate()
+            .partition(|(_, one)| at(one) == Some(address));
+        gone = out;
+        let stay: Vec<(usize, Value)> = stay;
+        *all = stay.into_iter().map(|(_, one)| one).collect();
     })?;
-    Ok(was)
+    Ok(gone)
 }
 
-/// Puts the list back as it was.
-pub fn put_servers(store: &Store, one: &Installation, was: &Value) -> Result<()> {
-    write(&servers_file(store, one), &nbt::write(was))
+fn at(server: &Value) -> Option<&str> {
+    server.get("ip").and_then(Value::text)
+}
+
+/// Puts back what was taken out, among those there are now.
+pub fn put_servers(store: &Store, one: &Installation, gone: Vec<(usize, Value)>) -> Result<()> {
+    change_servers(store, one, |all| {
+        // Added again since: that one stays.
+        let there = |all: &[Value], gone: &Value| all.iter().any(|one| at(one) == at(gone));
+        let gone: Vec<_> = gone
+            .into_iter()
+            .filter(|(_, gone)| !there(all, gone))
+            .collect();
+        for (place, one) in gone {
+            all.insert(place.min(all.len()), one);
+        }
+    })
 }
 
 fn change_servers(
@@ -853,6 +876,29 @@ mod tests {
         std::fs::write(&file, b"PK\x03\x04").unwrap();
         let wrong = add_file(&store, &one, &file);
         assert!(matches!(wrong, Err(Error::Damaged(_))), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_server_comes_back_among_those_there_are() {
+        let (_folder, store, one) = some();
+        let server = |name: &str| Server {
+            name: name.into(),
+            address: format!("{name}.example"),
+            picture: None,
+        };
+        for name in ["a", "b", "c"] {
+            add_server(&store, &one, &server(name)).unwrap();
+        }
+        let gone = remove_server(&store, &one, "b.example").unwrap();
+        add_server(&store, &one, &server("d")).unwrap();
+        put_servers(&store, &one, gone.clone()).unwrap();
+        // Once is enough.
+        put_servers(&store, &one, gone).unwrap();
+        let names: Vec<_> = servers(&store, &one)
+            .into_iter()
+            .map(|one| one.name)
+            .collect();
+        assert_eq!(names, ["a", "b", "c", "d"]);
     }
 
     /// Large files are packed side by side, and come back as they were.

@@ -457,12 +457,14 @@ impl Launcher {
         let world = &held.world.folder;
         // Its files are in use while its game is open, or it's being changed.
         let free = self.free(&one.id);
+        // One at a time: each may push out an older one.
+        let backs_up = self.doing(&one.id) == Some("Backing up");
         let now = {
             let (of, world) = (one.clone(), world.clone());
             let button = Button::new("back-up")
                 .size(ButtonSize::Small)
                 .label("Back up now")
-                .disabled(!free);
+                .disabled(!free || backs_up);
             self.button("back-up", button, style, cx, move |launcher, _, _| {
                 launcher.alter(&of, Change::BackUp(world.clone()));
             })
@@ -617,8 +619,22 @@ impl Launcher {
     }
 
     /// Asks for a change to what `one` holds.
-    pub(super) fn alter(&self, one: &Installation, change: Change) {
+    pub(super) fn alter(&mut self, one: &Installation, change: Change) {
+        let copies = matches!(change, Change::Copy(..));
+        self.asked_of(&one.id, change.called(), copies);
         self.ask(Ask::Change(one.clone(), change, self.settings.keep));
+    }
+
+    /// Something is to be done to `id`, till the worker says it's over.
+    pub(super) fn asked_of(&mut self, id: &str, called: Option<&'static str>, copies: bool) {
+        let going = self.changes.entry(id.to_owned()).or_default();
+        going.push_back((called, copies));
+    }
+
+    /// What's being done to `id`, if that can take long.
+    pub(super) fn doing(&self, id: &str) -> Option<&'static str> {
+        let mut going = self.changes.get(id)?.iter();
+        going.find_map(|(called, _)| *called)
     }
 
     pub(super) fn say(&self, words: impl Into<skaera::SharedString>, cx: &mut Context<Self>) {

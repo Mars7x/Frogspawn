@@ -76,6 +76,12 @@ impl Tried<'_> {
         self.window.run_until_parked();
     }
 
+    /// The game that's open ends.
+    fn ended(&mut self, how: Result<bool, String>) {
+        let game = self.has(|launcher| launcher.game.as_ref().map(game::Game::told_by));
+        self.hear(News::Ended(game.unwrap(), how));
+    }
+
     fn press(&mut self, keys: &str) {
         self.window.simulate_keystrokes(keys);
         self.window.run_until_parked();
@@ -219,15 +225,110 @@ fn what_is_deleted_can_come_back(cx: &mut TestAppContext) {
     let Some(Ask::Delete(one)) = asked.find(|ask| matches!(ask, Ask::Delete(_))) else {
         panic!("it isn’t deleted");
     };
-    let undo = Undo::Installation(one, "/none".into());
-    tried.hear(News::Changed(Ok(Done::Deleted("Deleted".into(), undo))));
+    let undo = Undo::Installation(one.clone(), "/none".into());
+    tried.hear(News::Changed(
+        one.id.clone(),
+        Ok(Done::Deleted("Deleted".into(), undo)),
+    ));
     tried.choose("Undo");
-    assert_eq!(tried.has(|launcher| launcher.all.len()), 1);
     let asked = tried.asked.try_recv();
     assert!(matches!(
         asked,
         Ok(Ask::Change(_, Change::Undo(Undo::Installation(..)), _))
     ));
+    // Not before it's there.
+    assert!(tried.has(|launcher| launcher.all.is_empty()));
+    tried.hear(News::Changed(one.id.clone(), Ok(Done::Back(one))));
+    assert_eq!(tried.has(|launcher| launcher.all.len()), 1);
+}
+
+#[skaera::test]
+fn each_copy_is_changed_as_it_was_to_be(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let all = [tried.make(), tried.make()];
+    for id in &all {
+        tried.hear(News::Ready(id.clone(), Ok(())));
+    }
+    let (launcher, of) = (tried.launcher.clone(), all.clone());
+    tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, _| {
+            let one = launcher.one(&of[0]).cloned().unwrap();
+            launcher.alter(&one, Change::AddFile("/none".into()));
+            launcher.copy(&of[0], Some(("Changing version".into(), Task::GoBack)));
+            launcher.copy(&of[1], None);
+        });
+    });
+    std::iter::from_fn(|| tried.asked.try_recv().ok()).count();
+    let copy = |tried: &mut Tried, of: usize, id: &str| {
+        let mut one = tried.has(|launcher| launcher.one(&all[of]).cloned().unwrap());
+        one.id = id.into();
+        tried.hear(News::Changed(all[of].clone(), Ok(Done::Made(one))));
+        std::iter::from_fn(|| tried.asked.try_recv().ok())
+            .any(|ask| matches!(ask, Ask::Task(_, one, Task::GoBack, ..) if one.id == id))
+    };
+    // The other's is there first, and something else goes wrong.
+    assert!(!copy(&mut tried, 1, "other"));
+    let failed = News::Changed(all[0].clone(), Err("No".into()));
+    tried.hear(failed);
+    assert!(tried.has(|launcher| !launcher.free(&all[0]) && launcher.free(&all[1])));
+    assert!(copy(&mut tried, 0, "first"));
+    assert!(tried.has(|launcher| launcher.free(&all[0]) && launcher.changes.is_empty()));
+}
+
+/// A game that waits for changes before it is gone as soon as it's cancelled,
+/// and what the worker says of it later isn't taken for the next one's end.
+#[skaera::test]
+fn a_game_that_waits_is_cancelled_at_once(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let all = [tried.make(), tried.make()];
+    for id in &all {
+        tried.hear(News::Ready(id.clone(), Ok(())));
+    }
+    let (launcher, of) = (tried.launcher.clone(), all.clone());
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            let one = launcher.one(&of[0]).cloned().unwrap();
+            launcher.alter(&one, Change::Played(0));
+            launcher.play(&of[0], window, cx);
+        });
+    });
+    let first = tried.has(|launcher| launcher.game.as_ref().unwrap().told_by());
+    let (launcher, of) = (tried.launcher.clone(), all.clone());
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.exit(window, cx);
+            assert!(launcher.game.is_none());
+            launcher.play(&of[1], window, cx);
+        });
+    });
+    tried.hear(News::Ended(first, Ok(true)));
+    assert!(tried.has(|launcher| launcher.game.as_ref().is_some_and(|game| game.id == all[1])));
+}
+
+#[skaera::test]
+fn it_quits_once_what_was_asked_for_is_done(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    let mut may = || {
+        let may = |launcher: &mut Launcher, cx: &mut Context<Launcher>| launcher.may_close(cx);
+        tried.window.update(|_, cx| launcher.update(cx, may))
+    };
+    assert!(may());
+    tried.window.update(|_, cx| {
+        launcher.update(cx, |launcher, _| {
+            let one = launcher.one(&id).cloned().unwrap();
+            launcher.alter(&one, Change::BackUp("World".into()));
+        });
+    });
+    let mut may = || {
+        let may = |launcher: &mut Launcher, cx: &mut Context<Launcher>| launcher.may_close(cx);
+        tried.window.update(|_, cx| launcher.update(cx, may))
+    };
+    assert!(!may());
+    // They don't want to wait.
+    assert!(may());
 }
 
 #[skaera::test]
@@ -549,7 +650,7 @@ fn a_game_that_fails_says_why(cx: &mut TestAppContext) {
         tried.has(|launcher| launcher.open.clone()),
         Some(Open::Leave)
     );
-    tried.hear(News::Ended(Err("No internet".into())));
+    tried.ended(Err("No internet".into()));
     assert!(tried.has(|launcher| launcher.game.is_none() && launcher.open.is_none()));
 }
 
@@ -681,7 +782,7 @@ fn a_crash_is_explained_and_mended(cx: &mut TestAppContext) {
         tried.window.update(|window, cx| {
             launcher.update(cx, |launcher, cx| launcher.play(&id, window, cx));
         });
-        tried.hear(News::Ended(Ok(false)));
+        tried.ended(Ok(false));
     };
     let asked = |tried: &Tried| -> Vec<Ask> {
         std::iter::from_fn(|| tried.asked.try_recv().ok()).collect()
@@ -757,7 +858,7 @@ fn a_dialog_waits_for_the_one_thats_open(cx: &mut TestAppContext) {
     tried.window.update(|window, cx| {
         launcher.update(cx, |launcher, cx| launcher.play(&id, window, cx));
     });
-    tried.hear(News::Ended(Ok(false)));
+    tried.ended(Ok(false));
     tried.press("ctrl-,");
     let (cause, report) = (Cause::Memory, String::new());
     tried.hear(News::Crash(id, Crash { cause, report }));
@@ -792,7 +893,7 @@ fn a_game_holds_the_pointer_to_look_around(cx: &mut TestAppContext) {
     assert!(!tried.window.pointer_lock().0);
     tried.hear(looks(true));
     assert!(tried.window.pointer_lock().0);
-    tried.hear(News::Ended(Ok(true)));
+    tried.ended(Ok(true));
     assert!(!tried.window.pointer_lock().0 && !tried.window.keeps_screen_on());
 }
 
@@ -840,12 +941,12 @@ fn a_game_closes_as_its_left(cx: &mut TestAppContext) {
     let launcher = tried.launcher.clone();
     tried
         .window
-        .update(|_, cx| launcher.update(cx, Launcher::exit));
+        .update(|window, cx| launcher.update(cx, |launcher, cx| launcher.exit(window, cx)));
     assert!(tried.has(|launcher| {
         let game = launcher.game.as_ref().unwrap();
         launcher.is_closing() && game.is_shown()
     }));
-    tried.hear(News::Ended(Ok(true)));
+    tried.ended(Ok(true));
     assert!(tried.has(|launcher| launcher.game.is_none() && launcher.open.is_none()));
 }
 
@@ -862,7 +963,7 @@ fn another_opens_once_the_cancelled_one_has_stopped(cx: &mut TestAppContext) {
     assert!(tried.has(|launcher| {
         launcher.open.is_none() && !launcher.game.as_ref().unwrap().is_shown()
     }));
-    tried.hear(News::Ended(Ok(false)));
+    tried.ended(Ok(false));
     assert!(tried.has(|launcher| {
         launcher
             .game
@@ -907,7 +1008,7 @@ fn what_was_played_stays_at_the_top_as_it_closes(cx: &mut TestAppContext) {
     tried.hear(game_picture());
     let played = Some((id, place));
     assert_eq!(top(&mut tried), played);
-    tried.hear(News::Ended(Ok(true)));
+    tried.ended(Ok(true));
     assert!(tried.has(|launcher| launcher.game.is_none()));
     assert_eq!(top(&mut tried), played);
 }
@@ -927,7 +1028,7 @@ fn a_cancelled_game_goes_back_into_what_it_came_out_of(cx: &mut TestAppContext) 
     assert!(tried.has(origin));
     tried.window.update(|_, cx| cx.set_animations_enabled(true));
     tried.choose("Cancel");
-    tried.hear(News::Ended(Ok(true)));
+    tried.ended(Ok(true));
     // Closed at once, and seen a while longer.
     assert!(tried.has(|launcher| launcher.game.is_none() && launcher.gone.is_some()));
     tried
@@ -1022,9 +1123,8 @@ fn a_copy_is_made_and_changed_instead(cx: &mut TestAppContext) {
     let (launcher, of) = (tried.launcher.clone(), id.clone());
     tried.window.update(|_, cx| {
         launcher.update(cx, |launcher, _| {
-            launcher.then_change = Some(("Changing version".into(), Task::GoBack));
             launcher.pages = vec![Page::Installation(of.clone())];
-            launcher.copy(&of);
+            launcher.copy(&of, Some(("Changing version".into(), Task::GoBack)));
             // Not twice, and not played halfway.
             assert!(!launcher.free(&of));
         });
@@ -1037,7 +1137,7 @@ fn a_copy_is_made_and_changed_instead(cx: &mut TestAppContext) {
     let (one, name, block) = copy.unwrap();
     assert_eq!(name, "My Minecraft copy");
     let made = installation::copy(&tried.store, &one, &name, block).unwrap();
-    tried.hear(News::Changed(Ok(Done::Made(made.clone()))));
+    tried.hear(News::Changed(id.clone(), Ok(Done::Made(made.clone()))));
     let changed = std::iter::from_fn(|| tried.asked.try_recv().ok())
         .any(|ask| matches!(ask, Ask::Task(_, one, Task::GoBack, ..) if one.id == made.id));
     assert!(changed);
@@ -1554,7 +1654,7 @@ fn looks_are_as_they_were_chosen(cx: &mut TestAppContext) {
     let last = "Dusk Rays Smooth Plain+ Bright+";
     assert_eq!(shown(&mut tried), last);
     // All four are still being kept: what's heard of the first is old.
-    let kept = || News::Changed(Ok(crate::holds::Done::Chosen(id.clone())));
+    let kept = || News::Changed(id.clone(), Ok(crate::holds::Done::Chosen(id.clone())));
     for _ in 0..3 {
         tried.hear(kept());
         heard(&mut tried);
@@ -1599,7 +1699,7 @@ fn a_game_that_never_closes_can_be_stopped(cx: &mut TestAppContext) {
     let launcher = tried.launcher.clone();
     tried
         .window
-        .update(|_, cx| launcher.update(cx, Launcher::exit));
+        .update(|window, cx| launcher.update(cx, |launcher, cx| launcher.exit(window, cx)));
     for _ in 0..3 {
         tried
             .window
@@ -1619,8 +1719,11 @@ fn whats_taken_back_waits_for_the_game(cx: &mut TestAppContext) {
     let id = tried.make();
     tried.hear(News::Ready(id, Ok(())));
     let one = tried.has(|launcher| launcher.all[0].clone());
-    let undo = Undo::World(one, "Lake".into(), "/none".into());
-    tried.hear(News::Changed(Ok(Done::Deleted("Removed".into(), undo))));
+    let undo = Undo::World(one.clone(), "Lake".into(), "/none".into());
+    tried.hear(News::Changed(
+        one.id,
+        Ok(Done::Deleted("Removed".into(), undo)),
+    ));
     tried.choose("Launch");
     tried.choose("Undo");
     let undoes = |tried: &mut Tried| {
@@ -1628,7 +1731,7 @@ fn whats_taken_back_waits_for_the_game(cx: &mut TestAppContext) {
             .any(|ask| matches!(ask, Ask::Change(_, Change::Undo(_), _)))
     };
     assert!(!undoes(&mut tried));
-    tried.hear(News::Ended(Ok(true)));
+    tried.ended(Ok(true));
     assert!(undoes(&mut tried));
 }
 
@@ -1660,6 +1763,63 @@ fn a_cape_can_be_tried_again(cx: &mut TestAppContext) {
             .map(|cape| cape.id)
     };
     assert_eq!(worn(&mut tried).as_deref(), Some("new"));
-    tried.hear(News::Shown(Kind::Cape, member, Err("No internet".into())));
+    tried.hear(News::Shown(
+        Kind::Cape,
+        member.clone(),
+        Err("No internet".into()),
+    ));
     assert_eq!(worn(&mut tried).as_deref(), Some("old"));
+
+    // Neither of two is seen: it's still the one from before them.
+    let choose = |tried: &mut Tried, id: Option<&str>| {
+        tried.window.update(|_, cx| {
+            launcher.update(cx, |launcher, cx| {
+                launcher.settings.account_mut().unwrap().cape = id.map(str::to_owned);
+                launcher.show_everyone(Kind::Cape, cx);
+            });
+        });
+    };
+    let told = |how: Result<(), String>| News::Shown(Kind::Cape, member.clone(), how);
+    choose(&mut tried, Some("new-picture"));
+    choose(&mut tried, None);
+    tried.hear(told(Err("No internet".into())));
+    assert_eq!(worn(&mut tried), None);
+    tried.hear(told(Err("No internet".into())));
+    assert_eq!(worn(&mut tried).as_deref(), Some("old"));
+    // The first of them is, the second isn't.
+    choose(&mut tried, Some("new-picture"));
+    choose(&mut tried, None);
+    tried.hear(told(Ok(())));
+    tried.hear(told(Err("No internet".into())));
+    assert_eq!(worn(&mut tried).as_deref(), Some("new"));
+}
+
+/// A change that didn't come through can be put away, and goes with its
+/// installation.
+#[skaera::test]
+fn a_failed_download_can_go(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let launcher = tried.launcher.clone();
+    let fail = |tried: &mut Tried| {
+        let number = tried.window.update(|_, cx| {
+            launcher.update(cx, |launcher, cx| {
+                let one = launcher.one(&id).cloned().unwrap();
+                launcher.begin(&one, "Changing version".into(), Task::GoBack, cx);
+                launcher.jobs[0].number
+            })
+        });
+        tried.hear(News::Tasked(number, Err(Some("No internet".into()))));
+        assert_eq!(tried.has(|launcher| launcher.jobs.len()), 1);
+    };
+    fail(&mut tried);
+    tried.choose("Downloads");
+    tried.choose("Remove");
+    assert!(tried.has(|launcher| launcher.jobs.is_empty()));
+    fail(&mut tried);
+    tried
+        .window
+        .update(|window, cx| launcher.update(cx, |launcher, _| launcher.delete(&id, window)));
+    assert!(tried.has(|launcher| launcher.jobs.is_empty() && launcher.holds.is_empty()));
 }

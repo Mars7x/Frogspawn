@@ -23,7 +23,7 @@ use skaera::{
     Shapes, SharedString, Window, canvas, deferred, div, img, point, prelude::*, px, rgba,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -405,6 +405,17 @@ fn member(who: &Account) -> Option<Member> {
     })
 }
 
+/// The cape others see, as far as is known, and those asked for since.
+pub(super) struct Seen {
+    now: Option<String>,
+    asked: VecDeque<Option<String>>,
+}
+
+/// Whether both are the same player.
+fn same(one: &Account, other: &Account) -> bool {
+    (&one.name, &one.member) == (&other.name, &other.member)
+}
+
 impl Launcher {
     /// Who plays now. There's always one once the first page is past.
     pub(super) fn me(&self) -> Account {
@@ -483,22 +494,54 @@ impl Launcher {
     }
 
     fn remove_account(&mut self, cx: &mut Context<Self>) {
-        let was = self.settings.clone();
-        let at = self.settings.me.min(was.accounts.len().saturating_sub(1));
         if self.settings.accounts.is_empty() {
             return;
         }
+        let at = self.settings.me.min(self.settings.accounts.len() - 1);
         let gone = self.settings.accounts.remove(at);
         self.settings.me = 0;
         self.dressed_anew(None, cx);
         self.name.update(cx, |name, cx| name.clear(cx));
-        let undo = Undo::Accounts(was.accounts, was.me);
-        self.deleted(format!("{} signed out", gone.name), undo, cx);
+        let words = format!("{} signed out", gone.name);
+        self.deleted(words, Undo::Account(Box::new(gone), at), cx);
     }
 
-    pub(super) fn accounts_back(&mut self, all: Vec<Account>, me: usize, cx: &mut Context<Self>) {
-        (self.settings.accounts, self.settings.me) = (all, me);
+    /// Puts an account back where it was, unless they've signed in with it again.
+    pub(super) fn account_back(&mut self, gone: &Account, at: usize, cx: &mut Context<Self>) {
+        let all = &mut self.settings.accounts;
+        let there = all.iter().position(|one| same(one, gone));
+        self.settings.me = there.unwrap_or_else(|| {
+            let at = at.min(all.len());
+            all.insert(at, gone.clone());
+            at
+        });
         self.dressed_anew(None, cx);
+    }
+
+    /// Those who wore a skin or a cape that's back wear it again, where they
+    /// haven't chosen another since.
+    pub(super) fn worn_again(
+        &mut self,
+        kind: Kind,
+        id: &str,
+        who: &[Account],
+        cx: &mut Context<Self>,
+    ) {
+        let was = self.me().skin;
+        for one in &mut self.settings.accounts {
+            if !who.iter().any(|other| same(one, other)) {
+                continue;
+            }
+            match kind {
+                Kind::Skin if one.skin == Account::default().skin => one.skin = id.to_owned(),
+                Kind::Cape if one.cape.is_none() => one.cape = Some(id.to_owned()),
+                _ => {}
+            }
+        }
+        self.dressed_anew(None, cx);
+        if self.me().skin != was {
+            self.show_everyone(kind, cx);
+        }
     }
 
     pub(super) fn look_back(&mut self, kind: Kind, bytes: &[u8], cx: &mut Context<Self>) {
@@ -586,17 +629,36 @@ impl Launcher {
         let id = id.map(|cape| cape.id.clone());
         if let Some(member) = member(me) {
             let worn = was.into_iter().find(|cape| cape.worn).map(|cape| cape.id);
-            self.capes_seen.insert(member.id.clone(), worn);
+            let seen = self.capes_seen.entry(member.id.clone());
+            let seen = seen.or_insert_with(|| Seen {
+                now: worn,
+                asked: VecDeque::new(),
+            });
+            seen.asked.push_back(id.clone());
             self.ask(Ask::ShowCape(member, id));
         }
         self.dressed_anew(None, cx);
     }
 
-    /// Others still see the cape that `member` had before.
-    pub(super) fn cape_unseen(&mut self, member: &str, cx: &mut Context<Self>) {
-        let Some(was) = self.capes_seen.remove(member) else {
+    /// Mojang has the cape that was asked for longest ago, or won't.
+    pub(super) fn cape_told(&mut self, member: &str, shown: bool, cx: &mut Context<Self>) {
+        let Some(seen) = self.capes_seen.get_mut(member) else {
             return;
         };
+        let asked = seen.asked.pop_front();
+        if shown && let Some(asked) = asked {
+            seen.now = asked;
+        }
+        // The last one that's asked for settles it.
+        if !seen.asked.is_empty() {
+            return;
+        }
+        let Some(Seen { now: was, .. }) = self.capes_seen.remove(member) else {
+            return;
+        };
+        if shown {
+            return;
+        }
         let mut all = self.settings.accounts.iter_mut();
         let Some(who) = all.find(|who| who.member.as_deref() == Some(member)) else {
             return;
@@ -633,7 +695,12 @@ impl Launcher {
             Kind::Skin => "Skin removed",
             Kind::Cape => "Cape removed",
         };
-        self.deleted(words, Undo::Look(kind, bytes, was.accounts, was.me), cx);
+        let wore = |one: &Account| match kind {
+            Kind::Skin => one.skin == id,
+            Kind::Cape => one.cape.as_deref() == Some(id),
+        };
+        let who = was.accounts.into_iter().filter(wore).collect();
+        self.deleted(words, Undo::Look(kind, id.to_owned(), bytes, who), cx);
     }
 
     fn pick_look(&self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {

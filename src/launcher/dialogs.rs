@@ -342,7 +342,7 @@ impl Launcher {
                 ("leave", "Close both", ResponseAppearance::Suggested),
                 phase,
                 cx,
-                |launcher, _, cx| launcher.leave(cx),
+                |launcher, window, cx| launcher.leave(window, cx),
             ),
             Open::Screenshot(path) => self.screenshot_dialog(&path, phase, style, window, cx),
             Open::Shortcuts => ShortcutsDialog::new("shortcuts")

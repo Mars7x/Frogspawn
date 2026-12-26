@@ -151,7 +151,7 @@ impl Launcher {
     /// Whether something about `id` is being changed.
     pub(super) fn busy(&self, id: &str) -> bool {
         let mut jobs = self.jobs.iter();
-        self.copying.as_deref() == Some(id)
+        self.copying.contains_key(id)
             || jobs.any(|job| job.of.as_deref() == Some(id) && job.failed.is_none())
     }
 
@@ -236,6 +236,8 @@ impl Launcher {
             (Some(one), None, _) => {
                 self.begin_pack(job.project, Wanted::Rest(one), job.name, cx);
             }
+            // Begun, and deleted since.
+            (None, None, Some(Wanted::Rest(_))) => {}
             (None, None, Some(wanted)) => self.begin_pack(job.project, wanted, job.name, cx),
             _ => {}
         }
@@ -926,13 +928,11 @@ impl Launcher {
         cx.spawn_in(window, async move |launcher, cx| {
             let chosen = chosen.await;
             let _ = launcher.update(cx, |launcher, cx| match chosen {
-                Ok(Ok(Some(files))) => {
+                Ok(Ok(Some(files))) if launcher.can_change(&one.id, cx) => {
                     let files: Vec<PathBuf> = files;
                     for file in files {
                         launcher.alter(&one, Change::AddFile(file));
                     }
-                    // Modrinth may know them.
-                    launcher.look_for_newer(&one.id);
                 }
                 Ok(Err(error)) => launcher.fail("Files couldn’t be shown", error, cx),
                 _ => {}

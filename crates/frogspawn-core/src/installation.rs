@@ -6,8 +6,9 @@ use crate::packs;
 use crate::store::{Store, move_if_there, write};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The least and most memory an installation may have, and what a new one
@@ -148,6 +149,12 @@ pub fn make(store: &Store, name: &str, block: &str, version: &str) -> Result<Ins
     })
 }
 
+/// The folders of those deleted since the launcher opened.
+fn deleted() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    static ALL: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    ALL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Makes a folder for an installation called `name`. Its name.
 fn new_folder(store: &Store, name: &str) -> Result<String> {
     std::fs::create_dir_all(store.installations())?;
@@ -158,6 +165,11 @@ fn new_folder(store: &Store, name: &str) -> Result<String> {
             1 => base.clone(),
             _ => format!("{base}-{count}"),
         };
+        // One that was just deleted can come back, and is told by its folder.
+        if deleted().contains(&store.installations().join(&id)) {
+            count += 1;
+            continue;
+        }
         match std::fs::create_dir(store.installations().join(&id)) {
             Ok(()) => return Ok(id),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => count += 1,
@@ -184,11 +196,15 @@ pub fn copy(store: &Store, one: &Installation, name: &str, block: &str) -> Resul
     };
     let folder = made.folder(store);
     let copied = || {
-        copy_folder(&one.game_folder(store), &made.game_folder(store))?;
+        // Elsewhere till all of it's there: what's cut short is cleared away.
+        std::fs::create_dir_all(store.making())?;
+        let making = tempfile::tempdir_in(store.making())?;
+        copy_folder(&one.game_folder(store), &making.path().join("game"))?;
         let list = one.folder(store).join("mods.json");
         if list.exists() {
-            std::fs::copy(list, folder.join("mods.json"))?;
+            std::fs::copy(list, making.path().join("mods.json"))?;
         }
+        std::fs::rename(making.keep(), &folder)?;
         crate::worlds::call_copies(store, &made)?;
         // Last: without it the folder isn't an installation yet.
         save(store, &made)
@@ -237,7 +253,9 @@ pub fn delete(store: &Store, installation: &Installation) -> Result<PathBuf> {
     crate::store::inside(&installation.id)?;
     let _ = std::fs::remove_dir_all(store.previews().join(&installation.id));
     let place = store.trash_place()?;
-    std::fs::rename(installation.folder(store), place.join("installation"))?;
+    let folder = installation.folder(store);
+    std::fs::rename(&folder, place.join("installation"))?;
+    deleted().insert(folder);
     move_if_there(
         &store.backups().join(&installation.id),
         &place.join("backups"),
@@ -294,6 +312,18 @@ pub fn free_name(name: &str, all: &[Installation]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_made_after_a_deletion_leaves_it_room_to_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let make = || create(&store, "Mine", "hill", "26.4.1").unwrap();
+        let first = make();
+        let place = delete(&store, &first).unwrap();
+        assert_ne!(make().id, first.id);
+        undelete(&store, &first, &place).unwrap();
+        assert_eq!(list(&store).unwrap().len(), 2);
+    }
 
     #[test]
     fn made_kept_and_deleted() {

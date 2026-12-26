@@ -103,31 +103,39 @@ pub enum Change {
 }
 
 impl Change {
-    /// What to say while it's under way, where a large world could make it
-    /// take long. Backing up after playing goes by quietly.
-    pub fn under_way(&self) -> Option<&'static str> {
+    /// What it's called while it's under way, where a large world could make
+    /// it take long.
+    pub fn called(&self) -> Option<&'static str> {
         match self {
+            Change::Copy(..) => Some("Copying"),
             Change::SaveAs(..) | Change::Send(..) => Some("Saving"),
             Change::Move(..) => Some("Moving"),
-            Change::BackUp(..) => Some("Backing up"),
+            Change::BackUp(..) | Change::Played(_) => Some("Backing up"),
             Change::GoBack(..) => Some("Going back"),
             Change::AddWorld(..) | Change::AddFile(..) => Some("Adding"),
             _ => None,
         }
+    }
+
+    /// The same, where it's to be said. Backing up after playing goes by
+    /// quietly, and a copy says so on its page.
+    pub fn under_way(&self) -> Option<&'static str> {
+        let quiet = matches!(self, Change::Copy(..) | Change::Played(_));
+        self.called().filter(|_| !quiet)
     }
 }
 
 /// How to take back what was deleted.
 #[derive(Clone, Debug)]
 pub enum Undo {
-    /// The accounts there were, and which of them was used.
-    Accounts(Vec<Account>, usize),
-    /// A skin or a cape, and who wore what.
-    Look(Kind, Vec<u8>, Vec<Account>, usize),
+    /// One that was signed out, and its place among them.
+    Account(Box<Account>, usize),
+    /// A skin or a cape, by its id, and who wore it.
+    Look(Kind, String, Vec<u8>, Vec<Account>),
     Installation(Installation, PathBuf),
     World(Installation, String, PathBuf),
-    /// The list of servers as it was.
-    Servers(Installation, Value),
+    /// What the list of servers had of it, and where.
+    Servers(Installation, Vec<(usize, Value)>),
     Mods(Installation, Removed),
 }
 
@@ -138,8 +146,12 @@ pub enum Done {
     /// What was chosen for this installation, and shown already.
     Chosen(String),
     Say(String),
+    /// A file of a mod, a resource pack or a shader is in.
+    Added(String),
     /// Another installation is there.
     Made(Installation),
+    /// One that was deleted is there again.
+    Back(Installation),
     Deleted(String, Undo),
 }
 
@@ -222,7 +234,7 @@ fn changed(store: &Store, one: &Installation, change: Change, keep: usize) -> Re
         Change::AddFile(file) => {
             let file = mods::add_file(store, one, &file)?;
             let name = mod_name(store, one, &file);
-            return Ok(Done::Say(format!("{name} added")));
+            return Ok(Done::Added(format!("{name} added")));
         }
         Change::Turn(sort, file, on) => {
             mods::turn(store, one, sort, &file, on)?;
@@ -249,14 +261,15 @@ fn changed(store: &Store, one: &Installation, change: Change, keep: usize) -> Re
         }
         Change::Undo(Undo::Installation(one, place)) => {
             installation::undelete(store, &one, &place)?;
+            return Ok(Done::Back(one));
         }
         Change::Undo(Undo::World(one, world, place)) => {
             worlds::undelete(store, &one, &world, &place)?;
         }
         // Those are the window's own.
-        Change::Undo(Undo::Accounts(..) | Undo::Look(..)) => {}
+        Change::Undo(Undo::Account(..) | Undo::Look(..)) => {}
         Change::Undo(Undo::Mods(one, removed)) => mods::put_back(store, &one, &removed)?,
-        Change::Undo(Undo::Servers(one, was)) => worlds::put_servers(store, &one, &was)?,
+        Change::Undo(Undo::Servers(one, was)) => worlds::put_servers(store, &one, was)?,
     }
     Ok(Done::Quietly)
 }

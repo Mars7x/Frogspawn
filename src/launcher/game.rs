@@ -20,7 +20,7 @@ use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{size, space};
-use skaera::widgets::{Button, ButtonSize, ProgressBar, Style};
+use skaera::widgets::{Button, ButtonSize, ProgressBar, Style, Toast};
 use skaera::{
     AnyElement, Bounds, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla, KeyDownEvent,
     KeyUpEvent, ModifiersChangedEvent, MouseButton, Pixels, Point, PointerLockEvent, ScrollDelta,
@@ -128,6 +128,11 @@ impl Game {
         self.focus.is_focused(window)
     }
 
+    /// What it's told apart by.
+    pub fn told_by(&self) -> Arc<Progress> {
+        self.progress.clone()
+    }
+
     /// Whether its first picture waits for the bar.
     #[cfg(test)]
     pub fn waits(&self) -> bool {
@@ -145,9 +150,11 @@ impl Game {
         }
     }
 
-    fn step(&self) -> &'static str {
+    /// What it's doing, or what's being done before it can begin.
+    fn step(&self, before: Option<&'static str>) -> &'static str {
         match self.since {
             _ if self.then != Then::Nothing && self.shown => "Closing",
+            None if before.is_some() => before.unwrap_or_default(),
             None if self.progress.total.load(Ordering::Relaxed) > 0 => "Getting it ready",
             None => "Checking your files",
             Some(since) if since.elapsed() < Duration::from_secs(5) => "Starting Minecraft",
@@ -193,7 +200,7 @@ impl Launcher {
         let animate = motion::animate(cx);
         if let Some(game) = &self.game {
             if !game.shown {
-                self.close_game(Then::Play(id.to_owned(), place), cx);
+                self.close_game(Then::Play(id.to_owned(), place), window, cx);
             }
             return;
         }
@@ -313,8 +320,16 @@ impl Launcher {
     }
 
     /// Quits once every change that was asked for is made.
-    fn quit_when_kept(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn quit_when_kept(&mut self, cx: &mut Context<Self>) {
         self.quitting = true;
+        // What's quiet otherwise is what the window stays open for now.
+        let mut going = self.changes.keys();
+        if self.under_way.is_empty()
+            && let Some(words) = going.find_map(|id| self.doing(id))
+        {
+            let toast = Toast::new(words).stays().closes(false);
+            self.toasts.update(cx, |toasts, cx| toasts.push(toast, cx));
+        }
         let asks = self.asks.clone();
         let kept = cx.background_spawn(async move { crate::work::finish(&asks) });
         cx.spawn(async move |_, cx| {
@@ -504,8 +519,8 @@ impl Launcher {
         }
         match then {
             // Once what was played is backed up.
-            Then::Quit if backs_up => self.quit_when_kept(cx),
-            Then::Quit => cx.quit(),
+            Then::Quit if self.changes.is_empty() => cx.quit(),
+            Then::Quit => self.quit_when_kept(cx),
             Then::Play(next, place) => {
                 self.play_at(&next, place, window, cx);
                 // The window is full for the next one, if there is one.
@@ -549,13 +564,18 @@ impl Launcher {
     }
 
     /// Closes the game, which saves its world, and goes back to the launcher.
-    pub(super) fn exit(&mut self, cx: &mut Context<Self>) {
-        self.close_game(Then::Stay, cx);
+    pub(super) fn exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_game(Then::Stay, window, cx);
     }
 
     /// Asks the game to close. A large world can take long to save: whether to
     /// stop one that takes too long is for the player to say.
-    fn close_game(&mut self, then: Then, cx: &mut Context<Self>) {
+    fn close_game(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        // It's still to begin, after the changes that were asked for before.
+        let game = self.game.as_ref();
+        let waits = game.is_some_and(|game| {
+            game.since.is_none() && game.picture.is_none() && self.changes.contains_key(&game.id)
+        });
         let Some(game) = &mut self.game else {
             return;
         };
@@ -564,6 +584,9 @@ impl Launcher {
         if game.picture.is_none() {
             // Nothing to save yet.
             game.progress.stop.store(true, Ordering::Relaxed);
+            if waits {
+                self.ended(Ok(true), window, cx);
+            }
         } else if !asked {
             game.tell(Input::Close);
             let began = game.began;
@@ -592,14 +615,17 @@ impl Launcher {
     /// Stops it at once, saved or not.
     pub(super) fn kill_game(&mut self) {
         if let Some(game) = &mut self.game {
-            game.then = Then::Stay;
+            // It may be asked for more than that: to quit, or to play another.
+            if game.then == Then::Nothing {
+                game.then = Then::Stay;
+            }
             game.progress.stop.store(true, Ordering::Relaxed);
         }
     }
 
-    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.game {
-            Some(_) => self.close_game(Then::Quit, cx),
+            Some(_) => self.close_game(Then::Quit, window, cx),
             None => cx.quit(),
         }
     }
@@ -745,7 +771,7 @@ impl Launcher {
                     .disabled(closing),
                 style,
                 cx,
-                |launcher, _, cx| launcher.exit(cx),
+                |launcher, window, cx| launcher.exit(window, cx),
             );
             let name = self.name_of(game).unwrap_or(name);
             let full = window.is_fullscreen();
@@ -830,7 +856,7 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let step = game.step();
+        let step = game.step(self.doing(&game.id));
         let fraction = match game.since {
             _ if !game.is_starting() => 1.,
             None => game.progress.fraction() * 0.6,
@@ -850,7 +876,7 @@ impl Launcher {
                 style,
                 cx,
                 |launcher, window, cx| {
-                    launcher.close_game(Then::Stay, cx);
+                    launcher.close_game(Then::Stay, window, cx);
                     launcher.show_launcher(window, cx);
                 },
             )

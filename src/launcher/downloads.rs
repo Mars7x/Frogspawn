@@ -27,6 +27,8 @@ struct Download {
     name: String,
     state: ProgressState,
     detail: String,
+    /// Whether it can go from the list: there's nothing half done.
+    can_go: bool,
 }
 
 /// "12 of 340 MB", once that's known.
@@ -67,6 +69,7 @@ impl Launcher {
                 name: one.name.clone(),
                 state,
                 detail,
+                can_go: false,
             });
         }
         all.extend(self.jobs.iter().map(|job| {
@@ -79,6 +82,7 @@ impl Launcher {
                 name: job.name.clone(),
                 state,
                 detail,
+                can_go: job.failed.is_some() && (job.task.is_some() || job.of.is_none()),
             }
         }));
         all
@@ -192,6 +196,10 @@ impl Launcher {
                 true => ("view-refresh", "Try again"),
                 false => ("stop", "Stop"),
             };
+            let gone = one.which.clone();
+            let remove = Self::act(cx, move |launcher, _, _| {
+                launcher.jobs.retain(|job| Which::Job(job.number) != gone);
+            });
             rows = rows.row(
                 ProgressRow::new(id.clone(), one.name.clone())
                     .detail(one.detail.clone())
@@ -203,6 +211,14 @@ impl Launcher {
                         label,
                         move |_, window, cx| act(window, cx),
                     )
+                    .when(one.can_go, |row| {
+                        row.icon_action(
+                            SharedString::from(format!("{id}-remove")),
+                            "window-close",
+                            "Remove",
+                            move |_, window, cx| remove(window, cx),
+                        )
+                    })
                     .focus_ring(&self.ring)
                     .build(&raised, cx),
             );
