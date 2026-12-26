@@ -87,10 +87,7 @@ fn unpack(archive: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(folder)?;
     let beside = tempfile::tempdir_in(folder)?;
     let file = std::io::BufReader::new(std::fs::File::open(archive)?);
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    // Nothing is unpacked outside the folder: `unpack` leaves out paths and
-    // links that would be.
-    tar.unpack(beside.path())?;
+    crate::tar::unpack(flate2::read::GzDecoder::new(file), beside.path())?;
     let inner = std::fs::read_dir(beside.path())?
         .filter_map(|entry| Some(entry.ok()?.path()))
         .find(|path| path.join("bin/java").exists())
@@ -107,18 +104,12 @@ mod tests {
     fn unpacks_the_folder_inside() {
         let folder = tempfile::tempdir().unwrap();
         let archive = folder.path().join("java.tar.gz");
+        let mut bytes = crate::tar::tests::one(b'0', "jdk-17-jre/bin/java", "", 0o755, b"hi");
+        bytes.extend([0; 1024]);
         let out = std::fs::File::create(&archive).unwrap();
-        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
-            out,
-            flate2::Compression::fast(),
-        ));
-        let mut header = tar::Header::new_gnu();
-        header.set_size(2);
-        header.set_mode(0o755);
-        header.set_cksum();
-        tar.append_data(&mut header, "jdk-17-jre/bin/java", &b"hi"[..])
-            .unwrap();
-        tar.into_inner().unwrap().finish().unwrap();
+        let mut packed = flate2::write::GzEncoder::new(out, flate2::Compression::fast());
+        std::io::Write::write_all(&mut packed, &bytes).unwrap();
+        packed.finish().unwrap();
 
         let store = Store::new(folder.path());
         unpack(&archive, &store.java(17)).unwrap();

@@ -54,7 +54,7 @@ pub(crate) fn lwjgl(store: &Store) -> [File; 2] {
 /// LWJGL with our window. Its name changes with our classes, so that a new
 /// Frogspawn makes it again.
 pub(crate) fn joined(store: &Store) -> PathBuf {
-    let ours = crate::fetch::hex(&<sha1::Sha1 as sha1::Digest>::digest(OURS));
+    let ours = crate::sum::sum(crate::sum::Kind::Sha1, OURS);
     let name = format!("lwjgl-{}.jar", &ours[..12]);
     store.shared().join("lwjgl2").join(name)
 }

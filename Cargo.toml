@@ -64,8 +64,10 @@ tempfile.workspace = true
 
 # Optimised across crates, the lighter way: as one program ("fat") it needs
 # more than 4 GB of memory to build.
+# Each crate in one piece makes it a sixth smaller, and is no slower.
 [profile.release]
 lto = "thin"
+codegen-units = 1
 
 # Dependencies are optimised in debug builds too, so a debug window starts
 # and scrolls as it should.

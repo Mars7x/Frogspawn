@@ -15,6 +15,7 @@ flatpak run --share=network --filesystem="$root" \
     --filesystem="$HOME/.cargo/registry:create" --filesystem="$HOME/.cargo/git:create" --command=sh \
     --env=CARGO_HOME="$HOME/.cargo" --env=CARGO_TARGET_DIR="$root/target/quick" \
     --env=CARGO_PROFILE_RELEASE_LTO=off --env=CARGO_PROFILE_RELEASE_INCREMENTAL=true \
+    --env=CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
     --cwd="$root" org.freedesktop.Sdk//26.08 -c '
         set -e
         PATH=/usr/lib/sdk/rust-stable/bin:$PATH

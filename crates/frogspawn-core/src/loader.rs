@@ -5,13 +5,13 @@
 //! whose steps change a copy of the game: those are programs, so they're run
 //! by whoever asks, in a sandbox, and never here.
 
-use crate::fetch::{Check, Fetcher, File, Progress, hex};
+use crate::fetch::{Check, Fetcher, File, Progress};
 use crate::plan::Name;
 use crate::store::{Store, inside, move_if_there, write};
+use crate::sum;
 use crate::version::{Arguments, Version};
 use crate::{Error, Result, java};
 use serde::{Deserialize, Serialize};
-use sha1::{Digest, Sha1};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io::Read;
@@ -483,11 +483,11 @@ pub fn install(
             reads: store.shared(),
             writes: root.to_owned(),
         })?;
-        for (path, sum) in &processor.outputs {
-            let (path, sum) = (filled(path, &values), filled(sum, &values));
-            let sum = quoted(&sum).unwrap_or(&sum);
+        for (path, wanted) in &processor.outputs {
+            let (path, wanted) = (filled(path, &values), filled(wanted, &values));
+            let wanted = quoted(&wanted).unwrap_or(&wanted);
             let bytes = std::fs::read(&path)?;
-            if hex(&Sha1::digest(&bytes)) != sum {
+            if sum::sum(sum::Kind::Sha1, &bytes) != wanted {
                 return Err(Error::Damaged(path));
             }
         }

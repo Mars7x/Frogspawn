@@ -44,6 +44,8 @@ pub mod signin;
 pub mod skins;
 pub mod storage;
 pub mod store;
+mod sum;
+mod tar;
 pub mod version;
 pub mod worlds;
 

@@ -1,9 +1,8 @@
 //! Downloading files and checking each one before it's used.
 
 use crate::store::write;
+use crate::sum::{self, Sum};
 use crate::{Error, Result};
-use sha1::{Digest, Sha1};
-use sha2::{Sha256, Sha512};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -180,12 +179,12 @@ impl Fetcher {
     /// Something short with a known SHA-1, kept at `path` once it's here.
     pub fn kept(&self, url: &str, sha1: &str, path: &Path) -> Result<Vec<u8>> {
         if let Ok(bytes) = std::fs::read(path)
-            && hex(&Sha1::digest(&bytes)) == sha1
+            && sum::sum(sum::Kind::Sha1, &bytes) == sha1
         {
             return Ok(bytes);
         }
         let bytes = self.text(url)?;
-        if hex(&Sha1::digest(&bytes)) != sha1 {
+        if sum::sum(sum::Kind::Sha1, &bytes) != sha1 {
             return Err(Error::Damaged(url.to_owned()));
         }
         write(path, &bytes)?;
@@ -248,8 +247,13 @@ impl Fetcher {
         std::fs::create_dir_all(folder)?;
         let mut kept = tempfile::NamedTempFile::new_in(folder)?;
         let mut from = self.open(&file.url)?;
-        let (mut sha1, mut sha256) = (Sha1::new(), Sha256::new());
-        let mut sha512 = Sha512::new();
+        let (kind, wanted) = match &check {
+            Check::Sha256(wanted) => (sum::Kind::Sha256, wanted),
+            Check::Sha512(wanted) => (sum::Kind::Sha512, wanted),
+            Check::Sha1(wanted) => (sum::Kind::Sha1, wanted),
+            Check::Beside => return Err(Error::Damaged(file.url.clone())),
+        };
+        let mut sum = Sum::new(kind);
         let mut buffer = vec![0; 64 << 10];
         let mut got = 0;
         loop {
@@ -265,24 +269,14 @@ impl Fetcher {
                 return Err(Error::Damaged(file.url.clone()));
             }
             let part = &buffer[..read];
-            match check {
-                Check::Sha256(_) => sha256.update(part),
-                Check::Sha512(_) => sha512.update(part),
-                _ => sha1.update(part),
-            }
+            sum.add(part);
             kept.write_all(part)?;
             if file.size.is_some() {
                 *counted += read as u64;
                 progress.done.fetch_add(read as u64, Ordering::Relaxed);
             }
         }
-        let right = match &check {
-            Check::Sha256(wanted) => hex(&sha256.finalize()) == *wanted,
-            Check::Sha512(wanted) => hex(&sha512.finalize()) == *wanted,
-            Check::Sha1(wanted) => hex(&sha1.finalize()) == *wanted,
-            Check::Beside => false,
-        };
-        if !right {
+        if sum.written() != *wanted {
             return Err(Error::Damaged(file.url.clone()));
         }
         kept.persist(&file.path).map_err(|error| error.error)?;
@@ -352,10 +346,6 @@ fn retry<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
     }
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,7 +404,7 @@ mod tests {
     #[test]
     fn downloads_and_checks() {
         let folder = tempfile::tempdir().unwrap();
-        let sum = hex(&Sha1::digest(b"hello"));
+        let sum = sum::sum(sum::Kind::Sha1, b"hello");
         let beside = sum.clone();
         let server = serve(move |path| match path {
             "/a" | "/b" => Some(b"hello".to_vec()),
@@ -449,7 +439,7 @@ mod tests {
         let wrong = file(
             format!("{server}/a"),
             folder.path().join("a"),
-            Check::Sha1(hex(&Sha1::digest(b"hello"))),
+            Check::Sha1(sum::sum(sum::Kind::Sha1, b"hello")),
             Some(5),
         );
         let progress = Progress::default();

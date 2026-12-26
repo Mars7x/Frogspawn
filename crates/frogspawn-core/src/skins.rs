@@ -1,9 +1,9 @@
 //! Skins and capes: the game's own, and those the player adds.
 
-use crate::fetch::{Fetcher, hex};
+use crate::fetch::Fetcher;
 use crate::store::{Store, write};
+use crate::sum;
 use crate::{Error, Result};
-use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -147,7 +147,7 @@ pub fn add(store: &Store, kind: Kind, bytes: &[u8]) -> Result<String> {
             Kind::Cape => Error::NotACape,
         });
     }
-    let id = hex(&Sha256::digest(bytes));
+    let id = sum::sum(sum::Kind::Sha256, bytes);
     write(&kind.folder(store).join(format!("{id}.png")), bytes)?;
     Ok(id)
 }

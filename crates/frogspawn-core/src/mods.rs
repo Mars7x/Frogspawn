@@ -2,16 +2,16 @@
 //! shaders. Which there are, putting more in with all they need, newer ones,
 //! and the way back from any of it.
 
-use crate::fetch::{Check, Fetcher, File, Progress, hex};
+use crate::fetch::{Check, Fetcher, File, Progress};
 use crate::guard;
 use crate::installation::{self, Installation, now};
 use crate::loader::{Kind, Loader, Offered, open, opened, part};
 use crate::looks::{self, one_at_a_time};
 use crate::modrinth::{self, Release, Sort, best};
 use crate::store::{Store, inside, write};
+use crate::sum::{self, Sum};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -313,11 +313,11 @@ pub fn identify(fetcher: &Fetcher, store: &Store, one: &Installation) -> Result<
 }
 
 fn sum(mut file: std::fs::File) -> Result<String> {
-    let (mut sha1, mut buffer) = (Sha1::new(), vec![0; 64 << 10]);
+    let (mut sum, mut buffer) = (Sum::new(sum::Kind::Sha1), vec![0; 64 << 10]);
     loop {
         match std::io::Read::read(&mut file, &mut buffer)? {
-            0 => return Ok(hex(&sha1.finalize())),
-            read => sha1.update(&buffer[..read]),
+            0 => return Ok(sum.written()),
+            read => sum.add(&buffer[..read]),
         }
     }
 }
