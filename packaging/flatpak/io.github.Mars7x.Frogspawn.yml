@@ -33,6 +33,9 @@ modules:
       - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box -p frogspawn-lwjgl
       - install -Dm755 -t /app/bin target/release/frogspawn
       - install -Dm755 -t /app/libexec target/release/frogspawn-box
+      # What a game opens links with.
+      - install -d /app/libexec/game
+      - ln -s ../frogspawn-box /app/libexec/game/xdg-open
       - install -Dm755 -t /app/lib/frogspawn target/release/liblwjgl.so
       # Linked to a stand-in with GLFW's name: the real one is the game's own.
       - |

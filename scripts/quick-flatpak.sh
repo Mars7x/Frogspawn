@@ -32,6 +32,8 @@ rm -rf "$made/files/lib/debug"
 mkdir "$made/files/lib/debug"
 install -s -m755 "$root/target/quick/release/frogspawn" "$made/files/bin/"
 install -s -m755 "$root/target/quick/release/frogspawn-box" "$made/files/libexec/"
+mkdir -p "$made/files/libexec/game"
+ln -sf ../frogspawn-box "$made/files/libexec/game/xdg-open"
 install -s -m755 "$root/target/quick/release/liblwjgl.so" "$made/files/lib/frogspawn/"
 install -m755 "$root/target/quick/libglfw-frogspawn.so" "$root/target/quick/libasound-frogspawn.so" \
     "$root/target/quick/libcamera-frogspawn.so" "$made/files/lib/frogspawn/"

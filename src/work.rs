@@ -139,6 +139,8 @@ pub enum News {
     Opened(Arc<Progress>, Stage),
     /// The game wants this, and may not have it.
     Wants(Arc<Progress>, Sense),
+    /// The game would have the desktop open this link.
+    Link(Arc<Progress>, String),
     /// Something from the running game.
     Game(Arc<Progress>, Event),
     /// It ended, by itself or as asked: whether it went well. Which one is
@@ -852,6 +854,10 @@ fn game(
         let _ = asking.try_send(News::Wants(of.clone(), sense));
     });
     let uses = (may, asks as Box<_>);
+    let (telling, of) = (tell.clone(), progress.clone());
+    let opens = Box::new(move |link| {
+        let _ = telling.try_send(News::Link(of.clone(), link));
+    });
     let began = frogspawn_core::installation::now();
     let ended = play::run(
         store,
@@ -861,6 +867,7 @@ fn game(
         place,
         (display, size),
         uses,
+        opens,
         progress,
     );
     // Its words, where the game isn't played in English.

@@ -52,7 +52,7 @@ jiff = { version = "1", default-features = false, features = ["std", "tz-system"
 # Small copies of screenshots, for the page of them.
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
 log.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["event"] }
 serde.workspace = true
 serde_json.workspace = true
 

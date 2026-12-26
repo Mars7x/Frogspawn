@@ -12,6 +12,7 @@ mod enlarged;
 mod finds;
 mod holds;
 mod launcher;
+mod links;
 mod messages;
 mod play;
 mod screenshots;

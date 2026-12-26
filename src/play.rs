@@ -6,6 +6,7 @@
 //! connection it's given, to Frogspawn's own, and its one way to be heard is
 //! `sound`, in the folder it unpacks its libraries to.
 
+use crate::links::Links;
 use frogspawn_core::Error;
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::Installation;
@@ -28,10 +29,14 @@ const CAMERA: &str = "/app/lib/frogspawn/libcamera-frogspawn.so";
 const SOUND_DEVICES: &str = "/app/lib/frogspawn/sound.conf";
 /// The socket its sound goes through.
 const SOUND: &str = "sound";
+/// The one it sends links to (`links.rs`).
+const LINKS: &str = "links";
 
 /// What a game may use of the microphone and the camera, which can change as
 /// it's played, and what's to be done when it wants one it may not have.
 pub type Uses = (May, Box<dyn Fn(Sense) + Send + Sync>);
+/// Told each link the game would open.
+pub type Opens = Box<dyn Fn(String) + Send>;
 
 /// Runs it to its end. Whether that went well.
 #[allow(clippy::too_many_arguments)]
@@ -43,6 +48,7 @@ pub fn run(
     place: &Place,
     (display, (wide, high)): (OwnedFd, (i32, i32)),
     uses: Uses,
+    opens: Opens,
     progress: &Progress,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let game = command(store, one, ready, player, place, Path::new(WINDOW_LIBRARY))?;
@@ -61,6 +67,11 @@ pub fn run(
     let line = Line::open(&game.natives, SOUND, &one.name, may, asks, camera);
     if let Err(error) = &line {
         log::warn!("It’ll be silent: {error}");
+    }
+
+    let links = Links::open(&game.natives, LINKS, opens);
+    if let Err(error) = &links {
+        log::warn!("Its links won’t open: {error}");
     }
 
     let args = game.natives.join("arguments");
@@ -86,6 +97,7 @@ pub fn run(
         .arg("--env=XDG_SESSION_TYPE=wayland")
         .arg(format!("--env=FROGSPAWN_SIZE={wide}x{high}"))
         .arg(path("--env=FROGSPAWN_SOUND=", &game.natives.join(SOUND)))
+        .arg(path("--env=FROGSPAWN_LINKS=", &game.natives.join(LINKS)))
         .arg(format!("--env=ALSA_CONFIG_PATH={SOUND_DEVICES}"))
         .arg(format!("--env=LD_PRELOAD={CAMERA}"))
         // OpenAL would look for others first.

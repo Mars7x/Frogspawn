@@ -8,6 +8,7 @@ use super::worlds::full_picture;
 use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
 use crate::blocks::{self, Block, block};
 use crate::holds::Change;
+use crate::links::{self, Leads};
 use crate::work::{Ask, News};
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::{self, now};
@@ -87,6 +88,8 @@ pub(super) struct Game {
     filled: bool,
     /// When whoever plays last did something that copies.
     copies: Rc<Cell<Option<Instant>>>,
+    /// When they last clicked something, or pressed Enter on it.
+    clicked: Rc<Cell<Option<Instant>>>,
     /// What's to happen once it's closed.
     then: Then,
 }
@@ -156,6 +159,15 @@ impl Game {
     #[cfg(test)]
     pub fn has_keyboard(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
+    }
+
+    /// They clicked: a link, or a button that copies, if they aren't looking
+    /// around.
+    pub(super) fn click(&self) {
+        if !self.locked {
+            self.copies.set(Some(Instant::now()));
+            self.clicked.set(Some(Instant::now()));
+        }
     }
 
     /// What it's told apart by.
@@ -301,6 +313,7 @@ impl Launcher {
         let game = Game {
             filled,
             copies: Rc::default(),
+            clicked: Rc::default(),
             id: id.to_owned(),
             place,
             began: now(),
@@ -352,6 +365,26 @@ impl Launcher {
 
     pub(super) fn wants(&mut self, sense: Sense) {
         self.waiting.push_back(Open::Uses(sense));
+    }
+
+    /// Opens what the game asks for, once for each click: a mod may ask at any
+    /// time.
+    pub(super) fn follow_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        let Some(game) = self.game.as_ref().filter(|game| game.shown) else {
+            return;
+        };
+        let Some(one) = self.all.iter().find(|one| one.id == game.id) else {
+            return;
+        };
+        let clicked = game.clicked.take();
+        if clicked.is_none_or(|at| at.elapsed() > MEANT) {
+            return;
+        }
+        match links::leads(link, &one.game_folder(&self.store)) {
+            Some(Leads::Page(page)) => cx.open_url(&page),
+            Some(Leads::File(path)) => cx.reveal_path(&path),
+            None => log::info!("A game’s link that isn’t opened: {link:?}"),
+        }
     }
 
     /// Whether the game that's open is the one `which` was made for.
@@ -1042,6 +1075,7 @@ impl Launcher {
         let (down, up, wheel) = (stage.clone(), stage.clone(), stage.clone());
         let moved = at.clone();
         let copying = game.copies.clone();
+        let clicking = (!game.locked).then(|| game.clicked.clone());
         // nothing-custom: game, what's behind its picture.
         div()
             .id("playing")
@@ -1074,6 +1108,11 @@ impl Launcher {
                         }
                         if copies(event) {
                             copying.set(Some(Instant::now()));
+                        }
+                        if ["enter", "space"].contains(&&*event.keystroke.key)
+                            && let Some(clicked) = &clicking
+                        {
+                            clicked.set(Some(Instant::now()));
                         }
                         pressing.send(Input::Key(code.saturating_sub(8), true));
                     }
@@ -1112,10 +1151,7 @@ impl Launcher {
                     let Some(game) = &launcher.game else {
                         return;
                     };
-                    // A link or a button that copies.
-                    if !game.locked {
-                        game.copies.set(Some(Instant::now()));
-                    }
+                    game.click();
                     window.focus(&focus);
                     launcher.tell_focus(window);
                     down.send(at(event.position));

@@ -6,12 +6,20 @@
 //! (Landlock's "abstract socket" scope), then becomes the game, which sees no
 //! more of the environment than it needs.
 //!
+//! A game that starts `xdg-open` gets this too, by that name: it sends the link
+//! to Frogspawn, as the desktop is out of reach.
+//!
 //! `frogspawn-box PROGRAM ARGS...`: what's open as its input is the game's only
 //! way to a display.
 
-use std::io::{Error, Result};
-use std::os::fd::RawFd;
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{Error, ErrorKind, Result};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Stdio;
 
 /// Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
@@ -66,8 +74,31 @@ fn display() -> Result<RawFd> {
     Ok(number)
 }
 
+/// Where a game finds programs first: only `xdg-open`, which is this one.
+const PROGRAMS: &str = "/app/libexec/game";
+
+/// Sends `link` to Frogspawn, whose socket's path may be too long to be used as
+/// it is.
+fn send(link: &OsStr) -> Result<()> {
+    let to = std::env::var_os("FROGSPAWN_LINKS").ok_or(ErrorKind::NotFound)?;
+    let to = Path::new(&to);
+    let folder = File::open(to.parent().ok_or(ErrorKind::NotFound)?)?;
+    let name = to.file_name().ok_or(ErrorKind::NotFound)?;
+    let to = Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string());
+    UnixDatagram::unbound()?.send_to(link.as_bytes(), to.join(name))?;
+    Ok(())
+}
+
 fn main() {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os();
+    let name = args.next().unwrap_or_default();
+    if Path::new(&name).file_name() == Some("xdg-open".as_ref()) {
+        if let Err(error) = send(&args.next().unwrap_or_default()) {
+            eprintln!("The link couldn’t be opened: {error}");
+            std::process::exit(4);
+        }
+        return;
+    }
     let Some(program) = args.next() else {
         eprintln!("It’s frogspawn-box PROGRAM ARGS...");
         std::process::exit(2);
@@ -81,10 +112,12 @@ fn main() {
         eprintln!("Abstract sockets stay in reach: {error}");
     }
     let seen = std::env::vars_os().filter(|(name, _)| frogspawn_box::may_see(name));
+    let programs = std::env::var("PATH").unwrap_or_default();
     let error = std::process::Command::new(&program)
         .args(args)
         .env_clear()
         .envs(seen)
+        .env("PATH", format!("{PROGRAMS}:{programs}"))
         .env("WAYLAND_SOCKET", display.to_string())
         .stdin(Stdio::null())
         .exec();

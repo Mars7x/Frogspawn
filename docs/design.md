@@ -78,6 +78,8 @@ the Flatpak portal:
   windows, read the clipboard or listen to the keyboard. There is no X11.
 - It's given what's on the clipboard as Ctrl+V or Shift+Insert is pressed. What it copies
   only leaves it just after a key that copies or a click.
+- What it would have the desktop open comes to Frogspawn (`links.rs`), which only opens
+  pages on the web, and shows folders of that installation, right after a click.
 - `frogspawn-box` uses Landlock to keep it from sockets that have no file, such as
   X11's.
 

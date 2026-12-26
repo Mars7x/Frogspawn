@@ -88,6 +88,12 @@ impl Tried<'_> {
         self.hear(News::Wants(game.unwrap(), sense));
     }
 
+    /// It would open this.
+    fn links(&mut self, link: &str) {
+        let game = self.has(|launcher| launcher.game.as_ref().map(game::Game::told_by));
+        self.hear(News::Link(game.unwrap(), link.to_owned()));
+    }
+
     /// The game that's open ends.
     fn ended(&mut self, how: Result<bool, String>) {
         let game = self.has(|launcher| launcher.game.as_ref().map(game::Game::told_by));
@@ -664,6 +670,30 @@ fn a_game_that_fails_says_why(cx: &mut TestAppContext) {
     );
     tried.ended(Err("No internet".into()));
     assert!(tried.has(|launcher| launcher.game.is_none() && launcher.open.is_none()));
+}
+
+#[skaera::test]
+fn a_game_opens_one_link_for_each_click(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Launch");
+    tried.says(game_picture());
+    tried.links("https://early.ca");
+    assert_eq!(tried.window.opened_url(), None);
+    let click = |launcher: &Launcher| launcher.game.as_ref().unwrap().click();
+    tried.has(click);
+    tried.links("https://a.ca");
+    tried.links("https://more.ca");
+    assert_eq!(tried.window.opened_url().as_deref(), Some("https://a.ca"));
+    // Not while the game holds the pointer: that's a blow, not a link.
+    tried.says(Event::Pointer {
+        hidden: true,
+        locked: true,
+    });
+    tried.has(click);
+    tried.links("https://b.ca");
+    assert_eq!(tried.window.opened_url().as_deref(), Some("https://a.ca"));
 }
 
 #[skaera::test]

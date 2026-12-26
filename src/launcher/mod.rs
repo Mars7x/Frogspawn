@@ -743,11 +743,12 @@ impl Launcher {
             News::Storage(kept, free) => self.kept = Some((kept, free)),
             News::Opened(which, stage) if self.is_open(&which) => self.opened(stage, window),
             News::Wants(which, sense) if self.is_open(&which) => self.wants(sense),
+            News::Link(which, link) if self.is_open(&which) => self.follow_link(&link, cx),
             News::Game(which, event) if self.is_open(&which) => {
                 self.game_says(event, window, cx);
             }
             // Of a game that's over: another may be open by now.
-            News::Opened(..) | News::Wants(..) | News::Game(..) => {}
+            News::Opened(..) | News::Wants(..) | News::Link(..) | News::Game(..) => {}
             News::Ended(which, ended) => {
                 // One that was cancelled before it began is gone already.
                 if self.is_open(&which) {

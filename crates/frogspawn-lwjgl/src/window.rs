@@ -85,8 +85,13 @@ extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int
         _ => pressed.get(&number).copied(),
     };
     let is = is.unwrap_or_else(|| {
-        let name =
-            unsafe { glfw!(c"glfwGetKeyName", fn(c_int, c_int) -> *const c_char)(-1, number) };
+        // GLFW complains of those that type nothing, Shift among them.
+        let name = match LETTERS.contains(&number) {
+            true => unsafe {
+                glfw!(c"glfwGetKeyName", fn(c_int, c_int) -> *const c_char)(-1, number)
+            },
+            false => std::ptr::null(),
+        };
         let name = match name.is_null() {
             true => c"",
             false => unsafe { CStr::from_ptr(name) },
@@ -100,6 +105,9 @@ extern "C" fn key(_: Window, _: c_int, number: c_int, action: c_int, held: c_int
     happened(4, [is.into(), action.into(), held.into()]);
 }
 
+/// From the key right of 0 to the last of the row below.
+const LETTERS: std::ops::RangeInclusive<c_int> = 12..=53;
+
 /// The key LWJGL 2 took `number` for, which types `name`: it went by the
 /// layout, so that A is where the A is. Others, the digits among them, are
 /// where they'd be on an American keyboard.
@@ -111,7 +119,7 @@ fn by_layout(number: c_int, name: &str) -> c_int {
         (43, "\\zxcvbnm,./"),
     ];
     // Those beside the letters type some of the same.
-    if !(12..=53).contains(&number) {
+    if !LETTERS.contains(&number) {
         return number;
     }
     let place = |(first, row): (c_int, &str)| Some(first + row.find(name)? as c_int);
