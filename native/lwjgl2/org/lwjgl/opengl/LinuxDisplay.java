@@ -48,8 +48,6 @@ final class LinuxDisplay implements DisplayImplementation {
     private static final int SIZED = 1, FOCUSED = 2, CLOSED = 3, KEY = 4, LETTER = 5, MOVED = 6, BUTTON = 7,
             SCROLLED = 8, ENTERED = 9;
     private static final int RELEASED = 0, REPEATED = 2, HELD_CONTROL = 2;
-    /** What GLFW says for one step of a wheel. */
-    private static final double STEP = 1.5;
     /** How many times a new size is told: a game that's still loading isn't listening. */
     private static final int TOLD = 90;
 
@@ -336,7 +334,7 @@ final class LinuxDisplay implements DisplayImplementation {
                 }
                 break;
             case SCROLLED:
-                scrolled(Double.longBitsToDouble(b) / STEP * 120, now);
+                scrolled(Double.longBitsToDouble(b) * 120, now);
                 break;
             case ENTERED:
                 inside = a != 0;

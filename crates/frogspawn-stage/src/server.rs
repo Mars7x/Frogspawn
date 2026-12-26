@@ -675,7 +675,8 @@ impl State {
                             } else if pointer.version() >= 5 {
                                 pointer.axis_discrete(axis, steps as i32);
                             }
-                            pointer.axis(time, axis, steps * 15.);
+                            // GLFW takes 10 for one.
+                            pointer.axis(time, axis, steps * 10.);
                         }
                     }
                     done(pointer);

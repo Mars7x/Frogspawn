@@ -1127,14 +1127,27 @@ impl Launcher {
                 up.send(Input::Button(button_code(event.button), false));
             })
             .on_scroll_wheel(move |event, _, _| {
-                let steps = match event.delta {
-                    ScrollDelta::Lines(lines) => (lines.x, lines.y),
-                    ScrollDelta::Pixels(by) => (f32::from(by.x) / 40., f32::from(by.y) / 40.),
-                };
-                wheel.send(Input::Scroll(f64::from(-steps.0), f64::from(-steps.1)));
+                let (x, y) = scrolled(event.delta, event.modifiers.shift);
+                wheel.send(Input::Scroll(x, y));
             })
             .child(drawn)
             .into_any_element()
+    }
+}
+
+/// How many steps of a wheel something scrolled is, across and down.
+fn scrolled(by: ScrollDelta, shift: bool) -> (f64, f64) {
+    /// How many lines a step scrolls, in Skaera.
+    const LINES: f32 = 3.;
+    const PIXELS: f32 = 40.;
+    let (x, y) = match by {
+        ScrollDelta::Lines(by) => (by.x / LINES, by.y / LINES),
+        ScrollDelta::Pixels(by) => (f32::from(by.x) / PIXELS, f32::from(by.y) / PIXELS),
+    };
+    // Shift turns it sideways for lists. In a game it's held to sneak.
+    match shift {
+        true => (0., f64::from(-x - y)),
+        false => (f64::from(-x), f64::from(-y)),
     }
 }
 
@@ -1156,5 +1169,22 @@ fn button_code(button: MouseButton) -> u32 {
         MouseButton::Middle => 0x112,
         MouseButton::Navigate(Back) => 0x113,
         MouseButton::Navigate(Forward) => 0x114,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scrolled;
+    use skaera::{ScrollDelta, point, px};
+
+    #[test]
+    fn a_step_of_a_wheel_is_one_for_the_game() {
+        let lines = |x, y| ScrollDelta::Lines(point(x, y));
+        assert_eq!(scrolled(lines(0., -3.), false), (0., 1.));
+        assert_eq!(scrolled(lines(-3., 0.), false), (1., 0.));
+        // While sneaking, too.
+        assert_eq!(scrolled(lines(-3., 0.), true), (0., 1.));
+        let pixels = ScrollDelta::Pixels(point(px(0.), px(20.)));
+        assert_eq!(scrolled(pixels, false), (0., -0.5));
     }
 }
