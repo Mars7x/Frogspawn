@@ -1093,6 +1093,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "log",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",

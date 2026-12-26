@@ -1,4 +1,4 @@
-//! Modrinth: finding mods, packs, texture packs and shaders, and what each
+//! Modrinth: finding mods, packs, resource packs and shaders, and what each
 //! of their versions is for.
 
 use crate::fetch::Fetcher;

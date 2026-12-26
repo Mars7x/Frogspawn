@@ -1,10 +1,11 @@
-//! What an installation has on top of the game: mods, texture packs and
+//! What an installation has on top of the game: mods, resource packs and
 //! shaders. Which there are, putting more in with all they need, newer ones,
 //! and the way back from any of it.
 
 use crate::fetch::{Check, Fetcher, File, Progress, hex};
 use crate::installation::{self, Installation, now};
 use crate::loader::{Kind, Loader, Offered, open, part};
+use crate::looks::{self, one_at_a_time};
 use crate::modrinth::{self, Release, Sort, best};
 use crate::store::{Store, inside, move_if_there, write};
 use crate::{Error, Result};
@@ -13,7 +14,7 @@ use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// On the end of a file that's off, so the game passes over it.
+/// On the end of a mod's file that's off, so the game passes over it.
 const OFF: &str = ".disabled";
 
 /// Something an installation has.
@@ -94,7 +95,8 @@ impl Added {
 
     fn path(&self, store: &Store, one: &Installation) -> PathBuf {
         let folder = folder(store, one, self.sort);
-        match self.on {
+        // Which packs and shader are on, the game's own settings say.
+        match self.on || self.sort != Sort::Mod {
             true => folder.join(&self.file),
             false => folder.join(format!("{}{OFF}", self.file)),
         }
@@ -105,6 +107,7 @@ impl Added {
 pub fn folder(store: &Store, one: &Installation, sort: Sort) -> PathBuf {
     one.game_folder(store).join(match sort {
         Sort::Mod | Sort::Pack => "mods",
+        Sort::Textures if looks::are_textures(&one.version) => "texturepacks",
         Sort::Textures => "resourcepacks",
         Sort::Shaders => "shaderpacks",
     })
@@ -117,7 +120,7 @@ fn list_file(store: &Store, one: &Installation) -> PathBuf {
 }
 
 /// What `one` has, as it is on the disk: files put there by hand are in it,
-/// and those taken away aren't.
+/// and those taken away aren't. Of its packs, the one on top is first.
 pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
     let kept = std::fs::read(list_file(store, one)).ok();
     let kept: Vec<Added> = kept
@@ -130,6 +133,7 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
         if !std::fs::symlink_metadata(&place).is_ok_and(|found| found.is_dir()) {
             continue;
         }
+        let used = looks::used(store, one, sort);
         let entries = std::fs::read_dir(&place).into_iter().flatten().flatten();
         for entry in entries {
             let Ok(found) = entry.metadata() else {
@@ -138,12 +142,28 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
             let name = entry.file_name().to_string_lossy().into_owned();
             let (file, on) = match name.strip_suffix(OFF) {
                 Some(file) => (file.to_owned(), false),
-                None => (name, true),
+                None if sort == Sort::Mod => (name, true),
+                None => {
+                    let on = used.contains(&name);
+                    (name, on)
+                }
             };
             let ends = if sort == Sort::Mod { ".jar" } else { ".zip" };
             if !found.is_file() || !file.to_ascii_lowercase().ends_with(ends) {
                 continue;
             }
+            // As they were turned off once.
+            if sort != Sort::Mod && entry.path() != place.join(&file) {
+                match place.join(&file).exists() {
+                    true => continue,
+                    false if std::fs::rename(entry.path(), place.join(&file)).is_err() => continue,
+                    false => {}
+                }
+            }
+            let path = match sort {
+                Sort::Mod => entry.path(),
+                _ => place.join(&file),
+            };
             let known = kept
                 .iter()
                 .find(|one| one.sort == sort && one.file == file && one.size == found.len());
@@ -153,7 +173,7 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
                     ..known.clone()
                 },
                 None => Added {
-                    name: called(&entry.path(), &file),
+                    name: called(&path, &file),
                     sort,
                     file,
                     on,
@@ -168,11 +188,35 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
         }
     }
     sort(&mut all);
+    // As they were last, with those that have come since on top.
+    let last = |one: &Added| {
+        let mut kept = kept.iter().filter(|kept| kept.sort == one.sort);
+        kept.position(|kept| kept.file == one.file)
+            .map_or(0, |at| at + 1)
+    };
+    let of = |one: &Added| one.sort == Sort::Textures;
+    let mut packs: Vec<Added> = all.extract_if(.., |one| of(one)).collect();
+    packs.sort_by_key(last);
+    // Those that are used go by the game's order, in the places they have.
+    let used = looks::used(store, one, Sort::Textures);
+    let mut on: Vec<Added> = packs.iter().filter(|one| one.on).cloned().collect();
+    on.sort_by_key(|one| used.iter().position(|file| *file == one.file));
+    let mut on = on.into_iter();
+    for there in packs.iter_mut().filter(|one| one.on) {
+        if let Some(next) = on.next() {
+            *there = next;
+        }
+    }
+    all.extend(packs);
     all
 }
 
+/// By name, but for packs: their order is the player's.
 fn sort(all: &mut [Added]) {
-    all.sort_by_cached_key(|one| (one.name.to_lowercase(), one.file.clone()));
+    all.sort_by_cached_key(|one| match one.sort {
+        Sort::Textures => (true, String::new(), String::new()),
+        _ => (false, one.name.to_lowercase(), one.file.clone()),
+    });
 }
 
 fn save(store: &Store, one: &Installation, all: &[Added]) -> Result<()> {
@@ -307,7 +351,7 @@ pub(crate) fn name(fetcher: &Fetcher, all: &mut [New]) -> Result<()> {
 }
 
 /// A file's name with no folder in it.
-fn plain(name: &str) -> Result<String> {
+pub(crate) fn plain(name: &str) -> Result<String> {
     let path = inside(name)?;
     match path.components().count() == 1 && !name.contains('\\') {
         true => Ok(name.to_owned()),
@@ -697,6 +741,10 @@ pub fn apply(
             serde_json::to_vec(&before).map_err(|error| Error::Unknown(error.to_string()))?;
         write(&kept.join("before.json"), &bytes)?;
     }
+    let then = Installation {
+        version: next.version.clone(),
+        ..one.clone()
+    };
     let stays = |there: &Added| {
         next.all.iter().any(|one| {
             (one.sort, &one.file, one.size) == (there.sort, &there.file, there.size)
@@ -712,22 +760,23 @@ pub fn apply(
     }
     for new in &next.new {
         let from = place(coming.path(), new.added.sort, &new.added.file)?;
-        move_if_there(&from, &new.added.path(store, one))?;
+        move_if_there(&from, &new.added.path(store, &then))?;
     }
     for there in was.iter().filter(|there| stays(there)) {
         let on = next
             .all
             .iter()
             .find(|one| (one.sort, &one.file) == (there.sort, &there.file));
-        if let Some(wanted) = on.filter(|wanted| wanted.on != there.on) {
-            move_if_there(&there.path(store, one), &wanted.path(store, one))?;
+        if let Some(wanted) = on {
+            let (from, to) = (there.path(store, one), wanted.path(store, &then));
+            if from != to {
+                move_if_there(&from, &to)?;
+            }
         }
-    }
-    for new in &next.new {
-        choose(store, one, &new.added)?;
     }
     one.version = next.version;
     one.loader = next.loader;
+    looks::choose(store, one, &next.all)?;
     save(store, one, &next.all)?;
     installation::save(store, one)
 }
@@ -736,6 +785,10 @@ pub fn apply(
 pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
     let before = before(store, one).ok_or_else(|| Error::Unknown("no way back".to_owned()))?;
     let kept = before_folder(store, one);
+    let last = Installation {
+        version: before.version.clone(),
+        ..one.clone()
+    };
     let was = |there: &Added| {
         let mut all = before.all.iter();
         all.any(|one| (one.sort, &one.file, one.size) == (there.sort, &there.file, there.size))
@@ -750,8 +803,10 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
                     .all
                     .iter()
                     .find(|one| (one.sort, &one.file) == (there.sort, &there.file));
-                if let Some(then) = then.filter(|then| then.on != there.on) {
-                    move_if_there(&path, &then.path(store, one))?;
+                if let Some(then) = then.map(|then| then.path(store, &last))
+                    && then != path
+                {
+                    move_if_there(&path, &then)?;
                 }
             }
             None => {
@@ -767,11 +822,12 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
         let from = kept
             .join(format!("{:?}", then.sort))
             .join(plain(&then.file)?);
-        move_if_there(&from, &then.path(store, one))?;
+        move_if_there(&from, &then.path(store, &last))?;
     }
     one.version.clone_from(&before.version);
     one.loader.clone_from(&before.loader);
     one.pack.clone_from(&before.pack);
+    looks::choose(store, one, &before.all)?;
     save(store, one, &before.all)?;
     installation::save(store, one)?;
     keep(store, one)
@@ -780,15 +836,52 @@ pub fn go_back(store: &Store, one: &mut Installation) -> Result<()> {
 /// Turns one on or off.
 pub fn turn(store: &Store, one: &Installation, file: &str, on: bool) -> Result<()> {
     let mut all = list(store, one);
-    for added in all.iter_mut().filter(|added| added.file == file) {
-        let from = added.path(store, one);
-        added.on = on;
-        move_if_there(&from, &added.path(store, one))?;
-        if on {
-            choose(store, one, added)?;
+    let was = all.clone();
+    turned(&mut all, file, on, &one.version);
+    for (was, added) in was.iter().zip(&all) {
+        let (from, to) = (was.path(store, one), added.path(store, one));
+        if from != to {
+            move_if_there(&from, &to)?;
         }
     }
+    looks::choose(store, one, &all)?;
     save(store, one, &all)
+}
+
+/// `all` with one of them turned on or off: where only one can be on, the
+/// others are off then.
+pub fn turned(all: &mut [Added], file: &str, on: bool, version: &str) {
+    let of = all.iter().find(|added| added.file == file);
+    let Some(sort) = of.map(|added| added.sort) else {
+        return;
+    };
+    let alone = on && one_at_a_time(sort, version);
+    for added in all.iter_mut().filter(|added| added.sort == sort) {
+        match added.file == file {
+            true => added.on = on,
+            false => added.on &= !alone,
+        }
+    }
+}
+
+/// Puts its packs in the order of `files`, the one on top first.
+pub fn reorder(store: &Store, one: &Installation, files: &[String]) -> Result<()> {
+    let mut all = list(store, one);
+    ordered(&mut all, files);
+    looks::choose(store, one, &all)?;
+    save(store, one, &all)
+}
+
+/// `all` with its packs in the order of `files`. One that isn't in it stays
+/// under them.
+pub fn ordered(all: &mut [Added], files: &[String]) {
+    all.sort_by_key(|added| match added.sort {
+        Sort::Textures => {
+            let at = files.iter().position(|file| *file == added.file);
+            1 + at.unwrap_or(files.len())
+        }
+        _ => 0,
+    });
 }
 
 /// Takes one out, and what was only here for it. Where they're kept, for
@@ -813,8 +906,11 @@ pub fn remove(store: &Store, one: &Installation, file: &str) -> Result<Removed> 
     for added in &gone {
         move_if_there(&added.path(store, one), &place.join(&added.file))?;
     }
+    looks::choose(store, one, &all)?;
     save(store, one, &all)?;
-    Ok(Removed { place, gone })
+    let packs = was.iter().filter(|added| added.sort == Sort::Textures);
+    let order = packs.map(|added| added.file.clone()).collect();
+    Ok(Removed { place, gone, order })
 }
 
 /// What was taken out.
@@ -822,19 +918,29 @@ pub fn remove(store: &Store, one: &Installation, file: &str) -> Result<Removed> 
 pub struct Removed {
     place: PathBuf,
     gone: Vec<Added>,
+    /// The order its packs were in.
+    order: Vec<String>,
 }
 
 pub fn put_back(store: &Store, one: &Installation, removed: &Removed) -> Result<()> {
     let mut all = list(store, one);
     for added in &removed.gone {
         move_if_there(&removed.place.join(&added.file), &added.path(store, one))?;
-        all.push(added.clone());
+        // Another may have been chosen since, where there's only one.
+        let taken = one_at_a_time(added.sort, &one.version)
+            && all.iter().any(|one| one.sort == added.sort && one.on);
+        all.push(Added {
+            on: added.on && !taken,
+            ..added.clone()
+        });
     }
     sort(&mut all);
+    ordered(&mut all, &removed.order);
+    looks::choose(store, one, &all)?;
     save(store, one, &all)
 }
 
-/// Puts a file from somewhere else in.
+/// Puts a file from somewhere else in. A pack or a shader is used at once.
 pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String> {
     let name = file.file_name().map(|name| name.to_string_lossy());
     let name = plain(&name.unwrap_or_default())?;
@@ -856,61 +962,10 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
         return Err(Error::Disk(std::io::ErrorKind::AlreadyExists.into()));
     }
     std::fs::copy(file, &to)?;
-    Ok(name)
-}
-
-/// Has the game use a texture pack or a shader that was put in, rather than
-/// leave it to be found in its own menus.
-fn choose(store: &Store, one: &Installation, added: &Added) -> Result<()> {
-    let game = one.game_folder(store);
-    match added.sort {
-        Sort::Textures => {
-            let path = game.join("options.txt");
-            let entry = format!("file/{}", added.file);
-            // Before its first start it has none, and makes its own.
-            let options = read_plain(&path).unwrap_or_default();
-            let lines = options.lines();
-            let chosen = lines
-                .clone()
-                .find_map(|line| line.strip_prefix("resourcePacks:"));
-            let mut packs: Vec<String> = chosen
-                .and_then(|list| serde_json::from_str(list).ok())
-                .unwrap_or_else(|| vec!["vanilla".to_owned()]);
-            if packs.contains(&entry) {
-                return Ok(());
-            }
-            packs.push(entry);
-            let packs =
-                serde_json::to_string(&packs).map_err(|error| Error::Unknown(error.to_string()))?;
-            set(&path, &options, "resourcePacks:", &packs)
-        }
-        Sort::Shaders => {
-            let path = game.join("config/iris.properties");
-            let options = read_plain(&path).unwrap_or_default();
-            set(&path, &options, "shaderPack=", &added.file)?;
-            let options = read_plain(&path).unwrap_or_default();
-            set(&path, &options, "enableShaders=", "true")
-        }
-        Sort::Mod | Sort::Pack => Ok(()),
+    if sort != Sort::Mod {
+        turn(store, one, &name, true)?;
     }
-}
-
-/// A file's text, but not through a link the game could have left.
-fn read_plain(path: &Path) -> Option<String> {
-    std::fs::symlink_metadata(path)
-        .is_ok_and(|found| found.is_file())
-        .then(|| std::fs::read_to_string(path).ok())?
-}
-
-/// Puts `value` after `key` in the lines of `options`.
-fn set(path: &Path, options: &str, key: &str, value: &str) -> Result<()> {
-    let mut lines: Vec<String> = options
-        .lines()
-        .filter(|line| !line.starts_with(key))
-        .map(str::to_owned)
-        .collect();
-    lines.push(format!("{key}{value}"));
-    write(path, (lines.join("\n") + "\n").as_bytes())
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -1040,27 +1095,6 @@ mod tests {
         assert_eq!(one.version, "26.4.1");
         assert_eq!(list(&store, &one), all);
         assert!(before(&store, &one).is_none());
-    }
-
-    #[test]
-    fn a_texture_pack_is_used() {
-        let folder = tempfile::tempdir().unwrap();
-        let store = Store::new(folder.path());
-        let one = installation::create(&store, "One", "hill", "26.4.1").unwrap();
-        let path = one.game_folder(&store).join("options.txt");
-        write(
-            &path,
-            b"fov:0.5\nresourcePacks:[\"vanilla\",\"file/a.zip\"]\n",
-        )
-        .unwrap();
-        let mut pack = added("b", "1", &[]);
-        (pack.sort, pack.file) = (Sort::Textures, "b.zip".into());
-        choose(&store, &one, &pack).unwrap();
-        choose(&store, &one, &pack).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(path).unwrap(),
-            "fov:0.5\nresourcePacks:[\"vanilla\",\"file/a.zip\",\"file/b.zip\"]\n"
-        );
     }
 
     #[test]

@@ -25,12 +25,14 @@
 pub mod controls;
 pub mod crash;
 pub mod fetch;
+pub mod guard;
 pub mod installation;
 pub mod java;
 pub mod known;
 pub mod land;
 pub mod launch;
 pub mod loader;
+pub mod looks;
 pub mod modrinth;
 pub mod mods;
 pub mod nbt;
@@ -86,7 +88,7 @@ pub enum Error {
     NoLoader,
     #[error("It isn’t ready for {0} yet")]
     NotFor(String),
-    #[error("It isn’t a mod, a texture pack or a shader")]
+    #[error("It isn’t a mod, a resource pack or a shader")]
     NotAMod,
     #[error("There’s no world in it")]
     NotAWorld,

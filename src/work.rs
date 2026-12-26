@@ -16,6 +16,7 @@ use frogspawn_core::fetch::{Fetcher, Progress};
 use frogspawn_core::installation::{self, Installation};
 use frogspawn_core::launch::Place;
 use frogspawn_core::loader::{Loader, Offered};
+use frogspawn_core::looks;
 use frogspawn_core::modrinth::{self, Search};
 use frogspawn_core::mods::Added;
 use frogspawn_core::numbers;
@@ -180,6 +181,19 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
     let first = First::read(&store, &tell);
+    // Changes one after another, as they were made.
+    let (change, changes) = async_channel::unbounded();
+    let (store_of, tell_of) = (store.clone(), tell.clone());
+    away("changes", move || {
+        while let Ok(ask) = changes.recv_blocking() {
+            match ask {
+                Ask::Kept(done) => {
+                    let _ = done.send(());
+                }
+                ask => answer(&store_of, ask, &tell_of),
+            }
+        }
+    });
     away("work", move || {
         let mut next = None;
         while let Some(ask) = next.take().or_else(|| asked.recv_blocking().ok()) {
@@ -194,8 +208,10 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                         let _ = tell.try_send(News::NotKept(error.to_string()));
                     }
                 }
-                Ask::Kept(done) => {
-                    let _ = done.send(());
+                // Changes are made in order, so once this comes to its turn
+                // they all are.
+                ask @ (Ask::Change(..) | Ask::Kept(_)) => {
+                    let _ = change.try_send(ask);
                 }
                 ask => {
                     let (store, tell) = (store.clone(), tell.clone());
@@ -357,8 +373,17 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 log::warn!("A change to {} wasn’t made: {error:?}", one.id);
             }
             let held = |one: Installation| (one.id.clone(), holds::look(store, &one));
-            let _ = tell.try_send(News::Holds(touched.into_iter().map(held).collect()));
-            News::Changed(done.map_err(|error| error.to_string()))
+            // What's chosen is shown already: that it's kept comes first.
+            let shown = matches!(done, Ok(Done::Chosen(_)));
+            let done = News::Changed(done.map_err(|error| error.to_string()));
+            let held = || News::Holds(touched.into_iter().map(held).collect());
+            if shown {
+                let _ = tell.try_send(done);
+                held()
+            } else {
+                let _ = tell.try_send(held());
+                done
+            }
         }
         Ask::Tidy(members) => {
             let members: Vec<&str> = members.iter().map(String::as_str).collect();
@@ -602,6 +627,9 @@ fn game(
         progress,
         &|step| play::step(step, progress),
     )?;
+    if let Err(error) = looks::ready(store, one) {
+        log::warn!("The packs weren’t readied: {error}");
+    }
     progress.check()?;
     let (send, events) = async_channel::unbounded();
     let (stage, display) = Stage::open(Desktop::read()?, size, send)?;

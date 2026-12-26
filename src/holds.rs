@@ -65,7 +65,7 @@ pub struct Holds {
     pub opens: bool,
     pub worlds: Vec<HeldWorld>,
     pub servers: Vec<HeldServer>,
-    /// Its mods, texture packs and shaders.
+    /// Its mods, resource packs and shaders.
     pub mods: Vec<Added>,
     /// How many screenshots it has.
     pub shots: usize,
@@ -92,6 +92,8 @@ pub enum Change {
     RemoveServer(Server),
     AddFile(PathBuf),
     Turn(String, bool),
+    /// Its packs in this order, the one on top first.
+    Order(Vec<String>),
     TurnOff(Vec<String>),
     RemoveMod(String),
     /// None, but what waits for the last one hears it's done.
@@ -121,6 +123,8 @@ pub enum Undo {
 #[allow(clippy::large_enum_variant)] // One at a time, and rarely.
 pub enum Done {
     Quietly,
+    /// What was chosen for this installation, and shown already.
+    Chosen(String),
     Say(String),
     /// Another installation is there.
     Made(Installation),
@@ -178,7 +182,14 @@ pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) ->
             let name = mod_name(store, one, &file);
             return Ok(Done::Say(format!("{name} added")));
         }
-        Change::Turn(file, on) => mods::turn(store, one, &file, on)?,
+        Change::Turn(file, on) => {
+            mods::turn(store, one, &file, on)?;
+            return Ok(Done::Chosen(one.id.clone()));
+        }
+        Change::Order(files) => {
+            mods::reorder(store, one, &files)?;
+            return Ok(Done::Chosen(one.id.clone()));
+        }
         Change::TurnOff(files) => {
             for file in files {
                 mods::turn(store, one, &file, false)?;

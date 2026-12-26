@@ -543,8 +543,13 @@ fn filled(word: &str, values: &HashMap<String, String>) -> String {
 pub type Jar = zip::ZipArchive<std::io::BufReader<std::fs::File>>;
 
 pub fn open(path: &Path) -> Result<Jar> {
-    let file = std::io::BufReader::new(std::fs::File::open(path)?);
-    zip::ZipArchive::new(file).map_err(|error| Error::Damaged(error.to_string()))
+    opened(std::fs::File::open(path)?)
+}
+
+/// The same, of a file that's open.
+pub fn opened(file: std::fs::File) -> Result<Jar> {
+    zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|error| Error::Damaged(error.to_string()))
 }
 
 /// One file out of a jar.

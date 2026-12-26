@@ -168,13 +168,15 @@ impl Launcher {
                 move |launcher, window, _| launcher.delete(&id, window),
             )
         });
-        let panes = [Pane::Mods, Pane::Holds, Pane::Settings];
+        let panes = [Pane::Mods, Pane::Looks, Pane::Holds, Pane::Settings];
         let held = self.holds.get(&one.id);
         // As it says under the name.
         let on = |added: &&Added| added.on && added.sort == Sort::Mod;
         let mods = held.map_or(0, |held| held.mods.iter().filter(on).count());
+        let looks = |added: &&Added| added.sort != Sort::Mod;
+        let looks = held.map_or(0, |held| held.mods.iter().filter(looks).count());
         let count = held.map_or(0, |held| held.worlds.len() + held.servers.len());
-        // All three fit a phone without their symbols.
+        // All four fit a phone without their symbols.
         let item = |id: &'static str, name: &'static str, symbol: &'static str| {
             let item = ViewSwitcherItem::new(id, name);
             if phone { item } else { item.icon(symbol) }
@@ -186,6 +188,7 @@ impl Launcher {
         };
         let tabs = InlineViewSwitcher::new("panes")
             .item(item("pane-mods", "Mods", "package").badge(mods))
+            .item(item("pane-looks", "Looks", "image").badge(looks))
             .item(item("pane-holds", holds, "globe").badge(count))
             .item(item("pane-settings", "Settings", "settings"))
             .label("Installation")
@@ -196,7 +199,7 @@ impl Launcher {
                     .unwrap_or(0),
             )
             .on_activate(cx.listener(move |launcher, at: &usize, _, cx| {
-                launcher.pane = panes[(*at).min(2)];
+                launcher.pane = panes[(*at).min(3)];
                 cx.notify();
             }))
             .build_with(style, |at, tab| {
@@ -212,6 +215,7 @@ impl Launcher {
         let mut settings = Some((settings, delete));
         let mut pane = |pane| match pane {
             Pane::Mods => self.mods_pane(one, phone, style, cx),
+            Pane::Looks => self.looks_pane(one, phone, style, window, cx),
             Pane::Holds => self.holds_pane(one, style, cx),
             Pane::Settings => {
                 let (settings, delete) = settings.take().expect("one pane is another's before");

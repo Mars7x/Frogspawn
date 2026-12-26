@@ -186,7 +186,9 @@ pub fn run(
                     added.on = false;
                 }
             }
-            all.extend(wanted.new.iter().map(|new| new.added.clone()));
+            // What's new is on top, and is the one that's used.
+            let new = wanted.new.iter().map(|new| new.added.clone());
+            all.splice(0..0, new);
             let next = Next {
                 version: one.version.clone(),
                 loader: wanted.loader.or(one.loader.clone()),

@@ -4,6 +4,7 @@
 use crate::fetch::{Check, Fetcher, File, Progress};
 use crate::installation::{self, Installation};
 use crate::loader::{Kind, Loader, open, part};
+use crate::looks;
 use crate::modrinth::{self, Release, Sort, best};
 use crate::mods::{self, Added, New, Next};
 use crate::store::{Store, inside};
@@ -249,11 +250,14 @@ pub fn install(
         }
     }
     mods::name(fetcher, &mut new)?;
+    let was = mods::list(store, one);
     // Its own settings go in first: a mod would read them as it starts.
     fetcher.all(&others, progress)?;
     let own = unpack(pack.file.path(), &game)?;
     // Mods that came as files of the pack's own are the pack's too.
     let mut all = mods::list(store, one);
+    let same =
+        |a: &Added, b: &Added| a.sort == b.sort && a.from.is_some() && a.project() == b.project();
     for added in &mut all {
         added.packed |= own.contains(&(added.sort, added.file.clone()));
     }
@@ -263,6 +267,16 @@ pub fn install(
             .any(|one| (one.sort, &one.file) == (added.sort, &added.file))
     };
     new.retain(|new| !has(&new.added, &all));
+    // Which of its packs and shaders are used is for its settings to say. One
+    // a friend sent has only those that are.
+    for new in new.iter_mut().filter(|new| new.added.sort != Sort::Mod) {
+        let used = looks::used(store, one, new.added.sort);
+        let was = was.iter().any(|was| was.on && same(was, &new.added));
+        new.added.on = match source {
+            Source::Modrinth(_) => was || used.contains(&new.added.file),
+            Source::File(_) => true,
+        };
+    }
     all.extend(new.iter().map(|new| new.added.clone()));
     let next = Next {
         version: pack.version,
@@ -279,7 +293,7 @@ pub fn install(
 }
 
 /// What the file at `path` of a pack is to the game, and its name, if it's a
-/// mod, a texture pack or a shader.
+/// mod, a resource pack or a shader.
 fn place(path: &str) -> Option<(Sort, &str)> {
     let (folder, file) = path.split_once('/')?;
     let sort = sort_of(folder)?;
@@ -327,7 +341,7 @@ fn unpack(file: &Path, game: &Path) -> Result<HashSet<(Sort, String)>> {
     Ok(own)
 }
 
-/// The mods, texture packs and shaders a pack would bring and take away, by
+/// The mods, resource packs and shaders a pack would bring and take away, by
 /// name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {

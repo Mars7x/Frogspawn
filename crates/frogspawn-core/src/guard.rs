@@ -1,0 +1,249 @@
+//! Files in a game's own folder, which any mod can put anything in: a link to
+//! somewhere else, a pipe that never ends, a file as large as the disk. All
+//! that's read or written there goes through here, and stays there.
+
+use crate::{Error, Result};
+use rustix::fs::{CWD, Dir, FileType, Mode, OFlags, fstat, mkdirat, openat};
+use rustix::io::Errno;
+use std::fs::File;
+use std::io::Read;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::path::{Component, Path, PathBuf};
+
+/// A place in a folder that's held open: whatever is done to the folders over
+/// it since, it's still the one that was looked at.
+#[derive(Debug)]
+pub struct Place {
+    _folder: OwnedFd,
+    path: PathBuf,
+}
+
+impl AsRef<Path> for Place {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn no_place(path: &Path) -> Error {
+    Error::Damaged(path.display().to_string())
+}
+
+/// Opens the folder `path` in `root`, through no links. Where `make`, those
+/// that aren't there are made.
+fn folder(root: &Path, path: &Path, make: bool) -> Result<OwnedFd> {
+    let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let step = how | OFlags::NOFOLLOW;
+    if make {
+        std::fs::create_dir_all(root)?;
+    }
+    let mut at = openat(CWD, root, how, Mode::empty()).map_err(std::io::Error::from)?;
+    for part in path.components() {
+        let Component::Normal(name) = part else {
+            return Err(no_place(path));
+        };
+        let next = match openat(&at, name, step, Mode::empty()) {
+            Err(Errno::NOENT) if make => {
+                match mkdirat(&at, name, Mode::from_raw_mode(0o755)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(error) => return Err(std::io::Error::from(error).into()),
+                }
+                openat(&at, name, step, Mode::empty())
+            }
+            opened => opened,
+        };
+        at = match next {
+            Ok(next) => next,
+            // A link, or no folder.
+            Err(Errno::LOOP | Errno::NOTDIR) => return Err(no_place(path)),
+            Err(error) => return Err(std::io::Error::from(error).into()),
+        };
+    }
+    Ok(at)
+}
+
+/// `path`, which is in `root`, as what's inside it.
+fn within<'a>(root: &Path, path: &'a Path) -> Result<&'a Path> {
+    path.strip_prefix(root).map_err(|_| no_place(path))
+}
+
+fn place(root: &Path, path: &Path, make: bool) -> Result<Place> {
+    let inner = within(root, path)?;
+    let (Some(over), Some(name)) = (inner.parent(), inner.file_name()) else {
+        return Err(no_place(path));
+    };
+    let folder = folder(root, over, make)?;
+    let path = Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string());
+    Ok(Place {
+        path: path.join(name),
+        _folder: folder,
+    })
+}
+
+/// Where `path` in `root` is. What's there itself may still be a link.
+pub fn there(root: &Path, path: &Path) -> Result<Place> {
+    place(root, path, false)
+}
+
+/// The same, to put something at: the folders over it are made.
+pub fn to_be(root: &Path, path: &Path) -> Result<Place> {
+    place(root, path, true)
+}
+
+/// Opens a file that is one: no link, folder or pipe.
+pub fn open(root: &Path, path: &Path) -> Result<File> {
+    let inner = within(root, path)?;
+    let (Some(over), Some(name)) = (inner.parent(), inner.file_name()) else {
+        return Err(no_place(path));
+    };
+    open_in(&folder(root, over, false)?, name.as_ref()).map_err(|error| match error {
+        Some(error) => std::io::Error::from(error).into(),
+        None => no_place(path),
+    })
+}
+
+fn open_in(folder: &OwnedFd, name: &Path) -> std::result::Result<File, Option<Errno>> {
+    // Opening a pipe would wait for someone to write to it.
+    let how = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = match openat(folder, name, how, Mode::empty()) {
+        Err(Errno::LOOP) => return Err(None),
+        opened => opened.map_err(Some)?,
+    };
+    let kind = FileType::from_raw_mode(fstat(&file).map_err(Some)?.st_mode);
+    match kind {
+        FileType::RegularFile => Ok(file.into()),
+        _ => Err(None),
+    }
+}
+
+/// A file's contents, unless it's larger than `limit`.
+pub fn read(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open(root, path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    match bytes.len() as u64 > limit {
+        true => Err(no_place(path)),
+        false => Ok(bytes),
+    }
+}
+
+/// Writes a file whole or not at all.
+pub fn write(root: &Path, path: &Path, contents: &[u8]) -> Result<()> {
+    crate::store::write(to_be(root, path)?.as_ref(), contents)
+}
+
+/// Goes through every file in the folder `path` in `root` and those in it,
+/// telling its place in that folder, and leaving out links and the like.
+/// Folders are told too, before what's in them, without a file.
+pub fn walk(
+    root: &Path,
+    path: &Path,
+    each: &mut dyn FnMut(&Path, Option<File>) -> Result<()>,
+) -> Result<()> {
+    let top = folder(root, within(root, path)?, false)?;
+    walk_in(&top, Path::new(""), 0, each)
+}
+
+/// How deep folders can be in each other.
+const DEEPEST: usize = 64;
+
+fn walk_in(
+    folder: &OwnedFd,
+    inner: &Path,
+    depth: usize,
+    each: &mut dyn FnMut(&Path, Option<File>) -> Result<()>,
+) -> Result<()> {
+    if depth > DEEPEST {
+        return Err(no_place(inner));
+    }
+    let mut names = Vec::new();
+    for entry in Dir::read_from(folder).map_err(std::io::Error::from)? {
+        let entry = entry.map_err(std::io::Error::from)?;
+        let name = entry.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            names.push(std::ffi::OsString::from(
+                <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name),
+            ));
+        }
+    }
+    names.sort();
+    let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for name in names {
+        let path = inner.join(&name);
+        match openat(folder, &name, how, Mode::empty()) {
+            Ok(next) => {
+                each(&path, None)?;
+                walk_in(&next, &path, depth + 1, each)?;
+            }
+            Err(Errno::NOTDIR | Errno::LOOP) => match open_in(folder, name.as_ref()) {
+                Ok(file) => each(&path, Some(file))?,
+                // Gone since, or nothing to keep.
+                Err(None | Some(Errno::NOENT | Errno::NXIO)) => {}
+                Err(Some(error)) => return Err(std::io::Error::from(error).into()),
+            },
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(std::io::Error::from(error).into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn nothing_leaves_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, other) = (temp.path().join("game"), temp.path().join("other"));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("secret"), "s").unwrap();
+        symlink(&other, root.join("config/out")).unwrap();
+        symlink(other.join("secret"), root.join("link")).unwrap();
+        for bad in ["config/out/secret", "config/out/new/a", "../other/secret"] {
+            assert!(write(&root, &root.join(bad), b"x").is_err(), "{bad}");
+            assert!(read(&root, &root.join(bad), 9).is_err(), "{bad}");
+        }
+        assert!(open(&root, &root.join("link")).is_err());
+        assert!(open(&root, &root.join("config")).is_err());
+        assert!(!other.join("new").exists());
+        // A link itself is replaced, not what it leads to.
+        write(&root, &root.join("link"), b"mine").unwrap();
+        write(&root, &root.join("a/b/c"), b"deep").unwrap();
+        assert_eq!(read(&root, &root.join("a/b/c"), 4).unwrap(), b"deep");
+        assert!(read(&root, &root.join("a/b/c"), 3).is_err());
+        assert_eq!(std::fs::read(other.join("secret")).unwrap(), b"s");
+        let mut seen = Vec::new();
+        walk(&root, &root, &mut |path, file| {
+            seen.push((path.to_owned(), file.is_some()));
+            Ok(())
+        })
+        .unwrap();
+        let seen: Vec<_> = seen
+            .iter()
+            .map(|(p, f)| (p.to_str().unwrap(), *f))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("a", false),
+                ("a/b", false),
+                ("a/b/c", true),
+                ("config", false),
+                ("link", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pipe_isnt_waited_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let pipe = temp.path().join("a.zip");
+        rustix::fs::mknodat(CWD, &pipe, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+        assert!(open(temp.path(), &pipe).is_err());
+        walk(temp.path(), temp.path(), &mut |_, _| {
+            panic!("it’s left out")
+        })
+        .unwrap();
+    }
+}

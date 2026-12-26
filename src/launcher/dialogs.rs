@@ -86,7 +86,7 @@ impl Launcher {
                 });
                 let packs = Self::act(cx, |launcher, window, cx| {
                     launcher.close_dialog();
-                    launcher.browse(None, window, cx);
+                    launcher.browse(None, frogspawn_core::modrinth::Sort::Pack, window, cx);
                 });
                 let sent = Self::act(cx, |launcher, window, cx| {
                     launcher.close_dialog();

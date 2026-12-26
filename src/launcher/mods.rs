@@ -1,4 +1,4 @@
-//! Mods, texture packs, shaders and mod packs: those an installation has,
+//! Mods, resource packs, shaders and mod packs: those an installation has,
 //! and the pages to find more on.
 
 use super::home::{WIDEST, bold_title, small};
@@ -10,11 +10,11 @@ use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::Installation;
 use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
-use frogspawn_core::mods::{Added, needed_by};
+use frogspawn_core::mods::{Added, needed_by, turned};
 use frogspawn_core::version::is_snapshot;
 use skaera::widgets::icons::icon;
 use skaera::widgets::motion::{self, reveal_still};
-use skaera::widgets::preferences::parted;
+use skaera::widgets::preferences::{parted, row_grip};
 use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
@@ -55,7 +55,7 @@ const ABOUT: [(&str, Option<&str>); 9] = [
 ];
 const SORTS: [(&str, Sort); 3] = [
     ("Mods", Sort::Mod),
-    ("Texture packs", Sort::Textures),
+    ("Resource packs", Sort::Textures),
     ("Shaders", Sort::Shaders),
 ];
 
@@ -95,7 +95,7 @@ pub(super) struct Finds {
 }
 
 /// How the keyless rows of an installation are known: by their file.
-fn key_of(added: &Added) -> String {
+pub(super) fn key_of(added: &Added) -> String {
     match added.project() {
         Some(project) => project.to_owned(),
         None => format!("file:{}", added.file),
@@ -351,11 +351,12 @@ impl Launcher {
     pub(super) fn browse(
         &mut self,
         id: Option<String>,
+        sort: Sort,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.finds = Finds {
-            sort: Some(if id.is_some() { Sort::Mod } else { Sort::Pack }),
+            sort: Some(sort),
             ..Finds::default()
         };
         self.words.update(cx, |words, cx| words.clear(cx));
@@ -725,7 +726,13 @@ impl Launcher {
     }
 
     /// Its picture, small, or a symbol.
-    fn badge(&self, url: Option<&str>, symbol: &'static str, size: f32, style: &Style) -> Div {
+    pub(super) fn badge(
+        &self,
+        url: Option<&str>,
+        symbol: &'static str,
+        size: f32,
+        style: &Style,
+    ) -> Div {
         let view = url.and_then(|url| self.pictures.get(url)?.as_ref());
         let round = px(size / 5.);
         let (back, front) = (style.hover, style.muted);
@@ -883,7 +890,7 @@ impl Launcher {
             prompt: Some("Add".into()),
         };
         let kinds = [
-            FileType::new("Mods, texture packs and shaders", ["jar", "zip"]),
+            FileType::new("Mods, resource packs and shaders", ["jar", "zip"]),
             FileType::any("All files"),
         ];
         let chosen = cx.prompt_for_paths_of(options, kinds);
@@ -913,7 +920,7 @@ impl Launcher {
         self.holds_of(id).mods.len() > 48
     }
 
-    /// An installation's mods, texture packs and shaders, on its page.
+    /// An installation's mods, on its page.
     pub(super) fn mods_pane(
         &self,
         one: &Installation,
@@ -931,17 +938,20 @@ impl Launcher {
                 .label("Add mods"),
             style,
             cx,
-            move |launcher, window, cx| launcher.browse(Some(id.clone()), window, cx),
+            move |launcher, window, cx| launcher.browse(Some(id.clone()), Sort::Mod, window, cx),
         );
-        let (mods, looks): (Vec<&Added>, Vec<&Added>) =
-            holds.mods.iter().partition(|added| added.sort == Sort::Mod);
+        let mods = holds.mods.iter().filter(|added| added.sort == Sort::Mod);
+        let mods: Vec<&Added> = mods.collect();
         // Only a pack from Modrinth has a name to put them under.
         let (packed, own): (Vec<&Added>, Vec<&Added>) = mods
             .iter()
             .copied()
             .partition(|added| added.packed && one.pack.is_some());
         let group = |id: &'static str, these: &[&Added]| {
-            let row = |at: usize| self.mod_row(one, these[at], style, cx).into_any_element();
+            let row = |at: usize| {
+                let row = self.mod_row(one, these[at], false, style, cx);
+                row.build(style).into_any_element()
+            };
             let group = PreferencesGroup::new();
             if !self.long_mods(&one.id) {
                 return group.rows((0..these.len()).map(row)).build(style);
@@ -991,18 +1001,12 @@ impl Launcher {
         if !own.is_empty() {
             pane = pane.child(group("own", &own));
         }
-        if !looks.is_empty() {
-            pane = pane
-                .child(div().h(px(space::S)))
-                .child(bold_title("looks", "Texture packs and shaders"))
-                .child(group("looks", &looks));
-        }
         pane
     }
 
     /// The one thing there is to say about them: something newer, or the way
     /// back from the last change.
-    fn mods_news(
+    pub(super) fn mods_news(
         &self,
         one: &Installation,
         phone: bool,
@@ -1085,7 +1089,7 @@ impl Launcher {
     }
 
     /// What there is to say of one: why it won't work, or what needs it.
-    fn mod_words(&self, one: &Installation, added: &Added) -> (Option<String>, bool) {
+    pub(super) fn mod_words(&self, one: &Installation, added: &Added) -> (Option<String>, bool) {
         let all = &self.holds_of(&one.id).mods;
         if let Some(from) = added.from.as_ref().filter(|_| added.on) {
             let clash = all
@@ -1130,13 +1134,14 @@ impl Launcher {
         )
     }
 
-    fn mod_row(
+    pub(super) fn mod_row(
         &self,
         one: &Installation,
         added: &Added,
+        moves: bool,
         style: &Style,
         cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> ActionRow {
         let key = key_of(added);
         let page = Page::Project(Some(one.id.clone()), key.clone());
         let open = Self::act(cx, move |launcher, window, cx| {
@@ -1152,21 +1157,7 @@ impl Launcher {
         let needed = !needed_by(&self.holds_of(&one.id).mods, added).is_empty();
         let free = !self.plays(&one.id) && !self.busy(&one.id);
         let ends = ((!needed || !added.on) && free).then(|| {
-            let (of, file) = (one.clone(), added.file.clone());
-            let id = format!("remove-{key}");
-            let remove = (!needed).then(|| {
-                self.button(
-                    id.clone(),
-                    Button::new(id)
-                        .flat()
-                        .size(ButtonSize::Icon)
-                        .icon("trash")
-                        .label(format!("Remove {}", added.name)),
-                    style,
-                    cx,
-                    move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(file.clone())),
-                )
-            });
+            let remove = (!needed).then(|| self.remove_button(one, added, style, cx));
             let id = format!("turn-{key}");
             let (of, file) = (one.clone(), added.file.clone());
             let launcher = cx.entity().downgrade();
@@ -1193,8 +1184,11 @@ impl Launcher {
                 .children(remove)
                 .child(switch)
         });
-        let mut row = ActionRow::new(added.name.clone())
-            .id(format!("mod-{key}"))
+        let mut row = ActionRow::new(added.name.clone()).id(format!("mod-{key}"));
+        if moves {
+            row = row.prefix(row_grip(style));
+        }
+        row = row
             .prefix(self.badge(url, symbol, 32., style))
             .on_click(move |_, window, cx| open(window, cx));
         if let Some(words) = words {
@@ -1206,17 +1200,44 @@ impl Launcher {
         if let Some(ends) = ends {
             row = row.suffix(ends);
         }
-        row.build(style)
+        row
+    }
+
+    pub(super) fn remove_button(
+        &self,
+        one: &Installation,
+        added: &Added,
+        style: &Style,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (of, file) = (one.clone(), added.file.clone());
+        let id = format!("remove-{}", key_of(added));
+        self.button(
+            id.clone(),
+            Button::new(id)
+                .flat()
+                .size(ButtonSize::Icon)
+                .icon("trash")
+                .label(format!("Remove {}", added.name)),
+            style,
+            cx,
+            move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(file.clone())),
+        )
     }
 
     /// Shown at once, before it's done.
-    fn turn(&mut self, one: &Installation, file: &str, on: bool) {
+    pub(super) fn turn(&mut self, one: &Installation, file: &str, on: bool) {
         if let Some(holds) = self.holds.get_mut(&one.id) {
-            for added in holds.mods.iter_mut().filter(|added| added.file == file) {
-                added.on = on;
-            }
+            turned(&mut holds.mods, file, on, &one.version);
         }
-        self.alter(one, Change::Turn(file.to_owned(), on));
+        self.choose(one, Change::Turn(file.to_owned(), on));
+    }
+
+    /// A change that's shown already: what's heard of an earlier one doesn't
+    /// undo it meanwhile.
+    pub(super) fn choose(&mut self, one: &Installation, change: Change) {
+        *self.choosing.entry(one.id.clone()).or_default() += 1;
+        self.alter(one, change);
     }
 
     // ---- one of them

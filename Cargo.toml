@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tempfile = "3"
+rustix = { version = "1", features = ["std", "fs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -49,7 +50,7 @@ jiff = { version = "1", default-features = false, features = ["std", "tz-system"
 # Small copies of screenshots, for the page of them.
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
 log.workspace = true
-rustix = { version = "1", features = ["std", "fs"] }
+rustix.workspace = true
 # Telling the desktop that a download has finished.
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 serde.workspace = true

@@ -1046,7 +1046,7 @@ fn many_found_mods_are_drawn_in_part(cx: &mut TestAppContext) {
     tried.hear(News::Ready(id.clone(), Ok(())));
     let launcher = tried.launcher.clone();
     launcher.update_in(tried.window, |launcher, window, cx| {
-        launcher.browse(Some(id), window, cx);
+        launcher.browse(Some(id), frogspawn_core::modrinth::Sort::Mod, window, cx);
         cx.notify();
     });
     let search = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|ask| match ask {
@@ -1217,6 +1217,7 @@ fn the_arrows_reach_everything(cx: &mut TestAppContext) {
         (Tab::Skins, vec![], Pane::Mods),
         (Tab::Play, world, Pane::Mods),
         (Tab::Play, of.clone(), Pane::Mods),
+        (Tab::Play, of.clone(), Pane::Looks),
         (Tab::Play, of.clone(), Pane::Holds),
         (Tab::Play, of, Pane::Settings),
     ];
@@ -1353,4 +1354,89 @@ fn a_page_is_the_same_from_wherever_its_seen(cx: &mut TestAppContext) {
 
 fn cx_animates(tried: &mut Tried) {
     tried.window.update(|_, cx| cx.set_animations_enabled(true));
+}
+
+/// Packs are put in order and one shader is chosen at once, whatever is heard
+/// of a choice made before.
+#[skaera::test]
+fn looks_are_as_they_were_chosen(cx: &mut TestAppContext) {
+    use frogspawn_core::modrinth::Sort;
+    use frogspawn_core::mods::Added;
+    let mut tried = open(cx);
+    let id = tried.make();
+    let added = |sort, name: &str, on| Added {
+        sort,
+        file: format!("{name}.zip"),
+        name: name.into(),
+        on,
+        sha1: String::new(),
+        size: 1,
+        from: None,
+        helper: false,
+        packed: false,
+    };
+    let holds = Holds {
+        mods: vec![
+            added(Sort::Shaders, "Dusk", true),
+            added(Sort::Shaders, "Rays", false),
+            added(Sort::Textures, "Bright", true),
+            added(Sort::Textures, "Smooth", false),
+            added(Sort::Textures, "Plain", true),
+        ],
+        ..Holds::default()
+    };
+    let heard = |tried: &mut Tried| {
+        tried.hear(News::Holds([(id.clone(), holds.clone())].into()));
+    };
+    heard(&mut tried);
+    let launcher = tried.launcher.clone();
+    let page = Page::Installation(id.clone());
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.go(page, window, cx);
+            launcher.pane = Pane::Looks;
+            cx.notify();
+        });
+    });
+    tried.window.run_until_parked();
+    let shown = |tried: &mut Tried| {
+        tried.has(|launcher| {
+            let all = launcher.holds_of(&id).mods.iter();
+            let all = all.map(|added| format!("{}{}", added.name, if added.on { "+" } else { "" }));
+            all.collect::<Vec<_>>().join(" ")
+        })
+    };
+    assert_eq!(shown(&mut tried), "Dusk+ Rays Bright+ Smooth Plain+");
+    tried.press("tab");
+    let on = |tried: &mut Tried, name: &str| {
+        for _ in 0..60 {
+            if here(tried).is_some_and(|(at, ..)| at == name) {
+                return;
+            }
+            tried.window.update(|window, _| window.focus_next());
+            tried.window.run_until_parked();
+        }
+        panic!("{name} can’t be reached");
+    };
+    on(&mut tried, "Bright");
+    tried.press("alt-down");
+    tried.press("alt-down");
+    assert_eq!(shown(&mut tried), "Dusk+ Rays Smooth Plain+ Bright+");
+    on(&mut tried, "Rays");
+    tried.press("space");
+    assert_eq!(shown(&mut tried), "Dusk Rays+ Smooth Plain+ Bright+");
+    on(&mut tried, "No shader");
+    tried.press("space");
+    let last = "Dusk Rays Smooth Plain+ Bright+";
+    assert_eq!(shown(&mut tried), last);
+    // All four are still being kept: what's heard of the first is old.
+    let kept = || News::Changed(Ok(crate::holds::Done::Chosen(id.clone())));
+    for _ in 0..3 {
+        tried.hear(kept());
+        heard(&mut tried);
+        assert_eq!(shown(&mut tried), last);
+    }
+    tried.hear(kept());
+    heard(&mut tried);
+    assert_eq!(shown(&mut tried), "Dusk+ Rays Bright+ Smooth Plain+");
 }

@@ -10,6 +10,7 @@ mod downloads;
 mod game;
 mod grow;
 mod home;
+mod looks;
 mod mods;
 mod numbers;
 mod page;
@@ -106,6 +107,7 @@ enum Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pane {
     Mods,
+    Looks,
     Holds,
     Settings,
 }
@@ -273,6 +275,8 @@ pub struct Launcher {
     /// once it's made.
     on_copy: bool,
     then_change: Option<(String, Task)>,
+    /// How many of its choices each installation is still to keep.
+    choosing: HashMap<String, usize>,
     /// The page of the settings that's shown, and how large everything is.
     settings_page: usize,
     kept: Option<(Storage, u64)>,
@@ -464,6 +468,7 @@ impl Launcher {
             with_worlds: false,
             on_copy: false,
             then_change: None,
+            choosing: HashMap::new(),
             settings_page: 0,
             kept: None,
             quitting: false,
@@ -659,7 +664,12 @@ impl Launcher {
                 }
                 self.shots = Some(shots);
             }
-            News::Holds(holds) => {
+            News::Holds(mut holds) => {
+                for id in self.choosing.keys() {
+                    if let (Some(held), Some(shown)) = (holds.get_mut(id), self.holds.get(id)) {
+                        held.mods.clone_from(&shown.mods);
+                    }
+                }
                 let icons = holds.values().flat_map(|holds| &holds.mods);
                 let icons = icons.filter_map(|added| added.from.as_ref()?.icon.clone());
                 let icons: Vec<String> = icons.collect();
@@ -719,6 +729,14 @@ impl Launcher {
             News::Changed(Ok(done)) => {
                 match done {
                     Done::Quietly => {}
+                    Done::Chosen(id) => {
+                        if let Some(left) = self.choosing.get_mut(&id) {
+                            *left -= 1;
+                            if *left == 0 {
+                                self.choosing.remove(&id);
+                            }
+                        }
+                    }
                     Done::Say(words) => self.say(words, cx),
                     Done::Made(one) => self.copied(one, window, cx),
                     Done::Deleted(words, undo) => self.deleted(words, undo, cx),
@@ -727,6 +745,10 @@ impl Launcher {
             }
             News::Changed(Err(why)) => {
                 (self.then_play, self.then_change) = (None, None);
+                // What’s shown may not be so.
+                for id in std::mem::take(&mut self.choosing).into_keys() {
+                    self.look_at(&id);
+                }
                 self.fail("That didn’t work", why, cx);
             }
             News::NotKept(why) => self.fail("That couldn’t be saved", why, cx),
