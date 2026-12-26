@@ -18,11 +18,19 @@ import java.awt.im.spi.InputMethodDescriptor;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
 import java.awt.peer.*;
+import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
+import java.net.URLStreamHandlerFactory;
 import java.util.Map;
+import javax.swing.JFileChooser;
 import sun.awt.LightweightFrame;
 import sun.awt.SunToolkit;
 import sun.awt.datatransfer.DataTransferer;
@@ -127,6 +135,9 @@ public final class Windows extends SunToolkit {
             public Object invoke(Object self, Method method, Object[] given) {
                 Component part = of instanceof Component ? (Component) of : null;
                 switch (method.getName()) {
+                    case "setVisible":
+                        if (of instanceof Dialog && (Boolean) given[0]) choose((Dialog) of);
+                        return null;
                     case "equals": return self == given[0];
                     case "hashCode": return System.identityHashCode(self);
                     case "toString": return "unseen " + of;
@@ -144,6 +155,51 @@ public final class Windows extends SunToolkit {
             }
         };
         return kind.cast(Proxy.newProxyInstance(Windows.class.getClassLoader(), new Class<?>[] {kind}, answers));
+    }
+
+    /**
+     * Classic looks for the player's levels on a page that's long gone, and lets nobody save one till it has: it's
+     * told that there are none.
+     */
+    static {
+        if (Boolean.getBoolean("frogspawn.fixed")) {
+            URL.setURLStreamHandlerFactory(new URLStreamHandlerFactory() {
+                public URLStreamHandler createURLStreamHandler(String protocol) {
+                    if (!protocol.equals("http")) return null;
+                    return new sun.net.www.protocol.http.Handler() {
+                        protected URLConnection openConnection(URL page) throws IOException {
+                            return page.getPath().equals("/listmaps.jsp") ? none(page) : super.openConnection(page);
+                        }
+                    };
+                }
+            });
+        }
+    }
+
+    private static URLConnection none(URL page) {
+        return new URLConnection(page) {
+            public void connect() {}
+
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream("-;-;-;-;-".getBytes());
+            }
+        };
+    }
+
+    /** Classic asks where its level is to go, or is, in a window of Java's: it has the one place, in its folder. */
+    private static void choose(Container within) {
+        if (!Boolean.getBoolean("frogspawn.fixed")) return;
+        for (Component part : within.getComponents()) {
+            if (part instanceof JFileChooser) {
+                JFileChooser chooser = (JFileChooser) part;
+                File level = new File(System.getProperty("user.dir"), "level.mine");
+                if (chooser.getDialogType() != JFileChooser.SAVE_DIALOG && !level.exists()) return;
+                chooser.setSelectedFile(level);
+                chooser.approveSelection();
+            } else if (part instanceof Container) {
+                choose((Container) part);
+            }
+        }
     }
 
     private static Object nothing(Class<?> kind) {
