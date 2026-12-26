@@ -126,6 +126,9 @@ fn stopped(error: Error) -> Stopped {
 
 /// What it's told.
 pub enum News {
+    /// A change to this installation is taking long, and what it is, or it's
+    /// over.
+    UnderWay(String, Option<&'static str>),
     /// The versions there are, newest first.
     Versions(Result<Vec<String>, String>),
     /// An installation is ready to play, or why not.
@@ -333,6 +336,9 @@ pub fn finish(asks: &Sender<Ask>) {
     }
 }
 
+/// How long a change takes before it says it's under way.
+const LONG: Duration = Duration::from_millis(500);
+
 fn away(name: &str, work: impl FnOnce() + Send + 'static) {
     let started = std::thread::Builder::new()
         .name(name.to_owned())
@@ -340,6 +346,35 @@ fn away(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(error) = started {
         log::error!("Couldn’t start work: {error}");
     }
+}
+
+/// Does `work` on the installation `id`. Should it take long, `words` say what's
+/// under way till it's over, however it ends.
+fn telling<T>(
+    tell: &Sender<News>,
+    id: &str,
+    words: Option<&'static str>,
+    work: impl FnOnce() -> T,
+) -> T {
+    let Some(words) = words else {
+        return work();
+    };
+    std::thread::scope(|threads| {
+        let (going, over) = mpsc::channel::<()>();
+        let watch = move || {
+            if over.recv_timeout(LONG) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let _ = tell.try_send(News::UnderWay(id.to_owned(), Some(words)));
+                let _ = over.recv();
+                let _ = tell.try_send(News::UnderWay(id.to_owned(), None));
+            }
+        };
+        let _ = std::thread::Builder::new()
+            .name("telling".to_owned())
+            .spawn_scoped(threads, watch);
+        // Gone once the work is, even if that fails badly.
+        let _going = going;
+        work()
+    })
 }
 
 fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
@@ -439,7 +474,9 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 Change::Undo(Undo::Installation(back, _)) => touched = vec![back.clone()],
                 _ => {}
             }
-            let done = holds::change(store, &one, change, keep);
+            let words = change.under_way();
+            let work = || holds::change(store, &one, change, keep);
+            let done = telling(tell, &one.id, words, work);
             if let Err(error) = &done {
                 log::warn!("A change to {} wasn’t made: {error:?}", one.id);
             }
@@ -761,6 +798,26 @@ fn game(
 mod tests {
     use super::*;
     use frogspawn_core::worlds;
+
+    /// What takes long says so, and that it's over, even if it fails badly.
+    #[test]
+    fn what_takes_long_says_so() {
+        let (tell, news) = async_channel::unbounded();
+        assert_eq!(telling(&tell, "one", Some("Saving"), || 5), 5);
+        assert!(news.is_empty());
+        let long = || {
+            telling(&tell, "one", Some("Saving"), || {
+                std::thread::sleep(LONG * 2);
+                panic!("badly");
+            })
+        };
+        assert!(catch_unwind(AssertUnwindSafe(long)).is_err());
+        let said = std::iter::from_fn(|| news.try_recv().ok()).map(|news| match news {
+            News::UnderWay(_, words) => words,
+            _ => panic!("something else"),
+        });
+        assert_eq!(said.collect::<Vec<_>>(), [Some("Saving"), None]);
+    }
 
     /// Quitting right after a few changes loses none of them.
     #[test]

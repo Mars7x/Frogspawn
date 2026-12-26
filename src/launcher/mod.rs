@@ -259,6 +259,8 @@ pub struct Launcher {
     signs: Option<Arc<Progress>>,
     /// What takes back the last thing deleted, while its message shows.
     undo: Option<(ToastId, Undo)>,
+    /// What says that a change to an installation is under way.
+    under_way: HashMap<String, ToastId>,
     /// What was taken back while its installation was played, till it isn’t.
     undo_after: Vec<(Installation, Undo)>,
     /// The cape others see of each account, by who it is, as far as is known:
@@ -484,6 +486,7 @@ impl Launcher {
             on_copy: false,
             then_change: None,
             copying: None,
+            under_way: HashMap::new(),
             choosing: HashMap::new(),
             settings_page: 0,
             kept: None,
@@ -799,6 +802,17 @@ impl Launcher {
                     frogspawn_core::skins::Kind::Cape => "Others still see your old cape",
                 };
                 self.fail(what, why, cx);
+            }
+            News::UnderWay(id, words) => {
+                let toast = words.map(|words| Toast::new(words).stays().closes(false));
+                let was = self.under_way.remove(&id);
+                let now = self.toasts.update(cx, |toasts, cx| {
+                    if let Some(was) = was {
+                        toasts.dismiss(was, cx);
+                    }
+                    toast.map(|toast| toasts.push(toast, cx))
+                });
+                self.under_way.extend(now.map(|now| (id, now)));
             }
             News::LookAdded(kind, added) => self.look_added(kind, added, cx),
             News::Changed(Ok(done)) => match done {

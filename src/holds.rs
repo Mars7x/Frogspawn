@@ -102,6 +102,21 @@ pub enum Change {
     Undo(Undo),
 }
 
+impl Change {
+    /// What to say while it's under way, where a large world could make it
+    /// take long. Backing up after playing goes by quietly.
+    pub fn under_way(&self) -> Option<&'static str> {
+        match self {
+            Change::SaveAs(..) | Change::Send(..) => Some("Saving"),
+            Change::Move(..) => Some("Moving"),
+            Change::BackUp(..) => Some("Backing up"),
+            Change::GoBack(..) => Some("Going back"),
+            Change::AddWorld(..) | Change::AddFile(..) => Some("Adding"),
+            _ => None,
+        }
+    }
+}
+
 /// How to take back what was deleted.
 #[derive(Clone, Debug)]
 pub enum Undo {
