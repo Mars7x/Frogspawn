@@ -189,6 +189,12 @@ impl Game {
         self.shown
     }
 
+    /// Whether nothing under it is seen: it's all the way open, and so is its
+    /// first picture.
+    pub fn covers_all(&self) -> bool {
+        self.shown && self.grown.sample() == (1., false) && self.first.sample() == (1., false)
+    }
+
     fn tell(&self, input: Input) {
         if let Some(stage) = &self.stage {
             stage.send(input);

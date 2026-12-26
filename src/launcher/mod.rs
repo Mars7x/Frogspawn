@@ -1633,6 +1633,10 @@ impl Render for Launcher {
         let game = self.game_view(floating, &style, window, cx);
         // Nothing under a game is reached.
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
+        // Nor drawn, once none of it is seen: it would be with every picture of
+        // the game's.
+        let unseen = self.game.as_ref().is_some_and(Game::covers_all);
+        let under = div().absolute().inset_0().when(unseen, Div::invisible);
         let shown = self
             .dialog
             .shown()
@@ -1655,7 +1659,7 @@ impl Render for Launcher {
                 }),
             )
             .child(self.places.room())
-            .child(layer(pages).inert(covered))
+            .child(under.child(layer(pages).inert(covered)))
             .children(game)
             .children(dialog)
             .child(

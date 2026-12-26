@@ -976,6 +976,23 @@ fn game_picture() -> Event {
     Event::Picture(Picture { number: 1, buffer })
 }
 
+/// The page under a game isn't drawn again with every picture of the game's,
+/// and it's there again once that's over.
+#[skaera::test]
+fn whats_under_a_game_isnt_drawn(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    assert!(tried.window.debug_bounds("block").is_some());
+    tried.choose("Launch");
+    assert!(tried.window.debug_bounds("block").is_some());
+    tried.says(game_picture());
+    assert!(tried.has(|launcher| launcher.game.as_ref().unwrap().covers_all()));
+    assert!(tried.window.debug_bounds("block").is_none());
+    tried.ended(Ok(true));
+    assert!(tried.window.debug_bounds("block").is_some());
+}
+
 /// What a game that's over still had to say isn't the next one's.
 #[skaera::test]
 fn late_news_isnt_the_next_games(cx: &mut TestAppContext) {
