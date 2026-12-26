@@ -10,9 +10,11 @@ use frogspawn_core::mods::Added;
 use frogspawn_core::numbers::{Death, Numbers};
 use frogspawn_core::worlds::Mode;
 use skaera::widgets::Style;
+use skaera::widgets::motion::Places;
 use skaera::widgets::style::{radius, space, text};
 use skaera::{
-    AnyElement, Div, FontWeight, ObjectFit, Role, SharedString, Stateful, div, img, prelude::*, px,
+    AnyElement, App, Div, ElementId, FontWeight, ObjectFit, Role, SharedString, Stateful, Window,
+    div, img, prelude::*, px,
 };
 use std::borrow::Cow;
 
@@ -27,7 +29,7 @@ const LESS: f32 = 40.;
 /// How wide it may be, on the narrowest card.
 const LONGEST: f32 = 200.;
 /// Narrower than this, four tiles beside each other have no room for words.
-const FOUR: f32 = 420.;
+pub(super) const FOUR: f32 = 420.;
 
 /// One thing a card says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,8 +399,10 @@ impl Launcher {
         tall: Option<f32>,
         width: f32,
         style: &Style,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Stateful<Div> {
-        Self::card(said(mode, numbers), tall, width, style)
+        Self::card(said(mode, numbers), tall, width, style, window, cx)
     }
 
     /// The same for what's in `one`.
@@ -408,6 +412,8 @@ impl Launcher {
         tall: Option<f32>,
         width: f32,
         style: &Style,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Stateful<Div> {
         let holds = self.holds_of(&one.id);
         // The page of them knows best, once it has looked.
@@ -415,10 +421,17 @@ impl Launcher {
             Some(shots) => shots.iter().filter(|shot| shot.of == one.id).count(),
             None => holds.shots,
         };
-        Self::card(inside(one, holds, shots), tall, width, style)
+        Self::card(inside(one, holds, shots), tall, width, style, window, cx)
     }
 
-    fn card(said: Said, tall: Option<f32>, width: f32, style: &Style) -> Stateful<Div> {
+    fn card(
+        said: Said,
+        tall: Option<f32>,
+        width: f32,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
         let mut label = format!("{} {}", said.number, said.words);
         for fact in &said.facts {
             label.push_str(&format!(", {}: {}", fact.name, fact.value));
@@ -429,9 +442,13 @@ impl Launcher {
             let rows = said.facts.iter().map(|fact| row(fact, style));
             return card.child(div().flex().flex_col().gap(px(ROOM)).children(rows));
         }
-        let tiles: Vec<Div> = said.facts.iter().map(|fact| tile(fact, style)).collect();
-        let mut tiles = tiles.into_iter();
         let across = if width < FOUR { 2 } else { 4 };
+        let places = Places::new("tiles", across, window, cx);
+        let tiles = said.facts.iter().map(|fact| {
+            let tile = tile(fact, style);
+            places.holds(ElementId::Name(fact.name.clone().into()), tile)
+        });
+        let mut tiles = tiles.collect::<Vec<_>>().into_iter();
         let mut lines = div().flex().flex_col().gap(px(7.));
         while tiles.len() > 0 {
             let line = div().flex().gap(px(7.));

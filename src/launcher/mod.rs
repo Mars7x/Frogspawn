@@ -1749,9 +1749,10 @@ impl Scroller {
     }
 }
 
-/// The room beside a page's edges, and how wide what's in it gets.
+/// The room beside a page's edges, and how wide what's in it gets. The edges
+/// close in little by little, so nothing jumps as a window's resized.
 fn page_room(room: f32, most: f32) -> (f32, f32) {
-    let side = if room < 550. { 16. } else { 28. };
+    let side = (16. + (room - 550.) * 0.12).clamp(16., 28.).round();
     (side, (room - 2. * side).min(most))
 }
 

@@ -13,14 +13,14 @@ use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
 use frogspawn_core::mods::{Added, needed_by, turned};
 use frogspawn_core::version::is_snapshot;
 use skaera::widgets::icons::icon;
-use skaera::widgets::motion::{self, reveal_still};
+use skaera::widgets::motion::{self, Places, reveal_still};
 use skaera::widgets::preferences::{parted, row_grip};
 use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Banner, BannerKind, Button, ButtonSize, LazyLayout, NavigationPage, PictureCard,
-    PreferencesGroup, ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch, Toggle,
-    ToggleGroup,
+    ActionRow, Banner, BannerKind, Button, ButtonSize, Fitting, LazyLayout, NavigationPage,
+    PictureCard, PreferencesGroup, ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch,
+    Toggle, ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FileType, FontWeight, ObjectFit, PathPromptOptions,
@@ -511,9 +511,14 @@ impl Launcher {
         let phone = room < 550.;
         let title = of.map_or("Mod packs".to_owned(), |one| format!("Add to {}", one.name));
         let (same, one) = (self.same_near(&self.browse_scroll, style), of.cloned());
-        let inside = Self::still(cx, "browse-still", same, move |launcher, style, _, cx| {
-            launcher.browse_inside(one.as_ref(), width, phone, style, cx)
-        });
+        let inside = Self::still(
+            cx,
+            "browse-still",
+            same,
+            move |launcher, style, window, cx| {
+                launcher.browse_inside(one.as_ref(), width, phone, style, window, cx)
+            },
+        );
         NavigationPage::new("browse", title.clone())
             .header(self.back_header("browse-header", style, cx).title(
                 skaera::widgets::navigation::page_title("browse-title", title, style),
@@ -536,6 +541,7 @@ impl Launcher {
         width: f32,
         phone: bool,
         style: &Style,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let search = SearchEntry::new("search-modrinth", self.words.clone()).build(style, cx);
@@ -601,7 +607,7 @@ impl Launcher {
             });
             div().flex().flex_wrap().gap(px(space::S)).children(each)
         });
-        let results = self.results(of, width, phone, style, cx);
+        let results = self.results(of, width, phone, style, window, cx);
         div()
             .flex()
             .flex_col()
@@ -619,7 +625,8 @@ impl Launcher {
         width: f32,
         phone: bool,
         style: &Style,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let middle = |inside: AnyElement| {
             div()
@@ -665,6 +672,8 @@ impl Launcher {
         }
         let across = ((width + GAP) / (TILE + GAP)).floor().max(1.);
         let wide = ((width - GAP * (across - 1.)) / across).floor();
+        let places = Places::new("found-places", across as u32, window, cx);
+        let cx = &*cx;
         // There can be thousands: only those near what's shown are made.
         let rows = self.found_rows.rows_chunked(
             "found",
@@ -679,6 +688,7 @@ impl Launcher {
                 // Each is recorded, for when others come in beside it.
                 let (first, id) = (at * across as usize, of.map(|one| one.id.clone()));
                 let same = (self.same(style), wide.to_bits(), first);
+                let places = places.clone();
                 Self::still_in(
                     cx,
                     ("found", at),
@@ -691,7 +701,10 @@ impl Launcher {
                             _ => [].iter(),
                         };
                         let tiles = hits.skip(first).take(across as usize);
-                        let tiles = tiles.map(|hit| launcher.tile(of, hit, wide, style, cx));
+                        let tiles = tiles.map(|hit| {
+                            let tile = launcher.tile(of, hit, wide, style, cx);
+                            places.holds(ElementId::Name(hit.id.clone().into()), tile)
+                        });
                         div().flex().gap(px(GAP)).children(tiles).into_any_element()
                     },
                 )
@@ -1244,8 +1257,7 @@ impl Launcher {
         // Those asked for as its game closes are made once it has.
         let free = !self.busy(&one.id);
         let ends = ((!needed || !added.on) && free).then(|| {
-            let remove =
-                (!needed && !self.phone).then(|| self.remove_button(one, added, style, cx));
+            let remove = (!needed).then(|| self.remove_button(one, added, style, cx));
             let id = format!("turn-{key}");
             let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
             let launcher = cx.entity().downgrade();
@@ -1291,6 +1303,7 @@ impl Launcher {
         row
     }
 
+    /// There's none on a phone.
     pub(super) fn remove_button(
         &self,
         one: &Installation,
@@ -1300,7 +1313,8 @@ impl Launcher {
     ) -> impl IntoElement + use<> {
         let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
         let id = format!("remove-{}", self.key_among(&one.id, added));
-        self.button(
+        let fits = ElementId::Name(format!("{id}-fits").into());
+        let button = self.button(
             id.clone(),
             Button::new(id)
                 .flat()
@@ -1310,7 +1324,14 @@ impl Launcher {
             style,
             cx,
             move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(sort, file.clone())),
-        )
+        );
+        // It shrinks away as a window gets that narrow, and its gap with it.
+        let room = div().flex().flex_none();
+        let room = match self.phone {
+            true => room.w_0().mr(px(-space::S)),
+            false => room.w(px(ButtonSize::Icon.metrics(false).0)),
+        };
+        room.child(Fitting::new(fits, 0.).at_end().item("remove", 0, button))
     }
 
     /// Shown at once, before it's done.

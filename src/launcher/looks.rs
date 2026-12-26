@@ -215,7 +215,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(space::S))
-            .children((free && !self.phone).then(|| self.remove_button(one, added, style, cx)))
+            .children(free.then(|| self.remove_button(one, added, style, cx)))
             .child(about);
         let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
         let mut row = RadioRow::new(

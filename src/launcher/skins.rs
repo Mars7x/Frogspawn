@@ -10,6 +10,7 @@ use frogspawn_core::signin::Member;
 use frogspawn_core::skins::{self, BUILT_IN, Kind};
 use frogspawn_core::store::Store;
 use image::{Frame, RgbaImage};
+use skaera::widgets::motion::Places;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, Button, ButtonSize, GridLayout, GridView, Item, LazyRows, Menu, MenuButton,
@@ -812,16 +813,20 @@ impl Launcher {
                     .child(me.name.clone()),
             )
             .children(parts);
+        let places = Places::new("skins-places", phone, window, cx);
         let inside = div()
             .flex()
             .when(phone, |all| all.flex_col())
             .items_start()
             .gap(px(BESIDE))
-            .child(stage.focus_section())
+            .child(places.holds("stage", stage.focus_section()))
             .child(
-                rest.when(phone, |rest| rest.w_full())
-                    .id("skins-rest")
-                    .focus_section(),
+                places.holds(
+                    "rest",
+                    rest.when(phone, |rest| rest.w_full())
+                        .id("skins-rest")
+                        .focus_section(),
+                ),
             );
         page.scroll(&self.skins_scroll.0).content(self.comes(
             column("skins", &self.skins_scroll, side, width, inside, style),

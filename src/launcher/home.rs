@@ -4,13 +4,13 @@
 use super::grow::{Looks, Within};
 use super::stands::{self, Stand};
 use super::worlds::Spot;
-use super::{Launcher, Open, Page, Tab, column, page_room};
+use super::{Launcher, Open, Page, Tab, column, numbers, page_room};
 use crate::blocks::{self, Block, block};
 use crate::holds::{Drawn, HeldWorld};
 use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-use skaera::widgets::motion::{self, Swap};
+use skaera::widgets::motion::{self, Places, Swap};
 use skaera::widgets::navigation::PictureSpot;
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
 use skaera::widgets::style::{radius, space, text};
@@ -221,16 +221,26 @@ impl Launcher {
             window.focus(&self.ring.handle(id.into(), cx));
         }
         let under = width < NO_ROOM;
+        let banners = match phone {
+            true => 1.,
+            false => ((width + GAP) / (BANNER + GAP)).floor().clamp(1., 4.),
+        };
+        // As that changes, all there is grows or shrinks to its new place.
+        let layout = (across, banners as u32, phone, under, width < numbers::FOUR);
+        let places = Places::new("home-places", layout, window, cx);
         let tall = (!under).then(|| Self::hero_tall(window, phone));
         let beside = match &last {
             Some((_, Spot::World(held))) => {
                 let (mode, numbers) = (held.world.mode, &held.numbers);
-                Some(Self::numbers_card(mode, numbers, tall, width, style))
+                Some(Self::numbers_card(
+                    mode, numbers, tall, width, style, window, cx,
+                ))
             }
             // A server keeps its numbers to itself.
             Some(_) => None,
-            None => Some(self.inside_card(&first, tall, width, style)),
+            None => Some(self.inside_card(&first, tall, width, style, window, cx)),
         };
+        let top = places.holds("large", top);
         let top = match under {
             true => div().flex().flex_col().gap(px(GAP)).child(top),
             false => div()
@@ -238,6 +248,7 @@ impl Launcher {
                 .gap(px(GAP))
                 .child(div().flex_1().min_w_0().child(top)),
         };
+        let beside = beside.map(|beside| places.holds("beside", beside));
         let beside = beside.map(|beside| match under {
             true => div().child(beside),
             false => div()
@@ -306,30 +317,39 @@ impl Launcher {
         let mut buttons: Vec<Stateful<Div>> = news.collect();
         if !spots.is_empty() {
             let title = Some(bold_title("spots", called));
-            let cards = spots
-                .iter()
-                .map(|(one, spot)| self.spot_card(one, spot, card, phone, style, cx));
+            let cards = spots.iter().map(|(one, spot)| {
+                let shown = self.spot_card(one, spot, card, phone, style, cx);
+                let id = format!("{}-{}", one.id, spot.key());
+                places.holds(ElementId::Name(id.into()), shown)
+            });
             inside = inside
                 .child(
-                    section(title, std::mem::take(&mut buttons))
-                        .id("add-worlds")
-                        .focus_section(),
+                    places.holds(
+                        "worlds-title",
+                        section(title, std::mem::take(&mut buttons))
+                            .id("add-worlds")
+                            .focus_section(),
+                    ),
                 )
                 .child(grid().children(cards).id("worlds").focus_section());
         }
         buttons.push(add);
         let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
-        let across = match phone {
-            true => 1.,
-            false => ((width + GAP) / (BANNER + GAP)).floor().clamp(1., 4.),
-        };
-        let long = (width - GAP * (across - 1.)) / across;
-        let cards = others.iter().map(|one| self.banner(one, long, style, cx));
+        let long = (width - GAP * (banners - 1.)) / banners;
+        let cards = others.iter().map(|one| {
+            places.holds(
+                ElementId::Name(one.id.clone().into()),
+                self.banner(one, long, style, cx),
+            )
+        });
         inside
             .child(
-                section(title, buttons)
-                    .id("add-installations")
-                    .focus_section(),
+                places.holds(
+                    "installations-title",
+                    section(title, buttons)
+                        .id("add-installations")
+                        .focus_section(),
+                ),
             )
             .child(
                 grid()
