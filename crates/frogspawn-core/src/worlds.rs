@@ -731,17 +731,18 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
     let mut zip = chosen(file, Error::NotAWorld)?;
     let top = zip
         .file_names()
-        .filter_map(|name| name.strip_suffix("level.dat"))
+        .flatten()
+        .filter_map(|name| Some(name.strip_suffix("level.dat")?.to_owned()))
         .filter(|top| top.is_empty() || top.ends_with('/'))
         .min_by_key(|top| top.len())
-        .ok_or(Error::NotAWorld)?
-        .to_owned();
+        .ok_or(Error::NotAWorld)?;
     fits(&mut zip, to)?;
     let world = to.join("world");
     std::fs::create_dir(&world)?;
     for at in 0..zip.len() {
         let mut file = zip.by_index(at).map_err(packing)?;
-        let Some(name) = file.name().strip_prefix(&*top).map(str::to_owned) else {
+        let name = file.name().map_err(packing)?;
+        let Some(name) = name.strip_prefix(&*top).map(str::to_owned) else {
             continue;
         };
         if name.is_empty() || file.is_symlink() {

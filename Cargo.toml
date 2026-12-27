@@ -58,7 +58,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 # Making a jar to read blocks from.
-zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v2026.12.26", default-features = false, features = ["test-support"] }
 tempfile.workspace = true
 

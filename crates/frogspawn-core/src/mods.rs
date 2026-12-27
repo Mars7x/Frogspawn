@@ -1353,7 +1353,11 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
         Sort::Mod
     } else if has(&mut inner, "pack.mcmeta") {
         Sort::Textures
-    } else if inner.file_names().any(|name| name.starts_with("shaders/")) {
+    } else if inner
+        .file_names()
+        .flatten()
+        .any(|name| name.starts_with("shaders/"))
+    {
         Sort::Shaders
     } else {
         return Err(Error::NotAMod);

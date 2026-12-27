@@ -400,7 +400,10 @@ fn unpack(
     std::fs::create_dir_all(to)?;
     worlds::fits(&mut zip, to)?;
     let mut own = BTreeMap::new();
-    let names: Vec<String> = zip.file_names().map(str::to_owned).collect();
+    let names = zip
+        .file_names()
+        .map(|name| Ok(name.map_err(packing)?.into_owned()));
+    let names: Vec<String> = names.collect::<Result<_>>()?;
     // Those for players are later, so they stay on top.
     for within in ["overrides/", "client-overrides/"] {
         for name in names.iter().filter(|name| !name.ends_with('/')) {
@@ -475,7 +478,7 @@ fn differences(store: &Store, one: &Installation, pack: &Pack) -> Result<(Files,
     });
     let mut files: Files = listed.collect();
     let zip = open(pack.file.path())?;
-    let own = zip.file_names().filter_map(|name| {
+    let own = zip.file_names().flatten().filter_map(|name| {
         let path = name
             .strip_prefix("overrides/")
             .or_else(|| name.strip_prefix("client-overrides/"))?;

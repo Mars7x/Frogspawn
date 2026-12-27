@@ -196,8 +196,9 @@ fn window_library(jar: &Path, store: &Store) -> Result<PathBuf> {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(jar)?).map_err(bad)?;
         let entry = zip
             .file_names()
+            .flatten()
             .find(|name| name.ends_with("/libglfw.so"))
-            .map(str::to_owned)
+            .map(|name| name.into_owned())
             .ok_or_else(|| Error::Unknown("no window library in its jar".to_owned()))?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut zip.by_name(&entry).map_err(bad)?, &mut bytes)?;

@@ -92,7 +92,7 @@ fn join(theirs: &[u8], ours: &[u8]) -> Result<Vec<u8>> {
     for (jar, replaced) in [(&mut ours, false), (&mut theirs, true)] {
         for at in 0..jar.len() {
             let mut file = jar.by_index(at).map_err(bad)?;
-            let name = file.name().to_owned();
+            let name = file.name().map_err(bad)?.into_owned();
             // Whether it's one of ours already is up to `out`, which won't
             // have two by one name.
             if file.is_dir() || name.starts_with("META-INF/") {
@@ -213,7 +213,7 @@ mod tests {
             "frogspawn/Screen",
         ] {
             let name = format!("{class}.class");
-            assert!(ours.file_names().any(|one| one == name), "{name}");
+            assert!(ours.file_names().flatten().any(|one| one == name), "{name}");
         }
     }
 }

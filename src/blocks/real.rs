@@ -98,7 +98,7 @@ pub fn read(store: &Store, waits: impl FnOnce()) -> Result<Option<Real>> {
     let count = |path: &Path| {
         known::from(store, path, ("items", 1), || {
             let jar = open(path)?;
-            let names = jar.file_names();
+            let names = jar.file_names().flatten();
             Ok(names.filter(|name| name.starts_with(ITEMS)).count())
         })
     };

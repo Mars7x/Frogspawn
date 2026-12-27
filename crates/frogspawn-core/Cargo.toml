@@ -26,4 +26,4 @@ aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"]
 flate2 = "1"
 # A server's picture, in the game's list of them.
 base64 = "0.22"
-zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }

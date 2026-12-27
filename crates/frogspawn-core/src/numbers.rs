@@ -146,7 +146,7 @@ fn known(store: &Store, version: &str) -> Arc<Known> {
 fn names_in(path: &Path) -> Result<Known> {
     let jar = open(path)?;
     let mut known = Known::default();
-    for name in jar.file_names() {
+    for name in jar.file_names().flatten() {
         let Some(name) = name.strip_suffix(".json") else {
             continue;
         };
