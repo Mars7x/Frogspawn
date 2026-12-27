@@ -2,7 +2,7 @@
 
 use super::home::small_picture;
 use super::{Launcher, Open};
-use crate::settings::{Look, Settings};
+use crate::settings::Settings;
 use crate::work::Ask;
 use skaera::widgets::dialog::is_sheet;
 use skaera::widgets::motion::Phase;
@@ -12,7 +12,7 @@ use skaera::widgets::{
     ActionRow, Button, ButtonSize, PreferencesDialog, PreferencesGroup, Style, SwitchRow, Toggle,
     ToggleGroup,
 };
-use skaera::{AnyElement, App, Context, Window, WindowAppearance, div, prelude::*, px};
+use skaera::{AnyElement, Context, Window, div, prelude::*, px};
 
 const PAGES: [(&str, &str, &str); 4] = [
     ("set-general", "General", "settings"),
@@ -21,32 +21,8 @@ const PAGES: [(&str, &str, &str); 4] = [
     ("set-storage", "Storage", "drive"),
 ];
 
-const LOOKS: [(Look, &str); 3] = [
-    (Look::Desktop, "Desktop"),
-    (Look::Light, "Light"),
-    (Look::Dark, "Dark"),
-];
 const KEEPS: [(usize, &str); 3] = [(5, "5"), (10, "10"), (20, "20")];
 const LIMITS: [(Option<u32>, &str); 3] = [(None, "None"), (Some(5), "5 MB/s"), (Some(1), "1 MB/s")];
-
-/// Draws the app light or dark, as chosen or as the desktop is.
-pub fn dress(look: Look, desktop: WindowAppearance, cx: &mut App) {
-    let style = cx.global::<Style>();
-    let light = match look {
-        Look::Light => true,
-        Look::Dark => false,
-        Look::Desktop => matches!(
-            desktop,
-            WindowAppearance::Light | WindowAppearance::VibrantLight
-        ),
-    };
-    if style.light != light {
-        let contrast = style.high_contrast;
-        let style = Style::for_scheme(style.font.clone(), light, style.accent_rgb())
-            .with_high_contrast(contrast);
-        cx.set_global(style);
-    }
-}
 
 /// Downloads as fast as these say.
 pub(super) fn limit(settings: &Settings) {
@@ -182,16 +158,13 @@ impl Launcher {
 
     fn general(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = &self.settings;
-        let look = self.one_of("look", "Style", &LOOKS, now.look, style, cx, |all, look| {
-            all.look = look;
-        });
         let full = "Play in full screen";
         let full = self.switch("full", full, now.full, style, cx, |all, on| all.full = on);
         let carry = "Share game controls between installations";
         let carry = self.switch("carry", carry, now.carry, style, cx, |all, on| {
             all.carry = on;
         });
-        let group = PreferencesGroup::new().rows([look, full, carry]);
+        let group = PreferencesGroup::new().rows([full, carry]);
         vec![group.build(style).into_any_element()]
     }
 

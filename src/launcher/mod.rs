@@ -541,19 +541,10 @@ impl Launcher {
             Err(error) => launcher.fail("Your installations can’t be read", error, cx),
         }
         settings::limit(&launcher.settings);
-        let follow = |launcher: &Launcher, window: &mut Window, cx: &mut App| {
-            settings::dress(launcher.settings.look, window.appearance(), cx);
-        };
-        follow(&launcher, window, cx);
-        cx.observe_window_appearance(window, move |launcher, window, cx| {
-            follow(launcher, window, cx);
-        })
-        .detach();
-        cx.observe_global_in::<Style>(window, move |launcher, window, cx| {
-            follow(launcher, window, cx);
-            cx.notify();
-        })
-        .detach();
+        Style::follow_window(window, cx);
+        cx.observe_window_appearance(window, |_, window, cx| Style::follow_window(window, cx))
+            .detach();
+        cx.observe_global::<Style>(|_, cx| cx.notify()).detach();
         launcher.ask(Ask::Versions);
         if let Some(holds) = holds {
             launcher.hear(News::Holds(holds), window, cx);

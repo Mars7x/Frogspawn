@@ -31,7 +31,7 @@ What changed in Frogspawn, newest first.
   the shader that's used.
 - Downloads, in the header while there are any: how far each has got, stop one, or try it
   again.
-- Settings: light or dark, full screen, backups, a speed limit, and what takes up space.
+- Settings: full screen, backups, a speed limit, and what takes up space.
 - Keys set in one installation are set in the others too, old and new.
 - When Minecraft stops by itself, Frogspawn says what most likely caused it and offers to
   turn that mod off, go back, or give it more memory.

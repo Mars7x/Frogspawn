@@ -3,7 +3,7 @@
 use super::*;
 use crate::finds::{Differs, Outcome, Results};
 use crate::holds::Holds;
-use crate::settings::{Account, Look};
+use crate::settings::Account;
 use frogspawn_core::crash::{Cause, Crash};
 use frogspawn_core::modrinth::{Found, Sort};
 use frogspawn_core::mods::Added;
@@ -812,12 +812,8 @@ fn settings_are_kept(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     tried.press("ctrl-,");
     assert!(tried.has(|launcher| launcher.open == Some(Open::Settings)));
-    tried.choose("Light");
-    let light = tried.window.update(|_, cx| cx.global::<Style>().light);
-    assert!(light);
     tried.choose("Play in full screen");
-    let kept = tried.settings();
-    assert_eq!((kept.look, kept.full), (Look::Light, true));
+    assert!(tried.settings().full);
     tried.choose("Storage");
     let all = std::iter::from_fn(|| tried.asked.try_recv().ok());
     assert!(

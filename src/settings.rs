@@ -35,17 +35,6 @@ impl Default for Account {
     }
 }
 
-/// Light or dark.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Look {
-    /// As the desktop is.
-    #[default]
-    Desktop,
-    Light,
-    Dark,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -56,7 +45,6 @@ pub struct Settings {
     pub back_up: bool,
     /// How many backups each world keeps.
     pub keep: usize,
-    pub look: Look,
     /// Whether a game fills the screen as it opens.
     pub full: bool,
     /// Whether the keys set in one installation are set in the others.
@@ -76,7 +64,6 @@ impl Default for Settings {
             me: 0,
             back_up: true,
             keep: 10,
-            look: Look::Desktop,
             full: false,
             carry: true,
             limit: None,
