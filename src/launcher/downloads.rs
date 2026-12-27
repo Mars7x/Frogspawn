@@ -159,7 +159,7 @@ impl Launcher {
         }
         cx.background_executor()
             .spawn(async move {
-                if let Err(error) = skaera::portal::notify("download", &words).await {
+                if let Err(error) = skaera::portal::notify("download", &words, "").await {
                     log::info!("The desktop wasn’t told: {error}");
                 }
             })
