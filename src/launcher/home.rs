@@ -650,7 +650,11 @@ impl Launcher {
         };
         let own = Page::Installation(one.id.clone());
         let stand = Stand::large(phone);
-        let shown = stand.holds(block(&one.block), style);
+        // It goes to its place on a phone and back.
+        let places = if opens { "block-last" } else { "block-this" };
+        let places = Places::new(places, phone, window, cx);
+        let shown = places.holds("block", stand.block(block(&one.block), style));
+        let shown = div().absolute().inset_0().child(shown);
         let place = match opens {
             true => self
                 .places

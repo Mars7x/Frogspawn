@@ -73,17 +73,21 @@ impl Stand {
 
     /// `block` there, on the card that this fills.
     pub(super) fn holds(self, block: &'static Block, style: &Style) -> Div {
+        div().absolute().inset_0().child(self.block(block, style))
+    }
+
+    /// `block` where it is on the card it's a child of.
+    pub(super) fn block(self, block: &'static Block, style: &Style) -> Div {
         let mut there = lit(block, self.size, style)
             .top(px(self.top))
             .w(relative(self.share))
             .min_w(px(self.least));
         there.style().aspect_ratio = Some(1.);
         // Whichever it has.
-        let there = match self.past > 0. {
+        match self.past > 0. {
             true => there.right(relative(-self.past)),
             false => there.right(px(-self.more)),
-        };
-        div().absolute().inset_0().child(there)
+        }
     }
 }
 
