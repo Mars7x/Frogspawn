@@ -7,8 +7,6 @@ What changed in Frogspawn, newest first.
 The first release. It plays any version of Minecraft back to the first of 2009, with or
 without mods, and each game sees only its own files.
 
-### Added
-
 - Make installations of any version of Minecraft, and play them, back to the first of 2009.
 - What you played last leads the page, with a world's numbers beside it: how long you've
   played, how far you've gone, how a hardcore life ended.
