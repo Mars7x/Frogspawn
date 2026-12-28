@@ -36,6 +36,10 @@ for part in glfw:glfw alsa:asound camera:camera; do
 done
 install -m644 "$root/crates/frogspawn-alsa/sound.conf" "$made/files/lib/frogspawn/"
 cp -r "$root"/data/blocks/. "$made/files/share/frogspawn/blocks/"
+# Its icons are in there twice: the desktop shows the ones in "export".
+for share in files/share export/share; do
+    cp -r "$root"/data/icons/. "$made/$share/icons/"
+done
 flatpak build-export "$root/target/quick-repo" "$made" >/dev/null
 # From the folder it's in: as one file it would be packed and unpacked again.
 flatpak install --user --noninteractive --reinstall "$root/target/quick-repo" $app
