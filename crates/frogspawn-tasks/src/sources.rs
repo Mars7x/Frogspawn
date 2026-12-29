@@ -3,7 +3,7 @@
 //! The Flatpak builds offline, so it needs every package in the lock as a
 //! source, as flatpak-builder-tools' generator for Cargo writes them: the
 //! crate's archive with its sum from the lock, and a `.cargo-checksum.json`.
-//! Skaera is its Git repository, at the tag and commit the lock has, and Cargo is
+//! Skaera is its Git repository, at the tag or commit the lock has, and Cargo is
 //! told to find its crates there.
 
 use serde::Serialize;
@@ -43,7 +43,9 @@ enum Source {
     },
     Git {
         url: &'static str,
-        tag: String,
+        /// None where it's a commit without one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tag: Option<String>,
         commit: String,
         dest: &'static str,
     },
@@ -125,10 +127,16 @@ fn from_lock(lock: &str) -> Result<Vec<Source>, Box<dyn Error>> {
             "Cargo.lock should have one release of Skaera, and nothing else from Git.".into(),
         );
     };
-    let (tag, commit) = toolkit
-        .strip_prefix(&format!("git+{SKAERA}?tag="))
-        .and_then(|rest| rest.split_once('#'))
-        .ok_or_else(|| format!("{toolkit} isn't handled: only a tag of {SKAERA} is."))?;
+    let (kind, name, commit) = toolkit
+        .strip_prefix(&format!("git+{SKAERA}?"))
+        .and_then(|rest| {
+            let (at, commit) = rest.split_once('#')?;
+            let (kind, name) = at.split_once('=')?;
+            ["tag", "rev"]
+                .contains(&kind)
+                .then_some((kind, name, commit))
+        })
+        .ok_or_else(|| format!("{toolkit} isn't a tag or a commit of {SKAERA}."))?;
 
     let mut vendored = Vec::new();
     for one in crates {
@@ -154,7 +162,7 @@ fn from_lock(lock: &str) -> Result<Vec<Source>, Box<dyn Error>> {
     }
     out.push(Source::Git {
         url: SKAERA,
-        tag: tag.to_owned(),
+        tag: (kind == "tag").then(|| name.to_owned()),
         commit: commit.to_owned(),
         dest: "cargo/skaera",
     });
@@ -170,9 +178,9 @@ fn from_lock(lock: &str) -> Result<Vec<Source>, Box<dyn Error>> {
     out.push(Source::Inline {
         contents: format!(
             r#"{CONFIG}
-[source."git+{SKAERA}?tag={tag}"]
+[source."git+{SKAERA}?{kind}={name}"]
 git = "{SKAERA}"
-tag = "{tag}"
+{kind} = "{name}"
 replace-with = "skaera"
 
 [source.skaera]
@@ -217,5 +225,9 @@ mod tests {
         assert!(from_lock("").is_err());
         let other = skaera("a").replace("Mars7x", "someone");
         assert!(from_lock(&other).is_err());
+        let commit = skaera("a").replace("?tag=", "?rev=");
+        let sources = serde_json::to_string(&from_lock(&commit).unwrap()).unwrap();
+        assert!(sources.contains(r#"rev = \"a\""#) && !sources.contains("tag"));
+        assert!(from_lock(&skaera("a").replace("?tag=", "?branch=")).is_err());
     }
 }
