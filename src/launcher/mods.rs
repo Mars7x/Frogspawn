@@ -376,9 +376,9 @@ impl Launcher {
                     self.getting.remove(&id);
                     self.stopped.insert(id, why.clone());
                 }
-                let what = match job.project {
-                    Some(_) => format!("{name} couldn’t be downloaded"),
-                    None => "The mods couldn’t be changed".to_owned(),
+                let what = match pack || job.project.is_some() {
+                    true => format!("{name} couldn’t be downloaded"),
+                    false => "The mods couldn’t be changed".to_owned(),
                 };
                 self.fail(what, why, cx);
             }

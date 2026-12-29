@@ -971,9 +971,10 @@ pub fn apply(
     });
     fetcher.all(&files.collect::<Result<Vec<_>>>()?, progress)?;
     progress.check()?;
-    // Not every pack says how large its files are.
-    let unknown = next.new.iter_mut().map(|new| &mut new.added);
-    for added in unknown.chain(&mut next.all).filter(|one| one.size == 0) {
+    // Not every pack says how large its files are, and some are wrong. By its
+    // size a file is known again.
+    let said = next.new.iter_mut().map(|new| &mut new.added);
+    for added in said.chain(&mut next.all) {
         let here = sorted(coming.path(), added.sort, &added.file)?;
         if let Ok(about) = std::fs::metadata(here) {
             added.size = about.len();
@@ -1642,6 +1643,26 @@ mod tests {
             files: Vec::new(),
         };
         (store, one, next)
+    }
+
+    /// Some packs are wrong about how large their files are.
+    #[test]
+    fn a_wrong_size_does_no_harm() {
+        let server = crate::fetch::tests::serve(|_| Some(b"hello".to_vec()));
+        for said in [2, 5, 9] {
+            let folder = tempfile::tempdir().unwrap();
+            let (store, mut one, mut next) = newer_map(folder.path());
+            next.new[0].here = None;
+            next.new[0].url = format!("{server}/map");
+            next.new[0].sha512 = sum::sum(sum::Kind::Sha512, b"hello");
+            next.new[0].added.size = said;
+            next.all[0].size = said;
+            let (fetcher, progress) = (Fetcher::plain(), Progress::default());
+            apply(&fetcher, &store, &mut one, next, None, &progress).unwrap();
+            let map = list(&store, &one).into_iter().find(|one| one.size == 5);
+            // It's still known what it is.
+            assert!(map.unwrap().from.is_some());
+        }
     }
 
     fn files(store: &Store, one: &Installation) -> Vec<String> {

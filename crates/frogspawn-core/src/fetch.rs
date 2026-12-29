@@ -34,7 +34,8 @@ pub struct File {
     pub url: String,
     pub path: PathBuf,
     pub check: Check,
-    /// In bytes, where it's known beforehand.
+    /// In bytes, where it's said beforehand. Packs can be wrong about it, so
+    /// whether it's the right file is for `check` alone to tell.
     pub size: Option<u64>,
 }
 
@@ -294,8 +295,8 @@ impl Fetcher {
             }
             slow(read);
             got += read as u64;
-            // More than it said it was, or than any file is.
-            if got > file.size.unwrap_or(FILE_LIMIT) {
+            // More than any file is.
+            if got > FILE_LIMIT {
                 return Err(Error::Damaged(file.url.clone()));
             }
             let part = &buffer[..read];
