@@ -41,11 +41,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut pane = div()
-            .flex()
-            .flex_col()
-            .gap(px(space::XL))
-            .children(self.mods_news(one, phone, style, cx));
+        let mut pane = div().flex().flex_col().gap(px(space::XL));
         for sort in [Sort::Textures, Sort::Shaders] {
             let all = &self.holds_of(&one.id).mods;
             let these: Vec<&Added> = all.iter().filter(|added| added.sort == sort).collect();
@@ -55,7 +51,8 @@ impl Launcher {
             }
             pane = pane.child(self.looks_group(one, sort, &these, style, window, cx));
         }
-        pane
+        let news = self.mods_news(one, phone, style, cx);
+        super::mods::told(&one.id, news, space::XL, pane)
     }
 
     fn looks_group(

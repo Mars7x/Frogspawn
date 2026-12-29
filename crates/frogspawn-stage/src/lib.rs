@@ -38,8 +38,9 @@ pub enum Input {
     Turn { by: (f64, f64), raw: (f64, f64) },
     /// A mouse button by its Linux number.
     Button(u32, bool),
-    /// The wheel's steps, right and down.
-    Scroll(f64, f64),
+    /// How many of a wheel's steps, right and down: parts of one from a
+    /// touchpad.
+    Scroll { by: (f64, f64), wheel: bool },
     /// This picture is on screen.
     Drawn(u64),
     /// This one never will be, as a newer one came before it was drawn.

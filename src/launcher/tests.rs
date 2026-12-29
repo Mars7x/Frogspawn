@@ -1747,6 +1747,58 @@ fn cx_animates(tried: &mut Tried) {
     tried.window.update(|_, cx| cx.set_animations_enabled(true));
 }
 
+/// What there is to say over an installation's mods opens and closes, and
+/// what's under it doesn't jump.
+#[skaera::test]
+fn what_is_said_of_mods_opens_and_closes(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    let before =
+        r#"{"why":"Changed from 1.0 to 1.1","at":1,"version":"1.0","loader":null,"all":[]}"#;
+    let hear = |tried: &mut Tried, said: bool| {
+        let holds = Holds {
+            before: said.then(|| serde_json::from_str(before).unwrap()),
+            ..Holds::default()
+        };
+        tried.hear(News::Holds([(id.clone(), holds)].into()));
+    };
+    hear(&mut tried, false);
+    let (launcher, page) = (tried.launcher.clone(), Page::Installation(id.clone()));
+    tried.window.update(|window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            launcher.go(page, window, cx);
+            launcher.pane = Pane::Mods;
+            cx.notify();
+        });
+    });
+    tried.window.run_until_parked();
+    let top = |tried: &mut Tried| f32::from(tried.window.debug_bounds("under-news").unwrap().top());
+    let without = top(&mut tried);
+    cx_animates(&mut tried);
+    motion::freeze_clock(Some(motion::now()));
+    let settles = |tried: &mut Tried| {
+        let mut seen = Vec::new();
+        for _ in 0..90 {
+            motion::advance(Duration::from_millis(16));
+            tried.window.update(|window, cx| window.run_next_frame(cx));
+            tried.window.run_until_parked();
+            seen.push(top(tried));
+        }
+        seen
+    };
+    hear(&mut tried, true);
+    assert!(top(&mut tried) < without + 10., "it opens");
+    let with = *settles(&mut tried).last().unwrap();
+    assert!(with > without + 30.);
+    hear(&mut tried, false);
+    assert!(top(&mut tried) > with - 10., "it closes");
+    let seen = settles(&mut tried);
+    let between = |top: &f32| (without + 2. ..with - 2.).contains(top);
+    assert!(seen.iter().any(between), "{seen:?}");
+    assert_eq!(seen.last(), Some(&without));
+    motion::freeze_clock(None);
+}
+
 /// Packs are put in order and one shader is chosen at once, whatever is heard
 /// of a choice made before.
 #[skaera::test]

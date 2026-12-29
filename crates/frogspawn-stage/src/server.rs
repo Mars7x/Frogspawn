@@ -611,7 +611,7 @@ impl State {
         match input {
             // Keys and buttons still are.
             Input::Motion(x, y) if self.is_busy() => self.missed = Some((x, y)),
-            Input::Turn { .. } | Input::Scroll(..) if self.is_busy() => {}
+            Input::Turn { .. } | Input::Scroll { .. } if self.is_busy() => {}
             Input::Size(width, height) => {
                 let size = (width.clamp(1, LARGEST), height.clamp(1, LARGEST));
                 if self.size != size {
@@ -674,17 +674,26 @@ impl State {
                     done(pointer);
                 }
             }
-            Input::Scroll(x, y) => {
+            Input::Scroll { by: (x, y), wheel } => {
                 for pointer in &self.pointers {
+                    if pointer.version() >= 5 {
+                        pointer.axis_source(match wheel {
+                            true => wl_pointer::AxisSource::Wheel,
+                            false => wl_pointer::AxisSource::Continuous,
+                        });
+                    }
                     for (steps, axis) in [
                         (y, wl_pointer::Axis::VerticalScroll),
                         (x, wl_pointer::Axis::HorizontalScroll),
                     ] {
                         if steps != 0. {
-                            if pointer.version() >= 8 {
-                                pointer.axis_value120(axis, (steps * 120.) as i32);
-                            } else if pointer.version() >= 5 {
-                                pointer.axis_discrete(axis, steps as i32);
+                            // SDL goes by these alone where there are any: none
+                            // for a part of a step, or it would take it for 0.
+                            let whole = steps.round();
+                            if wheel && pointer.version() >= 8 {
+                                pointer.axis_value120(axis, (steps * 120.).round() as i32);
+                            } else if wheel && pointer.version() >= 5 && steps == whole {
+                                pointer.axis_discrete(axis, whole as i32);
                             }
                             // GLFW takes 10 for one.
                             pointer.axis(time, axis, steps * 10.);

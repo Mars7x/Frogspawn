@@ -1101,7 +1101,7 @@ impl Launcher {
         let focus = game.focus.clone();
         let (pressing, letting_go, held) = (stage.clone(), stage.clone(), stage.clone());
         let (down, up, wheel) = (stage.clone(), stage.clone(), stage.clone());
-        let moved = at.clone();
+        let (moved, scrolls) = (at.clone(), at.clone());
         let copying = game.copies.clone();
         let clicking = (!game.locked).then(|| game.clicked.clone());
         // nothing-custom: game, what's behind its picture.
@@ -1190,9 +1190,21 @@ impl Launcher {
             .capture_any_mouse_up(move |event, _, _| {
                 up.send(Input::Button(button_code(event.button), false));
             })
-            .on_scroll_wheel(move |event, _, _| {
+            .on_scroll_wheel(move |event, window, _| {
                 let (x, y) = scrolled(event.delta, event.modifiers.shift);
-                wheel.send(Input::Scroll(x, y));
+                // Only fingers lifted.
+                if (x, y) == (0., 0.) {
+                    return;
+                }
+                // It may not have moved since the game opened, which knows of no
+                // pointer till then.
+                if !window.pointer_locked() {
+                    wheel.send(scrolls(event.position));
+                }
+                wheel.send(Input::Scroll {
+                    by: (x, y),
+                    wheel: matches!(event.delta, ScrollDelta::Lines(_)),
+                });
             })
             .child(drawn)
             .into_any_element()
@@ -1203,7 +1215,8 @@ impl Launcher {
 fn scrolled(by: ScrollDelta, shift: bool) -> (f64, f64) {
     /// How many lines a step scrolls, in Skaera.
     const LINES: f32 = 3.;
-    const PIXELS: f32 = 40.;
+    /// And how many points: 10 of the desktop's, which it makes 3 of each.
+    const PIXELS: f32 = 30.;
     let (x, y) = match by {
         ScrollDelta::Lines(by) => (by.x / LINES, by.y / LINES),
         ScrollDelta::Pixels(by) => (f32::from(by.x) / PIXELS, f32::from(by.y) / PIXELS),
@@ -1248,7 +1261,7 @@ mod tests {
         assert_eq!(scrolled(lines(-3., 0.), false), (1., 0.));
         // While sneaking, too.
         assert_eq!(scrolled(lines(-3., 0.), true), (0., 1.));
-        let pixels = ScrollDelta::Pixels(point(px(0.), px(20.)));
+        let pixels = ScrollDelta::Pixels(point(px(0.), px(15.)));
         assert_eq!(scrolled(pixels, false), (0., -0.5));
     }
 }

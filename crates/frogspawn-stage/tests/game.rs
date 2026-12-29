@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
-    wl_data_source, wl_registry, wl_seat, wl_surface,
+    wl_data_source, wl_pointer, wl_registry, wl_seat, wl_surface,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
@@ -33,6 +33,9 @@ struct Game {
     draws: usize,
     /// The pictures it can draw into.
     free: Vec<wl_buffer::WlBuffer>,
+    /// What it's told of scrolling: whole steps, and how far.
+    steps: Vec<i32>,
+    scrolled: Vec<f64>,
 }
 
 impl Dispatch<wl_buffer::WlBuffer, ()> for Game {
@@ -46,6 +49,24 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Game {
     ) {
         if let wl_buffer::Event::Release = event {
             game.free.push(buffer.clone());
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for Game {
+    fn event(
+        game: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::AxisDiscrete { discrete, .. } => game.steps.push(discrete),
+            wl_pointer::Event::AxisValue120 { value120, .. } => game.steps.push(value120),
+            wl_pointer::Event::Axis { value, .. } => game.scrolled.push(value),
+            _ => {}
         }
     }
 }
@@ -222,6 +243,34 @@ fn a_game_copies_and_pastes() {
     playing.stage.send(Input::Paste("x".repeat(500_000)));
     playing.listen();
     assert!(playing.game.lost);
+}
+
+/// A game that hears of whole steps goes by those alone: a touchpad's parts of
+/// one would be none.
+#[test]
+fn a_touchpad_scrolls_in_parts_of_a_step() {
+    for (version, step) in [(5, 1), (8, 120)] {
+        let mut playing = play();
+        let handle = playing.queue.handle();
+        let seat = playing.globals.bind(&handle, version..=version, ());
+        let seat: wl_seat::WlSeat = seat.unwrap();
+        seat.get_pointer(&handle, ());
+        playing.listen();
+        let mut scroll = |down, wheel| {
+            let by = (0., down);
+            playing.stage.send(Input::Scroll { by, wheel });
+            playing.listen();
+            let game = &mut playing.game;
+            (
+                std::mem::take(&mut game.steps),
+                std::mem::take(&mut game.scrolled),
+            )
+        };
+        assert_eq!(scroll(1., true), (vec![step], vec![10.]));
+        assert_eq!(scroll(-2., true), (vec![-2 * step], vec![-20.]));
+        assert_eq!(scroll(0.5, false), (vec![], vec![5.]));
+        assert_eq!(scroll(3., false), (vec![], vec![30.]));
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ use frogspawn_core::modrinth::{self, Hit, PAGE, Search, Sort};
 use frogspawn_core::mods::{Added, needed_by, turned};
 use frogspawn_core::version::is_snapshot;
 use skaera::widgets::icons::icon;
-use skaera::widgets::motion::{self, Places, reveal_still};
+use skaera::widgets::motion::{self, OpeningRows, Places, reveal_still};
 use skaera::widgets::preferences::{parted, row_grip};
 use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{radius, space, text};
@@ -104,6 +104,23 @@ pub(super) fn key_of(added: &Added) -> String {
 
 fn by_file(added: &Added) -> String {
     format!("file:{}", added.file)
+}
+
+/// `pane` with what there is to say of the installation `of` over it, `gap`
+/// apart. What's new to say opens, and what no longer is closes.
+pub(super) fn told(
+    of: &str,
+    news: impl IntoIterator<Item = (&'static str, AnyElement)>,
+    gap: f32,
+    pane: Div,
+) -> Div {
+    let rows = OpeningRows::new(ElementId::Name(format!("news-{of}").into()));
+    // The room under it opens and closes with it.
+    let rows = news.into_iter().fold(rows, |rows, (kind, news)| {
+        rows.row(kind, div().pb(px(gap)).child(news))
+    });
+    let pane = pane.debug_selector(|| "under-news".into());
+    div().flex().flex_col().child(rows).child(pane)
 }
 
 impl Launcher {
@@ -1059,20 +1076,14 @@ impl Launcher {
                 .text_color(style.muted)
                 .child(words)
         };
-        let mut pane = div()
-            .flex()
-            .flex_col()
-            .gap(px(space::M))
-            .children(self.waits_news(one, phone, style, cx))
-            .children(self.mods_news(one, phone, style, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(bold_title("mods", "Mods"))
-                    .child(add),
-            );
+        let mut pane = div().flex().flex_col().gap(px(space::M)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(bold_title("mods", "Mods"))
+                .child(add),
+        );
         if mods.is_empty() {
             pane = pane.child(
                 div()
@@ -1092,18 +1103,23 @@ impl Launcher {
         if !own.is_empty() {
             pane = pane.child(group("own", &own));
         }
-        pane
+        let waits = self.waits_news(one, phone, style, cx);
+        let news = waits.map(|waits| ("waits", waits));
+        let news = news
+            .into_iter()
+            .chain(self.mods_news(one, phone, style, cx));
+        told(&one.id, news, space::M, pane)
     }
 
-    /// The one thing there is to say about them: something newer, or the way
-    /// back from the last change.
+    /// The one thing there is to say about them, and what kind it is:
+    /// something newer, or the way back from the last change.
     pub(super) fn mods_news(
         &self,
         one: &Installation,
         phone: bool,
         style: &Style,
         cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(&'static str, AnyElement)> {
         let banner = |title: String, icon: &'static str| {
             Banner::new("mods-news", title)
                 .kind(BannerKind::Info)
@@ -1128,12 +1144,8 @@ impl Launcher {
             let row = ActionRow::new(job.name.clone())
                 .suffix(div().w(px(if phone { 90. } else { 200. })).child(bar))
                 .build(style);
-            return Some(
-                PreferencesGroup::new()
-                    .row(row)
-                    .build(style)
-                    .into_any_element(),
-            );
+            let row = PreferencesGroup::new().row(row).build(style);
+            return Some(("changing", row.into_any_element()));
         }
         let run = |name: &'static str, task: Task| {
             let one = one.clone();
@@ -1148,11 +1160,9 @@ impl Launcher {
         };
         let newer = self.newer.get(&one.id).and_then(Option::as_ref);
         if let (Some(number), Some(pack)) = (newer.and_then(|new| new.pack.as_ref()), &one.pack) {
-            return Some(
-                banner(format!("{} {number} is ready", pack.name), "view-refresh")
-                    .primary_button("Update", run("Updating the pack", Task::UpdatePack))
-                    .into_any_element(),
-            );
+            let ready = banner(format!("{} {number} is ready", pack.name), "view-refresh")
+                .primary_button("Update", run("Updating the pack", Task::UpdatePack));
+            return Some(("newer", ready.into_any_element()));
         }
         // One may have been taken out since.
         let mods = &self.holds_of(&one.id).mods;
@@ -1164,22 +1174,18 @@ impl Launcher {
                     1 => "1 update ready".to_owned(),
                     _ => format!("{count} updates ready"),
                 };
-                return Some(
-                    banner(words, "view-refresh")
-                        .primary_button("Update", run("Updating mods", Task::Update))
-                        .into_any_element(),
-                );
+                let ready = banner(words, "view-refresh")
+                    .primary_button("Update", run("Updating mods", Task::Update));
+                return Some(("newer", ready.into_any_element()));
             }
         }
         let before = self.holds_of(&one.id).before.as_ref()?;
         let of = one.clone();
         let keep = Self::act(cx, move |launcher, _, _| launcher.alter(&of, Change::Keep));
-        Some(
-            banner(before.why.clone(), "history")
-                .button("Go back", run("Going back", Task::GoBack))
-                .on_dismiss(move |_, window, cx| keep(window, cx))
-                .into_any_element(),
-        )
+        let back = banner(before.why.clone(), "history")
+            .button("Go back", run("Going back", Task::GoBack))
+            .on_dismiss(move |_, window, cx| keep(window, cx));
+        Some(("back", back.into_any_element()))
     }
 
     /// What there is to say of one: why it won't work, or what needs it.

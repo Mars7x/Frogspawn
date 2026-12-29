@@ -14,7 +14,7 @@ use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_d
 use skaera::widgets::dialog::{self, is_sheet};
 use skaera::widgets::feedback::warning;
 use skaera::widgets::icons::icon;
-use skaera::widgets::motion::Phase;
+use skaera::widgets::motion::{OpeningRows, Phase};
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::preferences::{ROW_HEIGHT, parted};
 use skaera::widgets::style::{space, text};
@@ -157,18 +157,21 @@ impl Launcher {
                     });
                     div().flex().child(button)
                 });
+                let snapshots = versions.then(|| self.snapshots(style, cx));
+                let rows = [
+                    ("choices", Some(choices.into_any_element())),
+                    ("costs", costs.map(|row| row.into_any_element())),
+                    ("instead", instead.map(|row| row.into_any_element())),
+                    ("wait", wait.map(|row| row.into_any_element())),
+                    ("snapshots", snapshots.map(|row| row.into_any_element())),
+                ];
+                let all = OpeningRows::new((id_of, 0usize)).gap(space::M);
+                let rows = rows.into_iter().fold(all, |all, (id, row)| match row {
+                    Some(row) => all.row(id, row),
+                    None => all,
+                });
                 form(id_of, title, "Change", !same)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(space::M))
-                            .child(choices)
-                            .children(costs)
-                            .children(instead)
-                            .children(wait)
-                            .children(versions.then(|| self.snapshots(style, cx))),
-                    )
+                    .child(rows)
                     .into_any_element()
             }
             Open::Clash {
