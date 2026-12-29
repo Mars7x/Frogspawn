@@ -256,8 +256,6 @@ pub struct Launcher {
     drawn: Drawn,
     own_skins: Vec<String>,
     own_capes: Vec<String>,
-    /// The game's, by name, each with its picture's name.
-    capes: Vec<(String, String)>,
     signing: Signing,
     first: First,
     /// Stops the signing in that's under way.
@@ -477,7 +475,6 @@ impl Launcher {
             drawn: Drawn::default(),
             own_skins: Vec::new(),
             own_capes: Vec::new(),
-            capes: Vec::new(),
             signing: Signing::Not,
             first: First::default(),
             signs: None,
@@ -549,7 +546,7 @@ impl Launcher {
         if let Some(holds) = holds {
             launcher.hear(News::Holds(holds), window, cx);
         }
-        launcher.ask(Ask::Looks);
+        launcher.ask_looks();
         for one in &launcher.all {
             launcher.look_whether_ready(&one.id);
         }
@@ -813,7 +810,6 @@ impl Launcher {
             News::SignedOut => self.signed_out(),
             News::Looks(skins, capes) => {
                 (self.own_skins, self.own_capes) = (skins, capes);
-                self.capes = frogspawn_core::skins::known_capes(&self.store);
                 self.drawn.try_again();
                 self.draw_looks(cx);
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));

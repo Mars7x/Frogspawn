@@ -2,7 +2,7 @@
 
 use frogspawn_core::launch::is_player_name;
 use frogspawn_core::signin::Owned;
-use frogspawn_core::skins::BUILT_IN;
+use frogspawn_core::skins::{self, BUILT_IN, Kind};
 use frogspawn_core::store::Store;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,19 @@ pub struct Account {
     /// The capes they own, and which of those others see.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capes: Vec<Owned>,
+}
+
+impl Account {
+    /// Whether a cape is one Mojang says they have.
+    pub fn owns(&self, cape: &str) -> bool {
+        self.capes.iter().any(|owned| owned.picture == cape)
+    }
+
+    /// Takes off a cape that's neither owned nor one the player added.
+    pub fn only_theirs(&mut self, store: &Store) {
+        let cape = self.cape.take();
+        self.cape = cape.filter(|id| self.owns(id) || skins::is_own(store, Kind::Cape, id));
+    }
 }
 
 impl Default for Account {
@@ -99,6 +112,9 @@ impl Settings {
             Settings::default()
         });
         kept.accounts.retain(|one| is_player_name(&one.name));
+        for one in &mut kept.accounts {
+            one.only_theirs(store);
+        }
         kept
     }
 

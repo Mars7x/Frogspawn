@@ -325,10 +325,8 @@ pub(crate) fn trusted(url: &str) -> bool {
             || ALSO.contains(&host))
 }
 
-/// Beside Mojang's: the names of capes, Java, libraries, the loaders, and
-/// Modrinth with the places its packs may take files from.
-const ALSO: [&str; 14] = [
-    "api.mineskin.org",
+/// Beside Mojang's: Java, libraries, the loaders, and Modrinth with the places its packs may take files from.
+const ALSO: [&str; 13] = [
     "discovery.minecraftservices.com",
     "repo1.maven.org",
     "api.adoptium.net",

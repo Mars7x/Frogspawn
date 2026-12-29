@@ -18,9 +18,8 @@ without mods, and each game sees only its own files.
 - Keys set in one installation are set in the others too, old and new.
 - Sign in with Microsoft, in your browser. Only an account that owns Minecraft: Java
   Edition can play.
-- Choose a skin or a cape you own and everyone sees it. A cape you don't own is yours alone
-  to see, and you choose what others see instead.
-- Every cape Minecraft has had, to wear where only you see it. New ones come by themselves.
+- Choose a skin or a cape you own and everyone sees it. A cape you add from a file is yours
+  alone to see, and you choose what others see instead.
 - Screenshots from every installation, on a page of their own.
 - Mods, modpacks, shaders and texture packs from Modrinth, with Fabric, Quilt and
   NeoForge.

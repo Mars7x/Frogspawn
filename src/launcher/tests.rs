@@ -1944,6 +1944,34 @@ fn whats_taken_back_waits_for_the_game(cx: &mut TestAppContext) {
     assert!(undoes(&mut tried));
 }
 
+/// Only a cape that's owned or was added from a file is worn.
+#[test]
+fn a_cape_has_to_be_theirs() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::new(folder.path());
+    let [owned, added, neither] = ["a", "b", "c"].map(|one| one.repeat(64));
+    let place = store.looks().join("capes").join(format!("{added}.png"));
+    write(&place, b"a cape").unwrap();
+    let wearing = |cape: &String| Account {
+        cape: Some(cape.clone()),
+        capes: vec![Owned {
+            id: "one".into(),
+            name: "One".into(),
+            picture: owned.clone(),
+            worn: true,
+        }],
+        ..player()
+    };
+    let settings = Settings {
+        accounts: [&owned, &added, &neither].map(wearing).into(),
+        ..Settings::default()
+    };
+    write(&store.settings(), &settings.written()).unwrap();
+    let kept = Settings::read(&store).accounts.into_iter();
+    let worn: Vec<_> = kept.map(|one| one.cape).collect();
+    assert_eq!(worn, [Some(owned.clone()), Some(added), None]);
+}
+
 /// A cape others don't see after all can be chosen again.
 #[skaera::test]
 fn a_cape_can_be_tried_again(cx: &mut TestAppContext) {

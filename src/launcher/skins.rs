@@ -394,11 +394,6 @@ fn paint_figure(dressed: &Dressed, pose: doll::Pose, bounds: Bounds<Pixels>, sha
     shapes.paint_filled_path(figure);
 }
 
-/// Whether a cape is one Mojang says they have.
-fn owns(me: &Account, id: &str) -> bool {
-    me.capes.iter().any(|cape| cape.picture == id)
-}
-
 /// How they're known to Mojang.
 fn member(who: &Account) -> Option<Member> {
     Some(Member {
@@ -424,6 +419,12 @@ impl Launcher {
     /// Who plays now. There's always one once the first page is past.
     pub(super) fn me(&self) -> Account {
         self.settings.account().cloned().unwrap_or_default()
+    }
+
+    /// Asks for what there is to wear, with the capes anyone here owns.
+    pub(super) fn ask_looks(&self) {
+        let all = self.settings.accounts.iter().flat_map(|one| &one.capes);
+        self.ask(Ask::Looks(all.map(|cape| cape.picture.clone()).collect()));
     }
 
     /// The picture of a player's face, once the game's skins are here.
@@ -553,7 +554,7 @@ impl Launcher {
             Ok((_, path)) => self.ask(Ask::Keep(path, bytes.to_owned())),
             Err(error) => self.fail("That couldn’t be put back", error, cx),
         }
-        self.ask(Ask::Looks);
+        self.ask_looks();
     }
 
     /// One added from a file is worn at once.
@@ -603,7 +604,7 @@ impl Launcher {
             };
             let worn = me.cape.clone();
             if let Some(cape) = &worn
-                && !me.capes.iter().any(|owned| owned.picture == *cape)
+                && !me.owns(cape)
             {
                 return;
             }
@@ -780,7 +781,7 @@ impl Launcher {
                 build(launcher, beside, style, window, cx)
             })
         };
-        let alone = me.cape.as_deref().is_some_and(|id| !owns(&me, id));
+        let alone = me.cape.as_deref().is_some_and(|id| !me.owns(id));
         let others = alone && !me.capes.is_empty();
         let mine = self.worn_of_mine(&me).next().is_some();
         let parts = [
@@ -862,14 +863,9 @@ impl Launcher {
     ) -> AnyElement {
         let me = self.me();
         let mut capes = vec![self.cape_choice(None, "No cape")];
-        // Their own first: those others can see.
+        // Those they own first: others can see them.
         for cape in &me.capes {
             capes.push(self.cape_choice(Some(&cape.picture), &cape.name));
-        }
-        for (name, id) in &self.capes {
-            if !owns(&me, id) {
-                capes.push(self.cape_choice(Some(id), name));
-            }
         }
         for id in &self.own_capes {
             capes.push(self.cape_choice(Some(id), "Yours"));
@@ -1074,8 +1070,7 @@ impl Launcher {
         let skins = self.own_skins.iter().map(String::as_str).chain(BUILT_IN);
         let skins = skins.map(|id| Look::Skin(id.to_owned(), me.slim));
         let theirs = me.capes.iter().map(|cape| &cape.picture);
-        let capes = theirs.chain(self.capes.iter().map(|(_, id)| id));
-        let capes = capes.chain(&self.own_capes).cloned().map(Look::Cape);
+        let capes = theirs.chain(&self.own_capes).cloned().map(Look::Cape);
         let missing = self.drawn.missing(skins.chain(capes));
         if missing.is_empty() {
             return;

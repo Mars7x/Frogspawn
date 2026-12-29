@@ -84,8 +84,9 @@ pub enum Ask {
     Search(Search),
     /// All about one project there.
     About(String),
-    /// The skins and capes there are to wear, and the game's own blocks.
-    Looks,
+    /// The skins and capes there are to wear, with these that are owned, and
+    /// the game's own blocks.
+    Looks(Vec<String>),
     /// One of the player's own, from a file.
     AddLook(Kind, PathBuf),
     /// Has everyone see a skin, with slim arms or not, or a cape they own.
@@ -159,7 +160,8 @@ pub enum News {
     Storage(Storage, u64),
     Found(Search, Result<Results, String>),
     About(String, Result<About, String>),
-    /// The player's own skins, and capes. The game's may be here now too.
+    /// The player's own skins, and capes. The game's skins and the capes they
+    /// own may be here now too.
     Looks(Vec<String>, Vec<String>),
     LookAdded(Kind, Result<String, String>),
     /// Whether everyone sees it now.
@@ -484,7 +486,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             }
             News::Ended(progress, ended.map_err(|error| error.to_string()))
         }
-        Ask::Looks => {
+        Ask::Looks(owned) => {
             // Their own don't wait for the game's.
             let _ = tell.try_send(own_looks(store));
             crate::blocks::look(store, || {
@@ -495,9 +497,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 log::info!("The game’s skins aren’t here: {error}");
             }
             let _ = tell.try_send(own_looks(store));
-            if let Err(error) = skins::capes(&Fetcher::default(), store) {
-                log::info!("Some of the game’s capes aren’t here: {error}");
-            }
+            fetch_capes(store, owned.iter());
             own_looks(store)
         }
         Ask::AddLook(kind, file) => {
@@ -783,14 +783,9 @@ fn sign_in(
         member: Some(member.id),
         ..Account::default()
     };
-    for cape in &member.capes {
-        if let Err(error) = skins::fetch_cape(&Fetcher::default(), store, &cape.picture) {
-            log::info!("A cape isn’t here: {error}");
-        }
-        if cape.worn {
-            account.cape = Some(cape.picture.clone());
-        }
-    }
+    fetch_capes(store, member.capes.iter().map(|cape| &cape.picture));
+    let worn = member.capes.iter().find(|cape| cape.worn);
+    account.cape = worn.map(|cape| cape.picture.clone());
     account.capes = member.capes;
     // What they wear, if it can be had: it's no reason not to come in.
     if let Some(worn) = member.skin
@@ -801,6 +796,15 @@ fn sign_in(
         let _ = tell.try_send(own_looks(store));
     }
     Ok(account)
+}
+
+/// Fetches the pictures of capes that are owned, those that aren't here yet.
+fn fetch_capes<'a>(store: &Store, owned: impl Iterator<Item = &'a String>) {
+    for picture in owned {
+        if let Err(error) = skins::fetch_cape(&Fetcher::default(), store, picture) {
+            log::info!("A cape isn’t here: {error}");
+        }
+    }
 }
 
 fn own_looks(store: &Store) -> News {

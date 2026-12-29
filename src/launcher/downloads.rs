@@ -3,7 +3,7 @@
 
 use super::Launcher;
 use super::mods::Job;
-use crate::work::{Ask, Stopped};
+use crate::work::Stopped;
 use frogspawn_core::fetch::Progress;
 
 use skaera::widgets::menu::Popover;
@@ -134,7 +134,7 @@ impl Launcher {
                 self.look_at(&id);
                 // The game's own blocks and skins are in it.
                 if !crate::blocks::are_real() {
-                    self.ask(Ask::Looks);
+                    self.ask_looks();
                 }
                 let name = self.one(&id).map(|one| one.name.clone());
                 self.tell_of(name.unwrap_or_default(), window, cx);

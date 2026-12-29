@@ -89,6 +89,7 @@ impl Launcher {
                     Some(at) => {
                         accounts[at].name = account.name;
                         accounts[at].capes = account.capes;
+                        accounts[at].only_theirs(&self.store);
                         at
                     }
                     None => {
