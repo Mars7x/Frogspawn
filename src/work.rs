@@ -148,6 +148,8 @@ pub enum News {
     /// told by its progress.
     Ended(Arc<Progress>, Result<bool, String>),
     Screenshots(Vec<Screenshot>),
+    /// More blocks have their small pictures.
+    Blocks,
     Holds(AllHolds),
     /// A change to this installation is made, or why it isn't.
     Changed(String, Result<Done, String>),
@@ -336,7 +338,9 @@ impl First {
         away("blocks", move || {
             crate::blocks::look(&store, || {
                 let _ = tell.try_send(own_looks(&store));
+                make_blocks_ready(&tell);
             });
+            make_blocks_ready(&tell);
         });
         First(holds)
     }
@@ -392,6 +396,16 @@ fn away(name: &str, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<(
     started
         .inspect_err(|error| log::error!("Couldn’t start work: {error}"))
         .ok()
+}
+
+/// Has every block's small picture made, for a page of them.
+fn make_blocks_ready(tell: &Sender<News>) {
+    let tell = tell.clone();
+    away("small blocks", move || {
+        crate::blocks::prepare(|| {
+            let _ = tell.try_send(News::Blocks);
+        });
+    });
 }
 
 /// Does `work` on the installation `id`. Should it take long, `words` say what's
@@ -492,6 +506,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             crate::blocks::look(store, || {
                 let _ = tell.try_send(own_looks(store));
             });
+            make_blocks_ready(tell);
             let _ = tell.try_send(own_looks(store));
             if let Err(error) = skins::unpack(store) {
                 log::info!("The game’s skins aren’t here: {error}");

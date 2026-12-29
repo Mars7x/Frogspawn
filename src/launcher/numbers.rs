@@ -681,6 +681,7 @@ mod tests {
         };
         let world = HeldWorld {
             drawn: None,
+            before: None,
             world: World {
                 folder: "Pond".into(),
                 name: "Pond".into(),

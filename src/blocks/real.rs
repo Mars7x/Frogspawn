@@ -1049,7 +1049,7 @@ impl Real {
     }
 }
 
-fn packed(picture: &RgbaImage) -> Option<Vec<u8>> {
+pub(super) fn packed(picture: &RgbaImage) -> Option<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     let quickly = PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Sub);
     picture.write_with_encoder(quickly).ok()?;

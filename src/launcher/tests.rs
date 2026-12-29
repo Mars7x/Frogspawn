@@ -14,7 +14,8 @@ use frogspawn_core::store::write;
 use frogspawn_sound::Sense;
 use frogspawn_stage::{Buffer, Event, Picture};
 use skaera::{
-    Entity, Modifiers, MouseButton, Role, TestAppContext, VisualTestContext, point, size,
+    Entity, Modifiers, MouseButton, Role, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    TouchPhase, VisualTestContext, point, size,
 };
 
 struct Tried<'a> {
@@ -646,6 +647,46 @@ fn the_figure_turns_wherever_the_pointer_goes(cx: &mut TestAppContext) {
     window.simulate_mouse_move(stage.origin, None, Modifiers::default());
     window.simulate_mouse_move(at, left, Modifiers::default());
     assert_eq!(yaw(&mut tried), last);
+}
+
+/// A finger going sideways turns the figure and nothing else, and one going up
+/// or down, or a touchpad, leaves it be.
+#[skaera::test]
+fn a_finger_turns_the_figure(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    // On a phone, where it's on a page that scrolls.
+    tried.window.simulate_resize(size(px(450.), px(700.)));
+    tried.press("ctrl-3");
+    let figure = tried.has(|launcher| launcher.figure.clone());
+    let stage = tried.window.debug_bounds("figure").unwrap();
+    let go = |tried: &mut Tried, touch_phase, x: f32, y: f32| {
+        tried.window.simulate_event(ScrollWheelEvent {
+            position: stage.center(),
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            touch_phase,
+            ..Default::default()
+        });
+        tried.window.run_until_parked();
+        let yaw = tried.window.update(|_, cx| figure.read(cx).yaw());
+        (yaw, tried.window.debug_bounds("figure").unwrap().top())
+    };
+    let still = go(&mut tried, TouchPhase::Started, 0., 0.);
+    let turned = go(&mut tried, TouchPhase::Moved, 30., 5.);
+    assert!(turned.0 > still.0);
+    // Once it turns it, it does so whichever way it goes.
+    let on = go(&mut tried, TouchPhase::Moved, 2., -40.);
+    assert!(on.0 > turned.0);
+    assert_eq!(on.1, still.1, "the page went with it");
+    let done = go(&mut tried, TouchPhase::Ended, 0., 0.);
+
+    go(&mut tried, TouchPhase::Started, 0., 0.);
+    let up = go(&mut tried, TouchPhase::Moved, 5., -40.);
+    assert_eq!(up.0, done.0);
+    assert!(up.1 < still.1, "the page didn’t scroll");
+    let up = go(&mut tried, TouchPhase::Moved, 40., 0.);
+    assert_eq!(up.0, done.0);
+    go(&mut tried, TouchPhase::Ended, 0., 0.);
+    assert_eq!(go(&mut tried, TouchPhase::Moved, 40., 0.).0, done.0);
 }
 
 #[skaera::test]
@@ -1353,6 +1394,32 @@ fn many_found_mods_are_drawn_in_part(cx: &mut TestAppContext) {
     }
     let (count, _, last) = made(&mut tried);
     assert!(count < 80 && last == 599, "{count} to {last}");
+}
+
+/// A world that was played is drawn anew: how it was is seen till that can be.
+#[skaera::test]
+fn a_world_looks_as_it_did_till_its_drawn_anew(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let world = Change::NewWorld("World".into(), Mode::Survival);
+    crate::holds::change(&tried.store, &one, world, 5).unwrap();
+    let mut holds = crate::holds::look(&tried.store, &one);
+    let drawn = |name: &str| {
+        let [wide, card] = ["wide", "card"].map(|size| format!("/{name}-{size}.png").into());
+        Some(crate::holds::Drawn { wide, card })
+    };
+    let mut hear = |name: &str| {
+        holds.worlds[0].drawn = drawn(name);
+        tried.hear(News::Holds([(id.clone(), holds.clone())].into()));
+        tried.has(|launcher| launcher.holds[&id].worlds[0].before.clone())
+    };
+    assert_eq!(hear("first"), None);
+    assert_eq!(hear("second"), drawn("first"));
+    // It may still be on its way as the world's looked at again.
+    assert_eq!(hear("second"), drawn("first"));
+    assert_eq!(hear("third"), drawn("second"));
 }
 
 /// However many worlds there are, only those near what's seen are made.

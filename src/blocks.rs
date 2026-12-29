@@ -3,9 +3,11 @@
 //! some, in `data/blocks`: none of the game's art is shipped.
 
 mod behind;
+mod ready;
 mod real;
 
 pub use behind::SHADOW;
+pub use ready::{AtOnce, prepare};
 
 use frogspawn_core::installation::Installation;
 use frogspawn_core::store::Store;

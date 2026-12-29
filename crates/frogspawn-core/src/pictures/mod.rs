@@ -7,3 +7,4 @@ pub mod mobs;
 pub mod near;
 pub mod place;
 mod scene;
+pub mod unseen;

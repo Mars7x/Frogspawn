@@ -21,7 +21,8 @@ use skaera::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, ElementId, FileType, FocusHandle,
     FontWeight, HitboxBehavior, Hsla, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Path, PathPromptOptions, Pixels, Point, RenderImage, Role,
-    Shapes, SharedString, Size, Window, canvas, deferred, div, img, point, prelude::*, px, rgba,
+    ScrollDelta, ScrollWheelEvent, Shapes, SharedString, Size, TouchPhase, Window, canvas,
+    deferred, div, img, point, prelude::*, px, rgba,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -149,7 +150,17 @@ pub(super) struct Figure {
     stand: Rc<RefCell<Stand>>,
     worn: Option<Account>,
     held: Option<(Point<Pixels>, Instant)>,
+    finger: Option<Finger>,
     focus: FocusHandle,
+}
+
+/// A finger on the figure. Sideways it turns it, and up or down it scrolls
+/// the page.
+enum Finger {
+    /// It hasn't gone either way yet.
+    Down,
+    /// It turns it, and last did then.
+    Turns(Instant),
 }
 
 /// The figure as it's painted, with nothing else of the window drawn again
@@ -211,6 +222,7 @@ impl Figure {
             })),
             worn: None,
             held: None,
+            finger: None,
             focus: cx.focus_handle(),
         }
     }
@@ -290,12 +302,44 @@ impl Figure {
             self.let_go(cx);
             return;
         }
-        let by = event.position - at;
+        self.drag(event.position - at, then, window);
+        self.held = Some((event.position, Instant::now()));
+    }
+
+    fn drag(&self, by: Point<Pixels>, then: Instant, window: &mut Window) {
         let time = then.elapsed().as_secs_f32();
         let turning = &mut self.stand.borrow_mut().turning;
         turning.drag(f32::from(by.x), f32::from(by.y), time);
-        self.held = Some((event.position, Instant::now()));
         window.live_on();
+    }
+
+    /// A finger comes as what it would scroll. Only a touchscreen says that
+    /// has started: a wheel or a touchpad scrolls the page.
+    fn touched(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match (event.touch_phase, event.delta) {
+            (TouchPhase::Started, _) => self.finger = Some(Finger::Down),
+            (TouchPhase::Moved, ScrollDelta::Pixels(by)) => {
+                let then = match self.finger.take() {
+                    Some(Finger::Turns(then)) => then,
+                    Some(Finger::Down) if by.x.abs() > by.y.abs() => {
+                        self.stand.borrow_mut().turning.hold();
+                        Instant::now()
+                    }
+                    _ => return,
+                };
+                self.drag(by, then, window);
+                self.finger = Some(Finger::Turns(Instant::now()));
+                cx.stop_propagation();
+            }
+            (TouchPhase::Ended, _) => {
+                if let Some(Finger::Turns(then)) = self.finger.take() {
+                    let turning = &mut self.stand.borrow_mut().turning;
+                    turning.let_go(then.elapsed().as_secs_f32());
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn let_go(&mut self, cx: &mut Context<Self>) {
@@ -331,6 +375,7 @@ impl Render for Figure {
                     cx.notify();
                 }),
             )
+            .on_scroll_wheel(cx.listener(Self::touched))
             // nothing-custom: game, the player, in the skin they wear.
             .child(
                 canvas(

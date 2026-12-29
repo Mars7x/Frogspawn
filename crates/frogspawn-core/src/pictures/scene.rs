@@ -210,9 +210,13 @@ fn line(chance: &mut Chance, long: f32, short: f32) -> impl Fn(i32) -> f32 + use
 }
 
 pub(crate) fn lay(scene: &Scene, width: usize, height: usize, scale: f32) -> Laid {
+    lay_in(scene, width, height, size_for(scene, width, height, scale))
+}
+
+/// The same, in blocks this large.
+pub(crate) fn lay_in(scene: &Scene, width: usize, height: usize, block: usize) -> Laid {
     let mut chance = Chance::new(scene.seed);
     let realm = scene.here.realm();
-    let block = size_for(scene, width, height, scale);
     let sized = |of: f32| ((block as f32 * of).round() as usize).max(2);
     let far = scene.beyond.unwrap_or(scene.here);
     let behind = scene.beside.map_or(scene.here, |(place, _)| place);

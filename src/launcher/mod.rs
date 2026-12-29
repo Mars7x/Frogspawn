@@ -27,7 +27,6 @@ mod waits;
 mod worlds;
 
 use crate::blocks::free;
-use crate::enlarged;
 use crate::finds::{About, Newer, Reach, Sent, Task};
 use crate::holds::{AllHolds, Change, Done, Undo, View};
 use crate::screenshots::Screenshot;
@@ -66,8 +65,8 @@ use skaera::widgets::{
 };
 use skaera::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    ImgResourceLoader, KeyDownEvent, ModifierMasks, ModifiersChangedEvent, Resource, ScrollHandle,
-    SharedString, Stateful, UniformListScrollHandle, Window, div, kept, prelude::*, px,
+    KeyDownEvent, ModifierMasks, ModifiersChangedEvent, ScrollHandle, SharedString, Stateful,
+    UniformListScrollHandle, Window, div, kept, prelude::*, px,
 };
 use skins::{Drawn, Figure};
 use std::cell::Cell;
@@ -231,9 +230,6 @@ pub struct Launcher {
     holds: AllHolds,
     /// Whether those are read, which the first page comes with.
     read: bool,
-    /// How often those have been heard of: what waits for a picture gives way
-    /// to what's newer.
-    held: HashMap<String, u64>,
     /// What's downloading, and what couldn't be.
     jobs: Vec<Job>,
     /// What was just put in: its bar goes to its end first.
@@ -459,7 +455,6 @@ impl Launcher {
             heard: 0,
             holds: AllHolds::new(),
             read: false,
-            held: HashMap::new(),
             jobs: Vec::new(),
             arrived: Vec::new(),
             last_job: 0,
@@ -714,8 +709,13 @@ impl Launcher {
     }
 
     fn hear(&mut self, news: News, window: &mut Window, cx: &mut Context<Self>) {
+        // Only a page of them, which is in a dialog, waits for these.
+        if matches!(news, News::Blocks) && self.open.is_none() {
+            return;
+        }
         self.heard += 1;
         match news {
+            News::Blocks => {}
             News::Versions(Ok(versions)) => {
                 if self.version.is_none() {
                     self.version = newest(&versions);
@@ -760,7 +760,7 @@ impl Launcher {
                 let icons = icons.filter_map(|added| added.from.as_ref()?.icon.clone());
                 let icons: Vec<String> = icons.collect();
                 self.want_pictures(icons);
-                self.hold_all(holds, window, cx);
+                self.hold_all(holds);
             }
             News::Found(search, results) => self.found(&search, results, cx),
             News::About(key, about) => self.heard_about(key, about),
@@ -940,49 +940,23 @@ impl Launcher {
         .detach();
     }
 
-    /// What's held from now on. A world whose picture is another by now keeps
-    /// the one it had until the new one can be drawn: there'd be none between.
-    fn hold_all(&mut self, holds: AllHolds, window: &mut Window, cx: &mut Context<Self>) {
+    /// What's held from now on. A world whose picture is another by now remembers
+    /// the one it had, to be seen till the new one can be: there'd be none between.
+    fn hold_all(&mut self, holds: AllHolds) {
         self.read = true;
-        for id in holds.keys() {
-            *self.held.entry(id.clone()).or_default() += 1;
-        }
-        for (id, holds) in holds {
-            let had = self.holds.get(&id).map(|had| &had.worlds[..]);
-            let had = had.unwrap_or_default();
-            let new = holds.worlds.iter().filter_map(|world| {
-                let was = had
-                    .iter()
-                    .find(|was| was.world.folder == world.world.folder)?;
-                let (was, now) = (was.drawn.as_ref()?, world.drawn.as_ref()?);
-                (was != now).then_some([&now.wide, &now.card])
-            });
-            let coming: Vec<_> = new
-                .flatten()
-                .filter_map(|picture| {
-                    let picture = Resource::Embedded(enlarged::as_drawn(picture)?.into());
-                    Some(cx.fetch_asset::<ImgResourceLoader>(&picture).0)
-                })
-                .collect();
-            if coming.is_empty() {
-                self.holds.insert(id, holds);
-                continue;
-            }
-            let number = self.held.get(&id).copied();
-            cx.spawn_in(window, async move |launcher, cx| {
-                for picture in coming {
-                    // One that can't be read is shown as any such is.
-                    let _ = picture.await;
+        for (id, mut holds) in holds {
+            let had = self.holds.remove(&id).map(|had| had.worlds);
+            for was in had.unwrap_or_default() {
+                let mut worlds = holds.worlds.iter_mut();
+                let now = worlds.find(|now| now.world.folder == was.world.folder);
+                if let Some(now) = now {
+                    now.before = match now.drawn == was.drawn {
+                        true => was.before,
+                        false => was.drawn,
+                    };
                 }
-                let _ = launcher.update(cx, |launcher, cx| {
-                    if launcher.held.get(&id).copied() == number {
-                        launcher.holds.insert(id, holds);
-                        launcher.heard += 1;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            }
+            self.holds.insert(id, holds);
         }
     }
 

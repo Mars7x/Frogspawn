@@ -6,7 +6,7 @@ use super::home::{bold_title, clock, day_of};
 use super::{Launcher, Open, Page, Pane, column, page_room};
 use crate::blocks::{self, block};
 use crate::enlarged;
-use crate::holds::{self, Change, HeldServer, HeldWorld, View};
+use crate::holds::{self, Change, Drawn, HeldServer, HeldWorld, View};
 use crate::work::Ask;
 use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
@@ -97,17 +97,20 @@ impl Spot {
     /// Its picture, filling what it's in: a world as it's drawn, large or as
     /// on a card, and a server's own, `size` across.
     pub fn picture(&self, large: bool, size: f32, corners: f32) -> Div {
+        let name = move |of: &Drawn| enlarged::as_drawn(if large { &of.wide } else { &of.card });
         if let Spot::World(HeldWorld {
-            drawn: Some(drawn), ..
+            drawn: Some(drawn),
+            before,
+            ..
         }) = self
-            && let Some(picture) = enlarged::as_drawn(if large { &drawn.wide } else { &drawn.card })
+            && let Some(picture) = name(drawn)
         {
-            return div().absolute().inset_0().child(
-                img(picture)
-                    .size_full()
-                    .rounded(px(corners))
-                    .object_fit(ObjectFit::Cover),
-            );
+            let mut shown = filling(picture, corners);
+            if let Some(before) = before.as_ref().and_then(name) {
+                let before = move || filling(before.clone(), corners).into_any_element();
+                shown = shown.with_loading(before).loading_after(Duration::ZERO);
+            }
+            return div().absolute().inset_0().child(shown);
         }
         let (view, symbol, tint) = match self {
             Spot::World(held) => (&held.view, "globe", 0x3f6f4f),
@@ -125,19 +128,21 @@ pub(super) fn full_picture(spot: &Spot, corners: f32) -> Div {
     else {
         return spot.picture(true, 112., corners);
     };
-    let fill = move |shown: Img| {
-        let shown = shown.size_full().rounded(px(corners));
-        shown.object_fit(ObjectFit::Cover)
-    };
-    let names = enlarged::name(&drawn.wide).zip(enlarged::as_drawn(&drawn.wide));
-    let Some((large, wide)) = names else {
+    let Some(large) = enlarged::name(&drawn.wide) else {
         return spot.picture(true, 112., corners);
     };
     // It takes a moment to enlarge: it's as on the page till then.
-    let till = move || fill(img(wide.clone())).into_any_element();
-    let large = fill(img(large)).with_loading(till);
+    let as_there = spot.clone();
+    let till = move || as_there.picture(true, 112., corners).into_any_element();
+    let large = filling(large, corners).with_loading(till);
     let large = large.loading_after(Duration::ZERO);
     div().absolute().inset_0().child(large)
+}
+
+/// The picture called that, filling what it's in.
+fn filling(name: String, corners: f32) -> Img {
+    let shown = img(name).size_full().rounded(px(corners));
+    shown.object_fit(ObjectFit::Cover)
 }
 
 /// A small picture, `size` across, on a plain colour of its own. Without one,

@@ -25,8 +25,8 @@ use skaera::widgets::{
     Spinner, Style, SwitchRow, Toggle, ToggleGroup,
 };
 use skaera::{
-    AnyElement, Context, Div, Focusable, FontWeight, Role, SharedString, Stateful, Window, div,
-    prelude::*, px, retain_all,
+    AnyElement, Context, Div, Focusable, FontWeight, Hsla, Role, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -34,6 +34,8 @@ use std::rc::Rc;
 const CHOICE: f32 = 72.;
 const GAP: f32 = 8.;
 const BETWEEN: f32 = 6.;
+/// Its corners.
+const TILE: f32 = 12.;
 
 impl Launcher {
     pub(super) fn dialog(
@@ -853,6 +855,7 @@ impl Launcher {
             let (chosen, shown) = (self.block, found.clone());
             let launcher = cx.entity().downgrade();
             let picked = found.clone();
+            let plain = style.inset;
             let grid = GridView::new(
                 "blocks",
                 &self.blocks_scroll,
@@ -860,12 +863,10 @@ impl Launcher {
                 GridLayout::fixed(columns as usize, each, each, BETWEEN),
                 move |at, _, _| {
                     let block = shown[at];
-                    let content = div().p(px(GAP / 2.)).size_full().child(
-                        div()
-                            .relative()
-                            .size_full()
-                            .child(small_picture(block.id, 12.)),
-                    );
+                    let content = div()
+                        .p(px(GAP / 2.))
+                        .size_full()
+                        .child(div().relative().size_full().child(tile(block, plain)));
                     Item::new(block.name, content).selected(block.id == chosen)
                 },
             )
@@ -896,7 +897,7 @@ impl Launcher {
             let area = area.shadows(true, false);
             // Their pictures go when the dialog does: there are many.
             let list = div()
-                .image_cache(retain_all("block-pictures"))
+                .image_cache(blocks::AtOnce)
                 .mx(px(-dialog::PADDING))
                 .mb(px(-dialog::PADDING))
                 .child(area.list(grid).build(style));
@@ -918,6 +919,16 @@ impl Launcher {
             .children(nothing)
             .children(grid)
             .into_any_element()
+    }
+}
+
+/// A block to choose. Till it's drawn, its place is plain: a shadow alone would
+/// look broken.
+fn tile(block: &Block, plain: Hsla) -> Div {
+    match block.is_ready() {
+        true => small_picture(block.id, TILE),
+        // nothing-custom: block, its place till it's drawn.
+        false => div().absolute().inset_0().rounded(px(TILE)).bg(plain),
     }
 }
 

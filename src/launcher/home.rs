@@ -34,6 +34,8 @@ const TALL: f32 = 124.;
 const BANNER: f32 = 270.;
 /// Under the large picture: its name, its line and the button that plays it.
 const WORDS: f32 = 76.;
+/// How many worlds and servers there are under that.
+const SPOTS: usize = 4;
 /// How wide the card beside what was played last is, and how narrow a page has
 /// no room for it there.
 const BESIDE: f32 = 236.;
@@ -225,8 +227,20 @@ impl Launcher {
             true => 1.,
             false => ((width + GAP) / (BANNER + GAP)).floor().clamp(1., 4.),
         };
+        let others: Vec<Installation> = self
+            .all
+            .iter()
+            .filter(|one| last.is_some() || one.id != first.id)
+            .cloned()
+            .collect();
         // As that changes, all there is grows or shrinks to its new place.
-        let layout = (across, banners as u32, phone, under, width < numbers::FOUR);
+        // So it does as something comes or goes.
+        let shown = spots.iter().take(SPOTS);
+        let shown = shown.map(|(one, spot)| format!("{}-{}", one.id, spot.key()));
+        let named = others.iter().map(|one| one.id.clone());
+        let cards: Vec<String> = shown.chain(named).collect();
+        let rows = (across, banners as u32, under);
+        let layout = (rows, phone, width < numbers::FOUR, cards);
         let places = Places::new("home-places", layout, window, cx);
         let tall = (!under).then(|| Self::hero_tall(window, phone));
         let beside = match &last {
@@ -257,13 +271,7 @@ impl Launcher {
                 .child(beside),
         });
         let top = top.children(beside);
-        spots.truncate(4);
-        let others: Vec<Installation> = self
-            .all
-            .iter()
-            .filter(|one| last.is_some() || one.id != first.id)
-            .cloned()
-            .collect();
+        spots.truncate(SPOTS);
         let more = |id: &'static str, label: &'static str, open: Open| {
             let button = Button::new(id)
                 .size(ButtonSize::Small)

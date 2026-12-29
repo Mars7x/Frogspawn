@@ -9,7 +9,7 @@ use frogspawn_core::mods::{self, Added, Before, Removed};
 use frogspawn_core::nbt::Value;
 use frogspawn_core::numbers::{self, Numbers};
 use frogspawn_core::packs;
-use frogspawn_core::pictures::{art, near};
+use frogspawn_core::pictures::{art, near, unseen};
 use frogspawn_core::prepare::opens_worlds;
 use frogspawn_core::skins::Kind;
 use frogspawn_core::store::{Store, write};
@@ -46,6 +46,8 @@ const DRAWING: u32 = 2;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldWorld {
     pub drawn: Option<Drawn>,
+    /// How it was drawn before it was last played, since Frogspawn opened.
+    pub before: Option<Drawn>,
     pub world: World,
     /// What it has to say of whoever plays it.
     pub numbers: Box<Numbers>,
@@ -320,6 +322,7 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
             .and_then(|home| draw(&one.game_folder(store), &home, &world, &views))
             .inspect_err(|error| log::warn!("A world isn’t drawn: {error}"))
             .unwrap_or_default(),
+        before: None,
         numbers: Box::new(numbers::read(store, one, &world)),
         backups: worlds::backups(store, one, &world.folder),
         view: world
@@ -345,12 +348,14 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
     }
 }
 
-/// Draws the world in `home`, once for each time it's played.
+/// Draws the world in `home`, once for each time it's played. One with no land
+/// to show yet has a portal to it, unless the game made a picture of it.
 fn draw(game: &Path, home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
     let mut hasher = DefaultHasher::new();
     world.folder.hash(&mut hasher);
     let whose = format!("world-{:016x}-", hasher.finish());
-    let name = format!("{whose}{}-{DRAWING}", world.played);
+    let new = if world.fresh { "-new" } else { "" };
+    let name = format!("{whose}{}{new}-{DRAWING}", world.played);
     let drawn = Drawn {
         wide: folder.join(format!("{name}-wide.png")),
         card: folder.join(format!("{name}-card.png")),
@@ -362,9 +367,10 @@ fn draw(game: &Path, home: &Path, world: &World, folder: &Path) -> Result<Option
     let ahead = ahead.map_or(0, |then| {
         jiff::tz::TimeZone::system().to_offset(then).seconds()
     });
-    let Some(scene) = near::read(game, home, ahead.into())? else {
+    let scene = near::read(game, home, ahead.into())?;
+    if scene.is_none() && world.picture.is_some() {
         return Ok(None);
-    };
+    }
     // Those from when it was played before.
     for old in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         if old.file_name().to_string_lossy().starts_with(&whose) {
@@ -373,7 +379,10 @@ fn draw(game: &Path, home: &Path, world: &World, folder: &Path) -> Result<Option
     }
     for ((wide, tall), path) in [(WIDE, &drawn.wide), (CARD, &drawn.card)] {
         let (wide, tall) = (wide * 2, tall * 2);
-        let dots = art::paint(&scene, wide, tall, 2.);
+        let dots = match &scene {
+            Some(scene) => art::paint(scene, wide, tall, 2.),
+            None => unseen::paint(hasher.finish(), wide, tall, 2.),
+        };
         let bad = || Error::Damaged(world.name.clone());
         let size = |length: usize| u32::try_from(length).map_err(|_| bad());
         let picture = image::RgbaImage::from_raw(size(wide)?, size(tall)?, dots).ok_or_else(bad)?;
@@ -501,10 +510,10 @@ mod tests {
         assert!(matches!(done, Done::Quietly));
     }
 
-    /// A world that hasn't been opened has no land to draw yet, and a damaged one
-    /// says so.
+    /// A world that hasn't been opened has a portal to it, and a damaged one says
+    /// so.
     #[test]
-    fn a_world_not_opened_yet_isnt_drawn() {
+    fn a_world_not_opened_yet_has_a_portal() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::new(folder.path());
         let one = installation::create(&store, "One", "hill", "26.4.1").unwrap();
@@ -516,8 +525,16 @@ mod tests {
         )
         .unwrap();
         let world = look(&store, &one).worlds.remove(0);
-        assert_eq!(world.drawn, None);
+        let drawn = world.drawn.clone().unwrap();
+        assert!(drawn.card.exists() && drawn.wide.exists());
+        // Another once it's played, whatever the clock says.
+        let played = World {
+            fresh: false,
+            ..world.world.clone()
+        };
         let home = worlds::home(&store, &one, &world.world.folder).unwrap();
+        let after = draw(folder.path(), &home, &played, folder.path()).unwrap();
+        assert_ne!(after.unwrap().card.file_name(), drawn.card.file_name());
         std::fs::write(home.join("level.dat"), b"no").unwrap();
         assert!(draw(folder.path(), &home, &world.world, folder.path()).is_err());
     }

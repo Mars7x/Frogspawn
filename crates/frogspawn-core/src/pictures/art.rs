@@ -6,9 +6,9 @@ use crate::pictures::scene::{Chance, Laid, Layer, is_whole, lay};
 
 pub use crate::pictures::scene::{Feast, Scene};
 
-type Colour = [f32; 3];
+pub(super) type Colour = [f32; 3];
 
-const fn colour(of: u32) -> Colour {
+pub(super) const fn colour(of: u32) -> Colour {
     [
         (of >> 16 & 255) as f32,
         (of >> 8 & 255) as f32,
@@ -16,7 +16,7 @@ const fn colour(of: u32) -> Colour {
     ]
 }
 
-fn mix(a: Colour, b: Colour, part: f32) -> Colour {
+pub(super) fn mix(a: Colour, b: Colour, part: f32) -> Colour {
     [0, 1, 2].map(|at| a[at] + (b[at] - a[at]) * part)
 }
 
@@ -99,10 +99,10 @@ fn air_of(scene: &Scene) -> Air {
     }
 }
 
-struct Canvas {
-    wide: usize,
-    tall: usize,
-    pixels: Vec<u8>,
+pub(super) struct Canvas {
+    pub wide: usize,
+    pub tall: usize,
+    pub pixels: Vec<u8>,
 }
 
 impl Canvas {
@@ -114,7 +114,7 @@ impl Canvas {
     }
 
     /// Fills from one corner to the other, whatever of it there is.
-    fn fill(&mut self, from: [f32; 2], to: [f32; 2], of: Colour, part: f32) {
+    pub fn fill(&mut self, from: [f32; 2], to: [f32; 2], of: Colour, part: f32) {
         let clip = |at: f32, most: usize| (at.round().max(0.) as usize).min(most);
         let (left, right) = (clip(from[0], self.wide), clip(to[0], self.wide));
         let (top, bottom) = (clip(from[1], self.tall), clip(to[1], self.tall));
@@ -137,7 +137,7 @@ impl Canvas {
     }
 
     /// Light round a place, added to what's there.
-    fn glow(&mut self, x: f32, y: f32, reach: f32, of: Colour, much: f32) {
+    pub fn glow(&mut self, x: f32, y: f32, reach: f32, of: Colour, much: f32) {
         let clip = |at: f32, most: usize| (at.max(0.) as usize).min(most);
         for row in clip(y - reach, self.tall)..clip(y + reach, self.tall) {
             for along in clip(x - reach, self.wide)..clip(x + reach, self.wide) {
@@ -156,6 +156,16 @@ impl Canvas {
 /// point.
 pub fn paint(scene: &Scene, width: usize, height: usize, scale: f32) -> Vec<u8> {
     let laid = lay(scene, width, height, scale);
+    paint_laid(scene, &laid, width, height, scale).pixels
+}
+
+pub(super) fn paint_laid(
+    scene: &Scene,
+    laid: &Laid,
+    width: usize,
+    height: usize,
+    scale: f32,
+) -> Canvas {
     let air = air_of(scene);
     let mut canvas = Canvas {
         wide: width,
@@ -168,7 +178,7 @@ pub fn paint(scene: &Scene, width: usize, height: usize, scale: f32) -> Vec<u8> 
     let last = laid.layers.len().saturating_sub(1);
     for (at, layer) in laid.layers.iter().enumerate() {
         if at == last {
-            far_water(&mut canvas, &laid, &air, sun, scale, &mut chance);
+            far_water(&mut canvas, laid, &air, sun, scale, &mut chance);
         }
         draw(&mut canvas, layer, scene, &air);
         lights(&mut canvas, layer, &air);
@@ -195,7 +205,7 @@ pub fn paint(scene: &Scene, width: usize, height: usize, scale: f32) -> Vec<u8> 
         );
     }
     weather(&mut canvas, scene, scale, &mut chance);
-    canvas.pixels
+    canvas
 }
 
 /// Where the sun or the moon is, where there's one.
