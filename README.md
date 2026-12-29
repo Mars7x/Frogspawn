@@ -47,18 +47,19 @@ You also need `git`. Run:
 ```sh
 git clone https://github.com/Mars7x/Frogspawn
 cd Frogspawn
-scripts/install-flatpak.sh
+flatpak remote-add --user --if-not-exists flathub \
+    https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.flatpak.Builder
+flatpak run org.flatpak.Builder --user --install --force-clean \
+    --disable-rofiles-fuse --install-deps-from=flathub \
+    --state-dir=target/flatpak-state target/flatpak-build \
+    packaging/flatpak/io.github.Mars7x.Frogspawn.yml
 ```
 
 This builds Frogspawn and adds it to your app grid, for your user only. The first
 time, it also downloads the build tools, so it takes a while.
 
-To update, get the new code and install again:
-
-```sh
-git pull
-scripts/install-flatpak.sh
-```
+To update, run `git pull`, then the last command again.
 
 To uninstall:
 

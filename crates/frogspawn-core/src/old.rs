@@ -28,8 +28,8 @@ const LWJGL: [(&str, &str, u64); 2] = [
     ),
 ];
 
-/// Our classes, compiled: `native/lwjgl2/build.sh` makes this from what's
-/// beside it.
+/// Our classes, compiled: `frogspawn-tasks` makes this from what's beside
+/// it.
 const OURS: &[u8] = include_bytes!("../../../native/lwjgl2/lwjgl2.jar");
 
 /// Mojang's logging settings are for the Log4j these came with, which had

@@ -760,20 +760,6 @@ fn a_game_that_shows_nothing_is_looked_into(cx: &mut TestAppContext) {
     assert!(!asked.any(|ask| matches!(ask, Ask::Crash(..))));
 }
 
-#[test]
-fn nothing_is_drawn_by_hand() {
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/scripts/check-nothing-custom.sh"
-    );
-    let said = std::process::Command::new(script).output().unwrap();
-    assert!(
-        said.status.success(),
-        "{}",
-        String::from_utf8_lossy(&said.stdout)
-    );
-}
-
 #[skaera::test]
 fn the_tabs_show_their_pages(cx: &mut TestAppContext) {
     let mut tried = open(cx);

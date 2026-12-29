@@ -1,5 +1,5 @@
 # Frogspawn as a Flatpak, the only way it's packaged: each game's own sandbox
-# comes from it. scripts/install-flatpak.sh builds and installs it.
+# comes from it. The README says how to build and install it.
 # cargo-sources.json comes from Cargo.lock: run
 # `cargo run -p frogspawn-tasks sources` whenever the lock changes.
 id: io.github.Mars7x.Frogspawn

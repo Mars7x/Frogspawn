@@ -7,7 +7,7 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{DateTime, ZipWriter};
 
-pub fn pack(folder: &Path, jar: &Path) -> Result<String, Box<dyn Error>> {
+pub fn pack(folder: &Path, jar: &Path) -> Result<(), Box<dyn Error>> {
     let mut names = Vec::new();
     list(folder, "", &mut names)?;
     names.sort();
@@ -18,11 +18,11 @@ pub fn pack(folder: &Path, jar: &Path) -> Result<String, Box<dyn Error>> {
         out.write_all(&fs::read(folder.join(name))?)?;
     }
     out.finish()?;
-    Ok(format!("{} files", names.len()))
+    Ok(())
 }
 
-/// Every file in a folder and those inside it, as they're named in the jar.
-fn list(folder: &Path, inside: &str, names: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
+/// Every file in a folder and those inside it, by its name from there.
+pub fn list(folder: &Path, inside: &str, names: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
     for entry in fs::read_dir(folder.join(inside))? {
         let entry = entry?;
         let name = entry

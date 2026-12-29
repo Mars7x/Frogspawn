@@ -53,8 +53,8 @@ pub struct Hidden {
     pub mark: &'static str,
 }
 
-/// Reads the words for Java 8: `native/start/build.sh` makes this from what's
-/// beside it.
+/// Reads the words for Java 8: `frogspawn-tasks` makes this from what's beside
+/// it.
 const START: &[u8] = include_bytes!("../../../native/start/start.jar");
 
 /// Puts it where the game can read it. Its name changes with what's in it.

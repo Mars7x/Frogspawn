@@ -7,6 +7,8 @@
 //! (`play`) and the pictures of blocks (`blocks`).
 
 mod blocks;
+#[cfg(test)]
+mod by_hand;
 mod doll;
 mod enlarged;
 mod finds;

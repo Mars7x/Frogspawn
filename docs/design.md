@@ -11,12 +11,12 @@
 | `crates/frogspawn-sound` | Plays, records and looks for the games, with PipeWire |
 | `crates/frogspawn-alsa`, `crates/frogspawn-camera` | A game's sound device and camera, which go to Frogspawn |
 | `crates/frogspawn-line` | What both ends of that know |
-| `crates/frogspawn-tasks` | For working on Frogspawn: packs the Java classes, and lists the Flatpak's sources |
+| `crates/frogspawn-tasks` | For working on Frogspawn: compiles the Java classes, lists the Flatpak's sources |
 | `src` | The window |
 
 The window follows [Skaera's design guidelines](https://github.com/Mars7x/Skaera/blob/main/docs/hig.md).
 Only the pictures of blocks and the game's own picture are drawn by hand.
-`scripts/check-nothing-custom.sh` checks that, with the tests.
+A test checks that: `src/by_hand.rs`.
 
 ## Files
 
@@ -140,7 +140,8 @@ of Java's says, and only once a page that's long gone has answered: it's told th
 levels there, and has one place for its own, `level.mine` (`frogspawn.fixed`).
 
 The Java classes are kept compiled, in `lwjgl2.jar`, so that building Frogspawn takes
-no Java. After changing one, run `native/lwjgl2/build.sh`.
+no Java. After changing one, run `cargo run -p frogspawn-tasks java JDK LWJGL`, with the
+folder of a JDK 8 and `lwjgl-2.9.4-nightly-20150209.jar`.
 
 The words a game is started with have the player's pass, and everyone who uses the
 computer can see them. So they're in a file only the player can open. Java 9 and later
