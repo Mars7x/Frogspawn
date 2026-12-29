@@ -1,6 +1,7 @@
 //! Settings for the whole launcher: a dialog of pages.
 
 use super::home::small_picture;
+use super::worlds::size_words;
 use super::{Launcher, Open};
 use crate::settings::Settings;
 use crate::work::Ask;
@@ -28,14 +29,6 @@ const LIMITS: [(Option<u32>, &str); 3] = [(None, "None"), (Some(5), "5 MB/s"), (
 pub(super) fn limit(settings: &Settings) {
     let bytes = settings.limit.map(|mb| u64::from(mb) * 1_000_000);
     frogspawn_core::fetch::limit(bytes);
-}
-
-/// "640 MB", "2.4 GB".
-fn sized(bytes: u64) -> String {
-    match bytes / 1_000_000 {
-        mb @ 0..=999 => format!("{mb} MB"),
-        _ => format!("{:.1} GB", bytes as f64 / 1e9),
-    }
 }
 
 impl Launcher {
@@ -205,14 +198,14 @@ impl Launcher {
         };
         let row = |title: &'static str, bytes: u64| {
             ActionRow::new(title)
-                .value(sized(bytes))
+                .value(size_words(bytes))
                 .build(style)
                 .into_any_element()
         };
         let nothing = found.unused < 1_000_000;
         let unused = ActionRow::new("No longer used").value(match nothing {
             true => "Nothing to clear".to_owned(),
-            false => sized(found.unused),
+            false => size_words(found.unused),
         });
         let clear = Button::new("clear")
             .size(ButtonSize::Small)
@@ -240,7 +233,7 @@ impl Launcher {
                 .size(px(28.))
                 .child(small_picture(&one.block, space::S));
             let row = ActionRow::new(one.name.clone()).prefix(block);
-            Some(row.value(sized(*size)).build(style).into_any_element())
+            Some(row.value(size_words(*size)).build(style).into_any_element())
         });
         let each: Vec<AnyElement> = each.collect();
         let mut page = vec![whole.build(style).into_any_element()];
@@ -256,7 +249,10 @@ impl Launcher {
 mod tests {
     #[test]
     fn sizes_in_words() {
-        assert_eq!(super::sized(640_000_000), "640 MB");
-        assert_eq!(super::sized(2_400_000_000), "2.4 GB");
+        assert_eq!(super::size_words(640_000_000), "640\u{a0}MB");
+        assert_eq!(super::size_words(2_400_000_000), "2.4\u{a0}GB");
+        assert_eq!(super::size_words(999_700_000), "1.0\u{a0}GB");
+        assert_eq!(super::size_words(17_000), "17\u{a0}KB");
+        assert_eq!(super::size_words(0), "0\u{a0}MB");
     }
 }

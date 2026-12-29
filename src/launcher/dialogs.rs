@@ -112,6 +112,7 @@ impl Launcher {
                     );
                 Dialog::new("add-installation")
                     .title("New installation")
+                    .close_button(true)
                     .focus_ring(&self.ring)
                     .phase(phase)
                     .on_close(close)
@@ -356,17 +357,20 @@ impl Launcher {
             ),
             Open::Screenshot(path) => self.screenshot_dialog(&path, phase, style, window, cx),
             Open::Shortcuts => ShortcutsDialog::new("shortcuts")
-                .sections([ShortcutsSection::new("Launcher")
-                    .item(ShortcutsItem::new("Play", "ctrl-1"))
-                    .item(ShortcutsItem::new("Screenshots", "ctrl-2"))
-                    .item(ShortcutsItem::new("Skins", "ctrl-3"))
-                    .item(ShortcutsItem::new("New installation", "ctrl-n"))
-                    .item(ShortcutsItem::new("Settings", "ctrl-,"))
-                    .item(ShortcutsItem::new("Back", "alt-left").or("escape"))
-                    .item(ShortcutsItem::new("Full screen", "f11"))
-                    .item(ShortcutsItem::new("Keyboard shortcuts", "ctrl-?"))
-                    .item(ShortcutsItem::new("Close window", "ctrl-w"))
-                    .item(ShortcutsItem::new("Quit", "ctrl-q"))])
+                .sections([
+                    ShortcutsSection::new("Launcher")
+                        .item(ShortcutsItem::new("Play", "ctrl-1"))
+                        .item(ShortcutsItem::new("Screenshots", "ctrl-2"))
+                        .item(ShortcutsItem::new("Skins", "ctrl-3"))
+                        .item(ShortcutsItem::new("New installation", "ctrl-n"))
+                        .item(ShortcutsItem::new("Settings", "ctrl-,"))
+                        .item(ShortcutsItem::new("Keyboard shortcuts", "ctrl-?")),
+                    ShortcutsSection::new("Window")
+                        .item(ShortcutsItem::new("Back", "alt-left").or("escape"))
+                        .item(ShortcutsItem::new("Full screen", "f11"))
+                        .item(ShortcutsItem::new("Close window", "ctrl-w"))
+                        .item(ShortcutsItem::new("Quit", "ctrl-q")),
+                ])
                 .focus_ring(&self.ring)
                 .phase(phase)
                 .on_close(close)
@@ -384,6 +388,7 @@ impl Launcher {
                     window,
                     cx,
                 ))
+                .report_problems_at("https://github.com/Mars7x/Frogspawn/issues")
                 .credits([
                     CreditGroup::new(
                         "Interface and graphics",

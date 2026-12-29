@@ -206,6 +206,7 @@ impl Launcher {
         let lines: Vec<_> = lines.collect();
         Dialog::new("report")
             .title("Details")
+            .close_button(true)
             .w(px(640.))
             .focus_ring(&self.ring)
             .phase(phase)

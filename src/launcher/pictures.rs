@@ -277,6 +277,7 @@ impl Launcher {
             .header_start(step(-1, "shot-before", "go-previous", "Previous"))
             .header_start(step(1, "shot-after", "go-next", "Next"))
             .header_end(copy)
+            .close_button(true)
             .content_width(wide)
             .focus_ring(&self.ring)
             .phase(phase)

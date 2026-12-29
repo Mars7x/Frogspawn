@@ -241,6 +241,7 @@ impl Launcher {
     ) -> Dialog {
         Dialog::new(id)
             .title(title)
+            .close_button(true)
             .focus_ring(&self.ring)
             .phase(phase)
             .on_close(Self::act(cx, |launcher, _, _| launcher.close_dialog()))

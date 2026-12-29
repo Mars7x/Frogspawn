@@ -736,12 +736,14 @@ pub(super) fn capital(words: &str) -> String {
         .unwrap_or_default()
 }
 
-/// "24 MB", "1.3 GB".
+/// "24 MB", "1.3 GB", never with the number on one line and the rest on the
+/// next.
 pub(super) fn size_words(bytes: u64) -> String {
     let megabytes = bytes as f64 / 1e6;
     match megabytes {
-        1000.0.. => format!("{:.1} GB", megabytes / 1000.),
-        1.0.. => format!("{megabytes:.0} MB"),
-        _ => format!("{:.0} KB", (bytes as f64 / 1e3).max(1.)),
+        999.5.. => format!("{:.1}\u{a0}GB", megabytes / 1000.),
+        1.0.. => format!("{megabytes:.0}\u{a0}MB"),
+        0.0 => "0\u{a0}MB".to_owned(),
+        _ => format!("{:.0}\u{a0}KB", (bytes as f64 / 1e3).max(1.)),
     }
 }

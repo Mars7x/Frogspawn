@@ -313,10 +313,16 @@ fn run_alone(
                     then.extend(last.map(|backup| (world.folder, backup)));
                 }
             }
-            back_up(&one, "Before going back", usize::MAX)?;
+            // Those that go back as well are backed up as they do.
+            for world in worlds::list(store, &one) {
+                if !world.fresh && then.iter().all(|(gone, _)| *gone != world.folder) {
+                    progress.check()?;
+                    let why = "Before going back";
+                    worlds::back_up(store, &one, &world.folder, why, usize::MAX)?;
+                }
+            }
             mods::go_back(store, &mut one)?;
-            // A world the newer version has been in may not open in the
-            // older: it goes back as well. How it is now was backed up above.
+            // A world the newer version has been in may not open in the older.
             for (world, backup) in &then {
                 worlds::go_back(store, &one, world, backup, keep)?;
             }

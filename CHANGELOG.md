@@ -2,7 +2,7 @@
 
 What changed in Frogspawn, newest first.
 
-## Unreleased
+## 2026.12.29
 
 The first release. It plays any version of Minecraft back to the first of 2009, with or
 without mods, and each game sees only its own files.

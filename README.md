@@ -12,12 +12,9 @@ The game plays inside Frogspawn's window, and each one runs in a sandbox of its
 own.
 
 Frogspawn is written in Rust with the [Skaera](https://github.com/Mars7x/Skaera)
-toolkit, and runs on Linux with Wayland. It's still being made, and isn't
-released yet.
+toolkit, and runs on Linux with Wayland.
 
-You need to sign in with a Microsoft account that owns Minecraft: Java Edition to
-play. Mojang hasn't approved Frogspawn for signing in yet, so until then no game
-opens.
+To play, sign in with a Microsoft account that owns Minecraft: Java Edition.
 
 ## Features
 
@@ -33,9 +30,19 @@ You need:
 
 - a Wayland desktop
 - a graphics card with a Vulkan driver
-- `git` and `flatpak`
+- `flatpak`
 
-Then run:
+Then download the file for your computer from the
+[latest release](https://github.com/Mars7x/Frogspawn/releases/latest) and open it:
+
+- `frogspawn-x86_64.flatpak` for most PCs (Intel and AMD)
+- `frogspawn-aarch64.flatpak` for 64-bit ARM computers
+
+To update, do the same with the new release.
+
+### Build it yourself
+
+You also need `git`. Run:
 
 ```sh
 git clone https://github.com/Mars7x/Frogspawn

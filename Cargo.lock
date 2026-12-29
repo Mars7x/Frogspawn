@@ -898,7 +898,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "frogspawn"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "async-channel",
  "frogspawn-box",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "frogspawn-alsa"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "frogspawn-line",
  "libc",
@@ -926,14 +926,14 @@ dependencies = [
 
 [[package]]
 name = "frogspawn-box"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "frogspawn-camera"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "frogspawn-line",
  "frogspawn-sound",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "frogspawn-core"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -960,28 +960,28 @@ dependencies = [
 
 [[package]]
 name = "frogspawn-glfw"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "frogspawn-line"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "frogspawn-lwjgl"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "frogspawn-sound"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "frogspawn-line",
  "libc",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "frogspawn-stage"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "async-channel",
  "log",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "frogspawn-tasks"
-version = "0.1.0"
+version = "2026.12.29"
 dependencies = [
  "serde",
  "serde_json",
