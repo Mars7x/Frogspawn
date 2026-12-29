@@ -110,6 +110,13 @@ struct Listed {
     env: HashMap<String, String>,
 }
 
+impl Listed {
+    /// Whether it's for playing with, and not for a server alone.
+    fn wanted(&self) -> bool {
+        self.env.get("client").is_none_or(|it| it != "unsupported")
+    }
+}
+
 /// A pack that's been read, its own file still beside it.
 pub struct Pack {
     index: Index,
@@ -162,10 +169,20 @@ pub fn read(
         url: from.url.clone(),
         path: path.to_path_buf(),
         check: Check::Sha512(from.hashes.sha512.clone()),
-        size: Some(from.size),
+        // Not counted: what else there is to download is only known from it,
+        // and the bar would go back.
+        size: None,
     };
     fetcher.all(&[file], progress)?;
     read_from(Kept::Fetched(path))
+}
+
+impl Pack {
+    /// How much there is to download for it, in bytes, besides the game.
+    pub fn size(&self) -> u64 {
+        let wanted = self.index.files.iter().filter(|listed| listed.wanted());
+        wanted.map(|listed| listed.file_size).sum()
+    }
 }
 
 /// Reads one that's a file already.
@@ -238,11 +255,7 @@ pub fn install(
     let (mut new, mut others) = (Vec::new(), Vec::new());
     let mut files = BTreeMap::new();
     for listed in &pack.index.files {
-        if listed
-            .env
-            .get("client")
-            .is_some_and(|it| it == "unsupported")
-        {
+        if !listed.wanted() {
             continue;
         }
         let path = whole(&listed.path)?;

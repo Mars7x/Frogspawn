@@ -204,6 +204,7 @@ fn run_alone(
                 new: wanted.new,
                 files: Vec::new(),
             };
+            progress.expect(next.size());
             ready(&next.version, next.loader.as_ref())?;
             mods::apply(&fetcher, store, &mut one, next, None, progress)?;
         }
@@ -220,6 +221,7 @@ fn run_alone(
                 _ => format!("{count} mods updated"),
             };
             let next = replaced(&one, all.clone(), all, updates.ready);
+            progress.expect(next.size());
             ready(&next.version, next.loader.as_ref())?;
             mods::apply(&fetcher, store, &mut one, next, Some(&why), progress)?;
         }
@@ -232,6 +234,7 @@ fn run_alone(
                 return Ok(Outcome::Done(one));
             }
             let pack = packs::read(&fetcher, store, &release, progress)?;
+            progress.expect(pack.size());
             ready(&pack.version, pack.loader.as_ref())?;
             back_up(&one, "Before updating the pack", keep)?;
             let why = format!("{} updated to {}", from.name, release.version_number);
@@ -245,6 +248,7 @@ fn run_alone(
         }
         Task::Friend(file) => {
             let pack = packs::read_file(&file)?;
+            progress.expect(pack.size());
             ready(&pack.version, pack.loader.as_ref())?;
             back_up(&one, "Before updating", keep)?;
             let why = format!("{} updated", one.name);
@@ -296,6 +300,7 @@ fn run_alone(
                 loader,
                 ..replaced(&one, all, stay, new)
             };
+            progress.expect(next.size());
             ready(&next.version, next.loader.as_ref())?;
             mods::apply(&fetcher, store, &mut one, next, Some(&why), progress)?;
         }

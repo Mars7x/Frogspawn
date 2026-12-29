@@ -70,16 +70,24 @@ fn fetch_client(fetcher: &Fetcher, store: &Store) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Makes the version called `id` ready. Quick, and without the internet, when
-/// it's all here already.
-pub fn prepare(
+/// What a version is made of, and what of that to download.
+struct Parts {
+    version: Version,
+    profile: Option<Profile>,
+    plan: Plan,
+    assets: AssetIndex,
+    files: Vec<File>,
+    /// The Java it runs on, where that's not here.
+    java: Option<File>,
+}
+
+fn parts(
     fetcher: &Fetcher,
     store: &Store,
     id: &str,
     loader: Option<&Loader>,
     progress: &Progress,
-    run: Run,
-) -> Result<Ready> {
+) -> Result<Parts> {
     let arch = Arch::here();
     let version = describe(fetcher, store, id)?;
     let profile = loader
@@ -95,11 +103,52 @@ pub fn prepare(
     let mut files = assets.files(store)?;
     files.extend(plan.files.iter().cloned());
 
+    let java = java::wanted(fetcher, store, version.java(), arch)?;
+    Ok(Parts {
+        version,
+        profile,
+        plan,
+        assets,
+        files,
+        java,
+    })
+}
+
+/// How much there is still to download to make a version ready, in bytes.
+pub fn left(
+    fetcher: &Fetcher,
+    store: &Store,
+    id: &str,
+    loader: Option<&Loader>,
+    progress: &Progress,
+) -> Result<u64> {
+    let parts = parts(fetcher, store, id, loader, progress)?;
+    let files = parts.files.iter().filter(|file| !file.is_here());
+    let sizes = files.chain(&parts.java).filter_map(|file| file.size);
+    Ok(sizes.sum())
+}
+
+/// Makes the version called `id` ready. Quick, and without the internet, when
+/// it's all here already.
+pub fn prepare(
+    fetcher: &Fetcher,
+    store: &Store,
+    id: &str,
+    loader: Option<&Loader>,
+    progress: &Progress,
+    run: Run,
+) -> Result<Ready> {
+    let Parts {
+        version,
+        profile,
+        plan,
+        assets,
+        files,
+        java,
+    } = parts(fetcher, store, id, loader, progress)?;
     let major = version.java();
-    let archive = java::wanted(fetcher, store, major, arch)?;
-    // Counted before it starts, so the bar doesn't go back.
     std::thread::scope(|scope| {
-        let archive = archive.as_ref();
+        let archive = java.as_ref();
         let java = archive.map(|archive| {
             scope.spawn(move || java::install(fetcher, store, major, archive, progress))
         });
@@ -115,7 +164,7 @@ pub fn prepare(
 
     old::prepare(store, &plan)?;
     if assets.by_name && !assets.map_to_resources {
-        let to = old::named_assets(store, &assets, &index.id, Path::new(""));
+        let to = old::named_assets(store, &assets, &version.asset_index.id, Path::new(""));
         old::name_assets(store, &assets, &to)?;
     }
     if let Some(loader) = loader {

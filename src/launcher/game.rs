@@ -206,7 +206,7 @@ impl Game {
         match self.since {
             _ if self.then != Then::Nothing && self.shown => "Closing",
             None if before.is_some() => before.unwrap_or_default(),
-            None if self.progress.total.load(Ordering::Relaxed) > 0 => "Getting it ready",
+            None if self.progress.total() > 0 => "Getting it ready",
             None => "Checking your files",
             Some(since) if since.elapsed() < Duration::from_secs(5) => "Starting Minecraft",
             Some(_) => "Nearly there",

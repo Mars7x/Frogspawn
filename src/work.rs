@@ -20,7 +20,7 @@ use frogspawn_core::modrinth::{self, Search};
 use frogspawn_core::mods::Added;
 use frogspawn_core::numbers;
 use frogspawn_core::packs::{self, Coming, Source};
-use frogspawn_core::prepare::{manifest, prepare};
+use frogspawn_core::prepare::{left, manifest, prepare};
 use frogspawn_core::signin::{self, Door, Member, Refused};
 use frogspawn_core::skins::{self, Kind};
 use frogspawn_core::storage::{self, Storage};
@@ -753,6 +753,15 @@ fn pack(
     };
     let id = one.id.clone();
     *of = Some(id.clone());
+    // The game comes after the pack's own.
+    let game = left(
+        &fetcher,
+        store,
+        &pack.version,
+        pack.loader.as_ref(),
+        progress,
+    )?;
+    progress.expect(pack.size() + game);
     holds::alone(&[&id], || {
         // It may have been deleted meanwhile.
         progress.check()?;

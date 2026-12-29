@@ -54,13 +54,35 @@ impl File {
 #[derive(Debug, Default)]
 pub struct Progress {
     pub done: AtomicU64,
-    pub total: AtomicU64,
+    /// Of what's begun.
+    total: AtomicU64,
+    /// What's known to come after that.
+    coming: AtomicU64,
     pub stop: AtomicBool,
 }
 
 impl Progress {
+    /// All there is to download, in bytes, as far as that's known.
+    pub fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed) + self.coming.load(Ordering::Relaxed)
+    }
+
+    /// So many bytes will be downloaded later. Said before the first of it
+    /// begins, so that the bar doesn't go back.
+    pub fn expect(&self, bytes: u64) {
+        self.coming.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// So many bytes are begun, of those that were to come if any were.
+    pub(crate) fn begin(&self, bytes: u64) {
+        let less = |coming: u64| coming.saturating_sub(bytes);
+        self.coming
+            .update(Ordering::Relaxed, Ordering::Relaxed, less);
+        self.total.fetch_add(bytes, Ordering::Relaxed);
+    }
+
     pub fn fraction(&self) -> f32 {
-        let total = self.total.load(Ordering::Relaxed).max(1);
+        let total = self.total().max(1);
         (self.done.load(Ordering::Relaxed) as f64 / total as f64).min(1.) as f32
     }
 
@@ -203,8 +225,7 @@ impl Fetcher {
     /// Downloads those of `files` that aren't here, several at once.
     pub fn all(&self, files: &[File], progress: &Progress) -> Result<()> {
         let missing: Vec<&File> = files.iter().filter(|file| !file.is_here()).collect();
-        let bytes = missing.iter().filter_map(|file| file.size).sum();
-        progress.total.fetch_add(bytes, Ordering::Relaxed);
+        progress.begin(missing.iter().filter_map(|file| file.size).sum());
         let queue = Mutex::new(missing.into_iter());
         let failed: Mutex<Option<Error>> = Mutex::new(None);
         let next = || queue.lock().ok().and_then(|mut queue| queue.next());
@@ -476,6 +497,21 @@ pub mod tests {
         assert!(files.iter().all(File::is_here));
         assert_eq!(progress.fraction(), 1.);
         assert_eq!(std::fs::read(folder.path().join("x/a")).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn what_comes_later_is_counted_from_the_start() {
+        let progress = Progress::default();
+        progress.expect(80);
+        progress.begin(20);
+        progress.done.fetch_add(20, Ordering::Relaxed);
+        // It was among what was to come, and so is the rest.
+        assert_eq!((progress.total(), progress.fraction()), (80, 0.25));
+        progress.begin(60);
+        assert_eq!((progress.total(), progress.fraction()), (80, 0.25));
+        // More than was known of is added.
+        progress.begin(20);
+        assert_eq!(progress.total(), 100);
     }
 
     #[test]

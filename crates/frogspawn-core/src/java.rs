@@ -6,7 +6,6 @@ use crate::store::{Store, is_old};
 use crate::{Arch, Error, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
 
@@ -91,9 +90,7 @@ pub fn install(
     if program(store, major).exists() {
         return Ok(());
     }
-    progress
-        .total
-        .fetch_add(archive.size.unwrap_or(0), Ordering::Relaxed);
+    progress.begin(archive.size.unwrap_or(0));
     fetch(fetcher, archive, &store.java(major), progress)
 }
 

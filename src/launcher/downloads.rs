@@ -34,7 +34,7 @@ struct Download {
 /// "12 of 340 MB", once that's known.
 fn so_far(progress: &Progress) -> String {
     let mb = |bytes: u64| bytes / 1_000_000;
-    let total = progress.total.load(Ordering::Relaxed);
+    let total = progress.total();
     let done = progress.done.load(Ordering::Relaxed).min(total);
     match mb(total) {
         0 => String::new(),
@@ -43,7 +43,7 @@ fn so_far(progress: &Progress) -> String {
 }
 
 fn running(progress: &Progress) -> (ProgressState, String) {
-    let state = match progress.total.load(Ordering::Relaxed) {
+    let state = match progress.total() {
         0 => ProgressState::Indeterminate,
         _ => ProgressState::Running(progress.fraction()),
     };

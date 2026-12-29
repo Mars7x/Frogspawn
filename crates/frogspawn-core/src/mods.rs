@@ -939,6 +939,14 @@ pub struct Next {
     pub files: Vec<(String, PathBuf)>,
 }
 
+impl Next {
+    /// How much there is to download for it, in bytes, besides the game.
+    pub fn size(&self) -> u64 {
+        let missing = self.new.iter().filter(|new| new.here.is_none());
+        missing.map(|new| new.added.size).sum()
+    }
+}
+
 /// Makes `one` what `next` says. Everything is downloaded and checked before
 /// anything is changed. With `why`, there's a way back.
 pub fn apply(
