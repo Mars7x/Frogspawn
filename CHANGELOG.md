@@ -54,3 +54,8 @@ without mods, and each game sees only its own files.
   only when you paste it.
 - The mouse is held while you look around, and the screen stays on while you play.
 - Settings: full screen, backups, a speed limit, and what takes up space.
+
+### Fixed
+
+- Only a version number goes with your keys from one installation to another.
+- A game no longer gets the address of your desktop’s session bus.

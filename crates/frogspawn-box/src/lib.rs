@@ -6,8 +6,7 @@
 
 use std::ffi::OsStr;
 
-const WHOLE: [&str; 24] = [
-    "DBUS_SESSION_BUS_ADDRESS",
+const WHOLE: [&str; 23] = [
     "DRI_PRIME",
     "FLATPAK_ID",
     "HOME",
@@ -67,7 +66,14 @@ mod tests {
         for name in ["HOME", "LC_TIME", "MESA_LOADER_DRIVER_OVERRIDE", "LANG"] {
             assert!(may_see(name.as_ref()), "{name}");
         }
-        for name in ["SSH_AUTH_SOCK", "MY_API_KEY", "HOMES", "XAUTHORITY", ""] {
+        for name in [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "SSH_AUTH_SOCK",
+            "MY_API_KEY",
+            "HOMES",
+            "XAUTHORITY",
+            "",
+        ] {
             assert!(!may_see(name.as_ref()), "{name}");
         }
     }

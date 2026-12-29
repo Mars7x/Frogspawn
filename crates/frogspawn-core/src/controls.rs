@@ -159,8 +159,11 @@ pub fn keep(store: &Store, one: &Installation) -> Result<()> {
     // The number of the version that wrote names last. Without it, a game takes
     // the file for a far older one's.
     let version = |text: &str| {
-        let line = text.lines().find(|line| line.starts_with("version:"));
-        line.map(str::to_owned)
+        let number = text
+            .lines()
+            .find_map(|line| line.strip_prefix("version:"))?;
+        // Any other words would go into other installations' settings.
+        Some(format!("version:{}", number.trim().parse::<u32>().ok()?))
     };
     if text.lines().any(|line| line.contains(":key.")) {
         let others = kept.lines().filter(|line| !line.starts_with("version:"));
@@ -270,7 +273,8 @@ mod tests {
         let store = Store::new(folder.path());
         let one = installation::create(&store, "One", "hill", "1.21").unwrap();
         let options = one.game_folder(&store).join("options.txt");
-        let bad = "key_key.jump:key.keyboard.j\nmouseSensitivity:0.7\rlastServer:bad\n";
+        let bad = "version:3955\rlastServer:bad\nkey_key.jump:key.keyboard.j\n\
+            mouseSensitivity:0.7\rlastServer:bad\n";
         write(&options, bad.as_bytes()).unwrap();
         keep(&store, &one).unwrap();
         let kept = std::fs::read_to_string(store.controls()).unwrap();
