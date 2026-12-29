@@ -544,7 +544,10 @@ impl Launcher {
 
     /// A page's header, whose Close asks first with a game open.
     pub(super) fn header(&self, id: &'static str, cx: &Context<Self>) -> HeaderBar {
-        HeaderBar::new(id).on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
+        HeaderBar::new(id)
+            // In a narrow window its title goes right up to what's beside it.
+            .gap(px(space::M))
+            .on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
     }
 
     fn main_menu(
