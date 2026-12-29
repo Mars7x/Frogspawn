@@ -57,6 +57,9 @@ without mods, and each game sees only its own files.
 
 ### Fixed
 
+- On a touchscreen the scrollbar widens as soon as you touch it. You can drag it
+  straight away, with one pulse when you take hold.
+
 - A page scrolls as soon as you switch tabs, even while it’s sliding into place.
 - Only a version number goes with your keys from one installation to another.
 - A game no longer gets the address of your desktop’s session bus.
