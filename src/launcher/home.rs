@@ -21,6 +21,7 @@ use skaera::widgets::{
 use skaera::{
     AnyElement, Context, Corner, Div, ElementId, FontWeight, Img, Role, SharedString, Stateful,
     Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
+    transparent_black,
 };
 
 pub(super) const WIDEST: f32 = 1040.;
@@ -421,7 +422,7 @@ impl Launcher {
             spot.picture(true, 112., CORNERS)
         };
         let name = format!("{land}-{}-{}", one.id, spot.key());
-        let shown = Self::land(name, drawn, art, phone, style, window, cx);
+        let shown = Self::land(name, drawn, art, phone, window, cx);
         let page = spot.page(one);
         let place = match opens {
             true => self
@@ -450,17 +451,21 @@ impl Launcher {
         drawn: Option<Drawn>,
         art: impl Fn(Option<Drawn>) -> Div,
         phone: bool,
-        style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let tall = Self::picture_tall(window, phone);
         let shown = |drawn| div().relative().w_full().h(px(tall)).child(art(drawn));
         let swap = Swap::new(SharedString::from(id), drawn.clone(), window, cx);
-        let old = swap.was().map(|was| shown(was).into_any_element());
-        swap.draw(shown(drawn), old, style.inset)
-            .absolute()
-            .inset_0()
+        // The last stays whole under it: it fills its place, and would darken if
+        // it faded too.
+        let under = swap.was().map(|was| shown(was).absolute().inset_0());
+        let fades = under.is_some().then(|| div().into_any_element());
+        div().absolute().inset_0().children(under).child(swap.draw(
+            shown(drawn),
+            fades,
+            transparent_black(),
+        ))
     }
 
     fn spot_card(
