@@ -392,7 +392,7 @@ impl Launcher {
                 .credits([
                     CreditGroup::new(
                         "Interface and graphics",
-                        ["Skaera, started from Zed's GPUI"],
+                        ["Skaera, started from Zed’s GPUI"],
                     ),
                     CreditGroup::new("Java", ["Eclipse Temurin"]),
                     CreditGroup::new("The game’s display", ["Smithay’s wayland-rs"]),

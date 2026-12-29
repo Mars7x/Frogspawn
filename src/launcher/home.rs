@@ -11,12 +11,12 @@ use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use skaera::widgets::motion::{self, Places, Swap};
-use skaera::widgets::navigation::PictureSpot;
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
+use skaera::widgets::navigation::{PictureSpot, floating_palette};
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, PictureCard,
-    ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
+    Button, ButtonPill, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage,
+    PictureCard, ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
     AnyElement, Context, Corner, Div, ElementId, FontWeight, Img, Role, SharedString, Stateful,
@@ -322,7 +322,9 @@ impl Launcher {
         let grid = || div().flex().flex_wrap().gap(px(GAP));
         // Tab goes from one part to the next.
         let top = top.id("latest").focus_section();
-        let mut inside = div().flex().flex_col().child(top);
+        // Each part comes in after the last as the tab's gone to.
+        let part = || div().flex().flex_col();
+        let mut inside = part().child(motion::in_turn(top));
         let mut buttons: Vec<Stateful<Div>> = news.collect();
         if !spots.is_empty() {
             let title = Some(bold_title("spots", called));
@@ -331,7 +333,7 @@ impl Launcher {
                 let id = format!("{}-{}", one.id, spot.key());
                 places.holds(ElementId::Name(id.into()), shown)
             });
-            inside = inside
+            let worlds = part()
                 .child(
                     places.holds(
                         "worlds-title",
@@ -341,6 +343,7 @@ impl Launcher {
                     ),
                 )
                 .child(grid().children(cards).id("worlds").focus_section());
+            inside = inside.child(motion::in_turn(worlds));
         }
         buttons.push(add);
         let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
@@ -351,7 +354,7 @@ impl Launcher {
                 self.banner(one, long, style, cx),
             )
         });
-        inside
+        let installations = part()
             .child(
                 places.holds(
                     "installations-title",
@@ -365,7 +368,9 @@ impl Launcher {
                     .children(cards)
                     .id("installations-all")
                     .focus_section(),
-            )
+            );
+        inside
+            .child(motion::in_turn(installations))
             .into_any_element()
     }
 
@@ -498,7 +503,10 @@ impl Launcher {
 
     /// What a tab shows, coming in when the tab's gone to. The header stays.
     pub(super) fn comes(&self, inside: impl IntoElement, style: &Style) -> AnyElement {
-        motion::crossfade("tab-comes", self.tab, style.main, inside).into_any_element()
+        let at = TABS.iter().position(|tab| *tab == self.tab).unwrap_or(0);
+        motion::crossfade("tab-comes", self.tab, style.main, inside)
+            .along(at, skaera::Axis::Horizontal)
+            .into_any_element()
     }
 
     /// One of the tabs' pages: who plays at the start of its header, the tabs
@@ -549,10 +557,26 @@ impl Launcher {
                 .build_with(style, ring);
             header = header.title(tabs);
         }
-        if let Some(downloads) = self.downloads_button(style, window, cx) {
-            header = header.end(downloads);
-        }
-        page.header(header.end(self.main_menu(style, window, cx)))
+        // On a phone those side by side share a pill, and one alone is round.
+        let shared = match self.phone {
+            true => floating_palette(style),
+            false => style.clone(),
+        };
+        let header = match self.downloads_button(&shared, window, cx) {
+            Some(downloads) if self.phone => {
+                let menu = self.main_menu(cx).in_pill();
+                let menu = menu.build(&shared, window, cx);
+                let pill = ButtonPill::new("header-pill").button(downloads);
+                header.end(pill.button(menu).build(style))
+            }
+            downloads => {
+                let menu = self.main_menu(cx);
+                let menu = if self.phone { menu.floating() } else { menu };
+                let header = header.when_some(downloads, HeaderBar::end);
+                header.end(menu.build(style, window, cx))
+            }
+        };
+        page.header(header)
     }
 
     /// A page's header, whose Close asks first with a game open.
@@ -563,12 +587,7 @@ impl Launcher {
             .on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
     }
 
-    fn main_menu(
-        &self,
-        style: &Style,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn main_menu(&self, cx: &mut Context<Self>) -> MenuButton {
         let shortcuts = MenuItem::new("menu-shortcuts", "Keyboard shortcuts")
             .shortcut("ctrl-?")
             .on_activate(Self::act(cx, |launcher, window, cx| {
@@ -586,7 +605,6 @@ impl Launcher {
             .label("Menu")
             .menu(Menu::new().item(shortcuts).item(about).item(settings))
             .focus_ring(&self.ring)
-            .build(style, window, cx)
     }
 
     /// Its version, what runs its mods and when it was played. How many mods

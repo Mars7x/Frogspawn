@@ -8,13 +8,13 @@ The first release. It plays any version of Minecraft back to the first of 2009, 
 without mods, and each game sees only its own files.
 
 - Make installations of any version of Minecraft, and play them, back to the first of 2009.
-- What you played last leads the page, with a world's numbers beside it: how long you've
-  played, how far you've gone, how a hardcore life ended.
+- What you played last leads the page, with a world’s numbers beside it: how long you’ve
+  played, how far you’ve gone, how a hardcore life ended.
 - Go straight into a world or a server, from Minecraft 1.20 on.
 - The game opens inside the window. Move to the top edge to save and go back to the
   launcher.
 - F11 fills the screen in every version.
-- Show an installation as any of Minecraft's own blocks.
+- Show an installation as any of Minecraft’s own blocks.
 - Keys set in one installation are set in the others too, old and new.
 - Sign in with Microsoft, in your browser. Only an account that owns Minecraft: Java
   Edition can play.
@@ -24,8 +24,8 @@ without mods, and each game sees only its own files.
 - Mods, modpacks, shaders and texture packs from Modrinth, with Fabric, Quilt and
   NeoForge.
 - Resource packs and shaders have a tab of their own: drag the packs into order, and choose
-  the shader that's used.
-- Mods that won't work are named before you play, and can be turned off there.
+  the shader that’s used.
+- Mods that won’t work are named before you play, and can be turned off there.
 - Updates are finished versions. A beta is offered only for a mod that has nothing else, or
   that you have a beta of.
 - Tell me when everything works: an installation waits for all its mods to be ready for a
@@ -40,7 +40,7 @@ without mods, and each game sees only its own files.
 - Snapshots, behind a switch among the versions.
 - Worlds are backed up after you play and before a change that could harm them. Move one to
   another installation, or save it as a file.
-- Copying, moving and backing up a large world say they're under way, and closing the window
+- Copying, moving and backing up a large world say they’re under way, and closing the window
   waits for them.
 - When Minecraft stops by itself, Frogspawn says what most likely caused it and offers to
   turn that mod off, go back, or give it more memory.
@@ -48,7 +48,7 @@ without mods, and each game sees only its own files.
 - Each game runs in a sandbox of its own, and sees only its own files.
 - Libraries with a known hole that could let someone take over the game are replaced as a
   version is downloaded.
-- Sound goes through PipeWire. A game can't use the microphone or the camera
+- Sound goes through PipeWire. A game can’t use the microphone or the camera
   till you let it.
 - Copy and paste between Minecraft and your other apps. A game sees what you copied elsewhere
   only when you paste it.

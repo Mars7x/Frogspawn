@@ -9,8 +9,8 @@ use skaera::widgets::motion::Swap;
 use skaera::widgets::navigation::back_button;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Adjustment, HeaderBar, InlineViewSwitcher, NavigationPage, PreferencesGroup, Scale,
-    Style, SwitchRow, ViewSwitcherItem,
+    ActionRow, Adjustment, Button, ButtonSize, HeaderBar, InlineViewSwitcher, NavigationPage,
+    PreferencesGroup, Scale, Style, SwitchRow, ViewSwitcherItem,
 };
 use skaera::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -262,12 +262,23 @@ impl Launcher {
         style: &Style,
         cx: &mut Context<Self>,
     ) -> HeaderBar {
-        let back = back_button("back", Some(&self.ring), "go-previous", false, style, cx).on_click(
-            cx.listener(|launcher, _, window, cx| {
-                launcher.back(window);
-                cx.notify();
-            }),
-        );
+        let back = match self.phone {
+            true => {
+                let back = Button::new("back")
+                    .floating()
+                    .size(ButtonSize::Icon)
+                    .icon("go-previous")
+                    .label("Back")
+                    .shortcut("alt-left")
+                    .build(style);
+                self.ring.control(back, "back".into(), radius::PILL, cx)
+            }
+            false => back_button("back", Some(&self.ring), "go-previous", false, style, cx),
+        };
+        let back = back.on_click(cx.listener(|launcher, _, window, cx| {
+            launcher.back(window);
+            cx.notify();
+        }));
         self.header(id, cx).back(back)
     }
 }

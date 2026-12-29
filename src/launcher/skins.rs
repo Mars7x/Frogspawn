@@ -515,15 +515,18 @@ impl Launcher {
         let menu = Menu::new()
             .items(each)
             .section(None::<SharedString>, Menu::new().item(add).item(remove));
-        MenuButton::new("player")
+        let button = MenuButton::new("player")
             .picture(self.face(&me).unwrap_or_else(|| crate::HEAD.into()))
             .label(name)
             .menu(menu)
             .menu_label("Accounts")
             .role(skaera::widgets::ButtonRole::Flat)
             .align(skaera::widgets::menu::Align::Start)
-            .focus_ring(&self.ring)
-            .build(style, window, cx)
+            .focus_ring(&self.ring);
+        match self.phone {
+            true => button.floating().build(style, window, cx),
+            false => button.build(style, window, cx),
+        }
     }
 
     /// Keeps what's changed about who plays, and shows it.

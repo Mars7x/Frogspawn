@@ -243,15 +243,16 @@ impl Launcher {
                     .hold("downloads-list", 360., rows.build(&raised), &raised),
             )
             .children(all_of_them);
-        Some(
-            div().pr(px(space::XS)).child(
-                MenuButton::new("downloads")
-                    .icon("download")
-                    .label("Downloads")
-                    .popover(card)
-                    .focus_ring(&self.ring)
-                    .build(style, window, cx),
-            ),
-        )
+        let button = MenuButton::new("downloads")
+            .icon("download")
+            .label("Downloads")
+            .popover(card)
+            .focus_ring(&self.ring);
+        Some(match self.phone {
+            true => div().child(button.in_pill().build(style, window, cx)),
+            false => div()
+                .pr(px(space::XS))
+                .child(button.build(style, window, cx)),
+        })
     }
 }
