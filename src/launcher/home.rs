@@ -524,7 +524,7 @@ impl Launcher {
                 .reveal(true)
                 .on_activate(show)
                 .build_with(style, ring);
-            page = page.bottom_bar(tabs);
+            page = page.floating_bar(tabs);
         } else {
             let tabs = ViewSwitcher::new("tabs")
                 .item(play)
