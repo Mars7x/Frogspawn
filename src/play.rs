@@ -18,6 +18,7 @@ use frogspawn_sound::{Line, May, Sense};
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -107,17 +108,21 @@ pub fn run(
     }
     boxed.arg(BOX).arg(&game.program);
     boxed.args(&game.args).arg(path(game.hidden.mark, &args));
+    // The portal forwards standard descriptors into the nested sandbox.
+    // Keep our end out of every subprocess (UnixStream::pair is CLOEXEC).
+    // The box redirects Java's stdout to the same log as stderr.
+    let (control, remote) = UnixStream::pair()?;
     boxed
         // It goes to the game, and to nothing else that starts meanwhile.
         .stdin(display)
-        .stdout(log.try_clone()?)
+        .stdout(OwnedFd::from(remote))
         .stderr(log);
     let _owners = frogspawn_core::worlds::owner::prepare(store, one, place, &player.id)?;
     let mut captures = crate::screenshots::watch(store, one);
     let child = boxed.spawn()?;
     // Only the game has the connection from here on.
     drop(boxed);
-    let ended = watch(child, progress, || {
+    let ended = watch(child, progress, Some(control), || {
         if let Some(watch) = &mut captures {
             watch();
         }
@@ -164,7 +169,7 @@ pub fn step(step: &Step, progress: &Progress) -> frogspawn_core::Result<()> {
         .args(&step.args)
         .stdin(Stdio::null())
         .spawn()
-        .and_then(|child| watch(child, progress, || {}));
+        .and_then(|child| watch(child, progress, None, || {}));
     progress.check()?;
     match done? {
         true => Ok(()),
@@ -174,16 +179,31 @@ pub fn step(step: &Step, progress: &Progress) -> frogspawn_core::Result<()> {
     }
 }
 
-/// Waits for `child` to end, and whether it went well. Stops it if asked to:
-/// its sandbox goes with it (`--watch-bus`).
-fn watch(mut child: Child, progress: &Progress, mut tick: impl FnMut()) -> std::io::Result<bool> {
+/// The game closes normally through its display. Only startup cancellation
+/// and an explicit force stop set the game's stop flag. Wait for the box
+/// to reap Java before restoring world metadata or starting another game.
+fn watch(
+    mut child: Child,
+    progress: &Progress,
+    mut control: Option<UnixStream>,
+    mut tick: impl FnMut(),
+) -> std::io::Result<bool> {
+    let mut stopping = None;
     loop {
         tick();
         if let Some(status) = child.try_wait()? {
             return Ok(status.success());
         }
         if progress.check().is_err() {
-            child.kill()?;
+            if let Some(mut socket) = control.take() {
+                let _ = socket.write_all(b"!");
+                stopping = Some(std::time::Instant::now());
+            } else if stopping.is_none_or(|since| since.elapsed() > Duration::from_secs(10)) {
+                // Loader setup has no box. Also handle a stuck portal.
+                child.kill()?;
+                child.wait()?;
+                return Ok(false);
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }

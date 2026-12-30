@@ -13,6 +13,7 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- A game no longer stays running in the background if Frogspawn exits unexpectedly or you force a stuck game to stop.
 - Folded Elytra meet along the spine, with mirrored edges and transparent tips. The Arms label fits beside Wide and Slim.
 - A skin or cape menu no longer draws a stray trash button. Dragging across a tile and back no longer opens it.
 - Flat mobile toolbar buttons show a rounded rectangle under the pointer and keep their separate press feedback.

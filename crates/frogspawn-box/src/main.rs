@@ -3,7 +3,7 @@
 //! A game runs in a sandbox of its own, but one with the internet can still
 //! reach the desktop's X11 socket, which is found by name and not by file. So
 //! this runs inside the sandbox first: it gives up that reach for good
-//! (Landlock's "abstract socket" scope), then becomes the game, which sees no
+//! (Landlock's "abstract socket" scope), then supervises the game, which sees no
 //! more of the environment than it needs.
 //!
 //! A game that starts `xdg-open` gets this too, by that name: it sends the link
@@ -14,13 +14,14 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Error, ErrorKind, Result};
-use std::os::fd::{AsRawFd, RawFd};
+use std::io::{Error, ErrorKind, Read, Result};
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 /// Landlock's `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`.
 const ABSTRACT_SOCKETS: u64 = 1;
@@ -113,14 +114,156 @@ fn main() {
     }
     let seen = std::env::vars_os().filter(|(name, _)| frogspawn_box::may_see(name));
     let programs = std::env::var("PATH").unwrap_or_default();
-    let error = std::process::Command::new(&program)
-        .args(args)
+    let mut game = Command::new(&program);
+    game.args(args)
         .env_clear()
         .envs(seen)
         .env("PATH", format!("{PROGRAMS}:{programs}"))
         .env("WAYLAND_SOCKET", display.to_string())
-        .stdin(Stdio::null())
-        .exec();
-    eprintln!("Couldn’t start {}: {error}", program.display());
-    std::process::exit(1);
+        .stdin(Stdio::null());
+    match run(&mut game) {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => {
+            eprintln!("Couldn’t run {}: {error}", program.display());
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run(game: &mut Command) -> Result<ExitStatus> {
+    // stdout carries a private connection to the launcher, not the game.
+    let control = UnixStream::from(std::io::stdout().as_fd().try_clone_to_owned()?);
+    game.stdout(std::io::stderr().as_fd().try_clone_to_owned()?);
+    supervise(game, control, Duration::from_secs(30))
+}
+
+fn supervise(game: &mut Command, mut control: UnixStream, grace: Duration) -> Result<ExitStatus> {
+    let interval = Duration::from_millis(100);
+    control.set_read_timeout(Some(interval))?;
+    let parent = std::process::id();
+    // SAFETY: the single-threaded box only makes these Linux system calls
+    // before exec. Check for parent loss between fork and setting the flag.
+    unsafe {
+        game.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0 {
+                return Err(Error::last_os_error());
+            }
+            if libc::getppid() as u32 != parent {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+    }
+    let mut child = game.spawn()?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        match control.read(&mut [0]) {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Ok(1) => break, // The player explicitly stopped a stuck game.
+            _ => {
+                // The launcher itself disappeared. Give Java's shutdown
+                // hooks a chance to finish before stopping a hung process.
+                // SAFETY: our unreaped child owns this PID until we wait.
+                unsafe {
+                    libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+                }
+                let since = Instant::now();
+                while since.elapsed() < grace {
+                    if let Some(status) = child.try_wait()? {
+                        return Ok(status);
+                    }
+                    std::thread::sleep(interval);
+                }
+                break;
+            }
+        }
+    }
+    child.kill()?;
+    child.wait()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn normal_exit_preserves_status() {
+        let (_launcher, control) = UnixStream::pair().unwrap();
+        let mut game = Command::new("/bin/sh");
+        game.args(["-c", "exit 17"]);
+        assert_eq!(
+            supervise(&mut game, control, Duration::ZERO)
+                .unwrap()
+                .code(),
+            Some(17)
+        );
+    }
+
+    fn stop(script: &str, force: bool, grace: Duration) -> ExitStatus {
+        let (mut launcher, control) = UnixStream::pair().unwrap();
+        let (mut ready, report) = UnixStream::pair().unwrap();
+        ready
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut game = Command::new("/bin/sh");
+        game.args(["-c", script]).stdout(OwnedFd::from(report));
+        let worker = std::thread::spawn(move || supervise(&mut game, control, grace).unwrap());
+        ready.read_exact(&mut [0]).unwrap();
+        if force {
+            launcher.write_all(b"!").unwrap();
+        }
+        drop(launcher);
+        worker.join().unwrap()
+    }
+
+    #[test]
+    fn launcher_loss_allows_clean_shutdown() {
+        assert_eq!(
+            stop(
+                "trap 'exit 23' TERM; printf r; while :; do sleep 0.05; done",
+                false,
+                Duration::from_secs(2)
+            )
+            .code(),
+            Some(23)
+        );
+    }
+
+    #[test]
+    fn launcher_loss_reaps_stuck_game() {
+        assert_eq!(
+            stop(
+                "trap '' TERM; printf r; exec sleep 5",
+                false,
+                Duration::from_millis(100)
+            )
+            .signal(),
+            Some(libc::SIGKILL)
+        );
+    }
+
+    #[test]
+    fn force_stop_skips_grace_period() {
+        assert_eq!(
+            stop(
+                "trap '' TERM; printf r; exec sleep 3",
+                true,
+                Duration::from_secs(6)
+            )
+            .signal(),
+            Some(libc::SIGKILL)
+        );
+    }
 }

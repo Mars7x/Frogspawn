@@ -91,6 +91,9 @@ the Flatpak portal:
   pages on the web, and shows folders of that installation, right after a click.
 - `frogspawn-box` uses Landlock to keep it from sockets that have no file, such as
   X11's.
+- The box stays with Java until it exits. Normal Quit asks Minecraft to save and close
+  through the display. If the launcher connection is lost, the box sends SIGTERM and
+  allows up to 30 seconds for shutdown hooks. An explicit force stop skips that wait.
 
 ## Sound and camera
 
