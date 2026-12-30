@@ -1828,6 +1828,8 @@ fn column(
     inside: impl IntoElement,
     style: &Style,
 ) -> Stateful<Div> {
+    const TOP: f32 = 4.;
+    scroll.1.set_track_start(TOP);
     scroll
         .area(id)
         .shadows(false, false)
@@ -1837,7 +1839,7 @@ fn column(
                 .flex_col()
                 .items_center()
                 .px(px(side))
-                .pt(px(4.))
+                .pt(px(TOP))
                 .pb(px(28.))
                 .child(div().w(px(width)).child(inside)),
         )
