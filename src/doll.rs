@@ -421,12 +421,12 @@ impl Dressed {
         });
         for sign in [-1., 1.] {
             let wing = Solid {
-                least: [-5., 5., -5.],
-                most: [5., 25., -3.],
+                least: [-5., 5., -4.7],
+                most: [5., 25., -1.6],
                 joint: Some(Joint {
-                    at: [sign * 5., 25., -3.],
+                    at: [sign * 5., 25., -1.6],
                     side: sign * std::f32::consts::PI / 12.,
-                    back: std::f32::consts::PI / 12.,
+                    back: 0.155,
                 }),
                 grown: [0.; 6],
             };
@@ -467,7 +467,9 @@ impl Dressed {
                         .flat_map(|quad| half_wing(quad, sign))
                         .collect();
                     if !face.pieces.is_empty() {
-                        wings.sides.push(face);
+                        // Wing textures often leave the inner face empty.
+                        // Paint both sides, as for transparent skin overlays.
+                        wings.tops.push(face);
                     }
                 }
             }
@@ -913,8 +915,8 @@ mod tests {
         atlas.put_pixel(45, 21, Rgba([50, 200, 60, 255]));
         let model = Dressed::new(&skin(), false, None).with_elytra(Some(&atlas));
         let wings = model.cape.as_ref().unwrap();
-        assert_eq!(wings.sides.len(), 4);
-        for sheet in &wings.sides {
+        assert_eq!(wings.tops.len(), 4);
+        for sheet in &wings.tops {
             // Clipping a single texel across the seam may split it into
             // a quad and a triangle. Neither extends into transparent cloth.
             assert!((1..=2).contains(&sheet.pieces.len()));
@@ -949,7 +951,7 @@ mod tests {
         let model = Dressed::new(&skin(), false, None).with_elytra(Some(&atlas));
         let mut seam = [false; 2];
         let mut reach = [0f32; 2];
-        for sheet in &model.cape.as_ref().unwrap().sides {
+        for sheet in &model.cape.as_ref().unwrap().tops {
             for piece in &sheet.pieces {
                 let low = piece.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
                 let high = piece.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
@@ -963,6 +965,33 @@ mod tests {
         }
         assert_eq!(seam, [true, true]);
         assert!((reach[0] - reach[1]).abs() < 0.01 && reach[0] > 9.9);
+    }
+
+    #[test]
+    fn a_wing_with_only_outer_cloth_stays_visible_in_profile() {
+        let mut atlas = RgbaImage::new(64, 32);
+        for y in 2..22 {
+            for x in 36..46 {
+                atlas.put_pixel(x, y, Rgba([255, 0, 255, 255]));
+            }
+        }
+        let model = Dressed::new(&skin(), false, None).with_elytra(Some(&atlas));
+        for yaw in [PI / 2., -PI / 2.] {
+            let image = model.draw(
+                Pose {
+                    yaw,
+                    pitch: 0.,
+                    ..Pose::small()
+                },
+                330,
+                480,
+            );
+            let rows = image
+                .rows()
+                .filter(|row| row.clone().any(|p| p[0] > 80 && p[2] > 80 && p[1] == 0))
+                .count();
+            assert!(rows > 200, "only {rows} rows of cloth visible at {yaw}");
+        }
     }
 
     #[test]
