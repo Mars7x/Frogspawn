@@ -683,6 +683,32 @@ fn someone_signs_out(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
+fn new_capes_arrive_without_signing_in_again(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = player().member.unwrap();
+    let refresh = |tried: &Tried| {
+        std::iter::from_fn(|| tried.asked.try_recv().ok())
+            .any(|ask| matches!(ask, Ask::RefreshCapes(member) if member.id == id))
+    };
+    assert!(refresh(&tried));
+    tried.hear(News::Capes(id.clone(), None));
+    tried.press("ctrl-3");
+    assert!(refresh(&tried));
+    let wings = Owned {
+        id: "wings".into(),
+        name: "Winter Wings".into(),
+        picture: "a".repeat(64),
+        worn: false,
+    };
+    tried.hear(News::Capes(id.clone(), Some(vec![wings.clone()])));
+    assert_eq!(tried.settings().accounts[0].capes, [wings.clone()]);
+    tried.hear(News::Capes(id, None));
+    tried.hear(News::Capes("someone-else".into(), Some(vec![])));
+    assert_eq!(tried.has(|launcher| launcher.me().capes), [wings]);
+    assert!(tried.has(|launcher| launcher.me().cape.is_none()));
+}
+
+#[skaera::test]
 fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let mut skin = std::io::Cursor::new(Vec::new());

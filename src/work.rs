@@ -97,6 +97,7 @@ pub enum Ask {
     /// Has everyone see a skin, with slim arms or not, or a cape they own.
     ShowSkin(Member, PathBuf, bool),
     ShowCape(Member, Option<String>),
+    RefreshCapes(Member),
     /// Pictures from there, by address.
     Pictures(Vec<String>),
     /// A change to an installation's mods, keeping so many backups of its
@@ -174,6 +175,7 @@ pub enum News {
     /// Whether everyone sees it now.
     /// By whom, too: their name at Mojang.
     Shown(Kind, String, Result<(), String>),
+    Capes(String, Option<Vec<signin::Owned>>),
     Picture(String, Option<View>),
     /// What an installation is now, after a change to it that failed.
     Stands(Installation),
@@ -243,8 +245,11 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                         drop(done);
                     });
                 }
-                ask @ (Ask::ShowSkin(..) | Ask::ShowCape(..)) => {
-                    let (Ask::ShowSkin(member, ..) | Ask::ShowCape(member, _)) = &ask else {
+                ask @ (Ask::ShowSkin(..) | Ask::ShowCape(..) | Ask::RefreshCapes(..)) => {
+                    let (Ask::ShowSkin(member, ..)
+                    | Ask::ShowCape(member, _)
+                    | Ask::RefreshCapes(member)) = &ask
+                    else {
                         continue;
                     };
                     let line = looks
@@ -526,6 +531,13 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                 .and_then(|bytes| skins::add(store, kind, &bytes));
             let _ = tell.try_send(own_looks(store));
             News::LookAdded(kind, added.map_err(|error| error.to_string()))
+        }
+        Ask::RefreshCapes(member) => {
+            let capes = Door::open().capes(store, &member).ok();
+            if let Some(owned) = &capes {
+                fetch_capes(store, owned.iter().map(|cape| &cape.picture));
+            }
+            News::Capes(member.id, capes)
         }
         Ask::ShowSkin(member, picture, slim) => {
             let picture = std::fs::read(picture).unwrap_or_default();

@@ -466,6 +466,47 @@ impl Launcher {
         self.settings.account().cloned().unwrap_or_default()
     }
 
+    pub(super) fn refresh_capes(&mut self) {
+        if let Some(player) = member(&self.me())
+            && self.checking_capes.insert(player.id.clone())
+        {
+            self.ask(Ask::RefreshCapes(player));
+        }
+    }
+
+    pub(super) fn received_capes(
+        &mut self,
+        id: &str,
+        mut capes: Vec<frogspawn_core::signin::Owned>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(who) = self
+            .settings
+            .accounts
+            .iter_mut()
+            .find(|a| a.member.as_deref() == Some(id))
+        else {
+            return;
+        };
+        // A cape may have been selected while the profile was in flight.
+        if self.capes_seen.contains_key(id) {
+            for cape in &mut capes {
+                cape.worn = who.capes.iter().any(|old| old.id == cape.id && old.worn);
+            }
+        }
+        if who.capes != capes {
+            who.capes = capes;
+            who.only_theirs(&self.store);
+            self.keep_settings();
+        }
+        if self.me().member.as_deref() == Some(id) {
+            self.drawn.try_again();
+            self.draw_looks(cx);
+            self.figure.update(cx, |figure, cx| figure.look_again(cx));
+            self.dress(cx);
+        }
+    }
+
     /// Asks for what there is to wear, with the capes anyone here owns.
     pub(super) fn ask_looks(&self) {
         let all = self.settings.accounts.iter().flat_map(|one| &one.capes);
@@ -507,6 +548,7 @@ impl Launcher {
             .picture(self.face(who).unwrap_or_else(|| crate::HEAD.into()))
             .on_activate(Self::act(cx, move |launcher, _, cx| {
                 launcher.settings.me = at;
+                launcher.refresh_capes();
                 launcher.dressed_anew(None, cx);
             }))
         });

@@ -267,6 +267,7 @@ pub struct Launcher {
     /// What others see of each account's cape while another's asked for, by
     /// who it is.
     capes_seen: HashMap<String, skins::Seen>,
+    checking_capes: std::collections::HashSet<String>,
     /// Why the last game stopped, and what's played once a change that may
     /// mend it is made.
     crashed: Option<Crashed>,
@@ -484,6 +485,7 @@ impl Launcher {
             watching: Cell::new(false),
             phone: false,
             capes_seen: HashMap::new(),
+            checking_capes: Default::default(),
             dared: HashMap::new(),
             waits: HashMap::new(),
             with_worlds: false,
@@ -545,6 +547,7 @@ impl Launcher {
             launcher.hear(News::Holds(holds), window, cx);
         }
         launcher.ask_looks();
+        launcher.refresh_capes();
         for one in &launcher.all {
             launcher.look_whether_ready(&one.id);
         }
@@ -811,6 +814,12 @@ impl Launcher {
             }
             News::SignIn(of, step) => self.signing_says(&of, step, window, cx),
             News::SignedOut => self.signed_out(),
+            News::Capes(id, capes) => {
+                self.checking_capes.remove(&id);
+                if let Some(capes) = capes {
+                    self.received_capes(&id, capes, cx);
+                }
+            }
             News::Looks(skins, capes) => {
                 (self.own_skins, self.own_capes) = (skins, capes);
                 self.drawn.try_again();
@@ -1086,6 +1095,7 @@ impl Launcher {
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if tab == Tab::Skins && self.tab != tab {
+            self.refresh_capes();
             self.figure.update(cx, |figure, cx| figure.open(cx));
         }
         if tab == Tab::Screenshots {

@@ -25,6 +25,7 @@ without mods, and each game sees only its own files.
 - After signing in with a Microsoft account that owns Minecraft: Java Edition,
   add offline accounts from the player menu. Create worlds and play installed
   versions even after signing out or when Microsoft is unavailable.
+- Newly awarded capes appear when Frogspawn starts or you open Skins, without signing in again.
 - Choose a skin or a cape you own and everyone sees it. A cape you add from a file is yours
   alone to see, and you choose what others see instead.
 - Screenshots from every installation, on a page of their own.

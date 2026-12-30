@@ -232,6 +232,18 @@ impl Door {
         let mut pass = kept(store).remove(&member.id).ok_or(Refused::SignedOut)?;
         let mut name = member.name.clone();
         if pass.until < now() + SOON {
+            // A background wardrobe check and Play can need the same renewal.
+            // Re-read after waiting so a rotating pass is only used once.
+            static RENEW: Mutex<()> = Mutex::new(());
+            let _renew = RENEW.lock().unwrap_or_else(PoisonError::into_inner);
+            pass = kept(store).remove(&member.id).ok_or(Refused::SignedOut)?;
+            if pass.until >= now() + SOON {
+                return Ok(Player {
+                    name,
+                    id: member.id.clone(),
+                    token: pass.token,
+                });
+            }
             let form = [
                 ("client_id", &*self.places.client),
                 ("grant_type", "refresh_token"),
@@ -266,6 +278,21 @@ impl Door {
             id: member.id.clone(),
             token: pass.token,
         })
+    }
+
+    /// The current collection, including awards since the last sign-in.
+    pub fn capes(&self, store: &Store, member: &Member) -> Result<Vec<Owned>> {
+        let player = self.player(store, member)?;
+        let (status, who) = self.get("/minecraft/profile", &player.token)?;
+        if status != 200 || who["id"].as_str() != Some(member.id.as_str()) {
+            return Err(Refused::Offline);
+        }
+        let rows = who["capes"].as_array().ok_or(Refused::Offline)?;
+        let capes = owned(&who);
+        if rows.len() != capes.len() {
+            return Err(Refused::Offline);
+        }
+        Ok(capes)
     }
 
     /// Has everyone see `picture`, a PNG, as `member`'s skin.
@@ -739,6 +766,25 @@ mod tests {
         let player = door.player(&store, &member).unwrap();
         assert_eq!(player.token, "game");
         assert_eq!(asked_of("/token"), 2);
+
+        let newly_owned = json!({"id": ID, "capes": [{
+            "id":"winter","alias":"Winter Wings","state":"INACTIVE",
+            "url":"https://textures.minecraft.net/texture/abc"
+        }]});
+        let (wardrobe, _) = answering(&[
+            ("/minecraft/profile", 200, newly_owned),
+            ("/minecraft/profile", 200, json!({"id":ID})),
+            (
+                "/minecraft/profile",
+                200,
+                json!({"id":"someone else","capes":[]}),
+            ),
+        ]);
+        let wings = wardrobe.capes(&store, &member).unwrap();
+        assert_eq!(wings[0].name, "Winter Wings");
+        assert!(!wings[0].worn);
+        assert!(wardrobe.capes(&store, &member).is_err());
+        assert!(wardrobe.capes(&store, &member).is_err());
 
         // Once it's over, a new one comes without anyone being asked.
         let mut pass = kept(&store).remove(ID).unwrap();
