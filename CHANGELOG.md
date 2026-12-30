@@ -4,8 +4,13 @@ What changed in Frogspawn, newest first.
 
 ## 2026.12.30
 
+### Changed
+
+- Settings tabs sit in the title bar on desktop and stay at the bottom on phones.
+
 ### Fixed
 
+- In worlds with a single-player owner ID, opening a world with another account loads that player’s inventory, health and position while keeping builds shared.
 - Skin previews keep hair and clothing on thin outer layers. Local offline games can wear the selected skin using a temporary resource pack.
 - World previews and progress follow the selected player. Players still share their builds.
 - Cancel stays readable on the loading picture. The header shadow fades as the picture expands and returns.

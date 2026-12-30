@@ -4,6 +4,8 @@
 //! included, so nothing here follows one. Backups are kept outside that
 //! folder, where the game can't reach them.
 
+pub mod owner;
+
 use crate::installation::{Installation, now};
 use crate::loader::{chosen, open, part};
 use crate::nbt::{self, Value};

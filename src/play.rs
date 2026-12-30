@@ -112,6 +112,7 @@ pub fn run(
         .stdin(display)
         .stdout(log.try_clone()?)
         .stderr(log);
+    let _owners = frogspawn_core::worlds::owner::prepare(store, one, place, &player.id)?;
     let child = boxed.spawn()?;
     // Only the game has the connection from here on.
     drop(boxed);
