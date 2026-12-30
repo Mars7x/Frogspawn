@@ -267,6 +267,7 @@ pub struct Launcher {
     /// What others see of each account's cape while another's asked for, by
     /// who it is.
     capes_seen: HashMap<String, skins::Seen>,
+    cape_watch: Option<skaera::Task<()>>,
     checking_capes: std::collections::HashSet<String>,
     /// Why the last game stopped, and what's played once a change that may
     /// mend it is made.
@@ -485,6 +486,7 @@ impl Launcher {
             watching: Cell::new(false),
             phone: false,
             capes_seen: HashMap::new(),
+            cape_watch: None,
             checking_capes: Default::default(),
             dared: HashMap::new(),
             waits: HashMap::new(),
@@ -1094,8 +1096,25 @@ impl Launcher {
     }
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        if tab == Tab::Skins && self.tab != tab {
+        if tab != Tab::Skins {
+            self.cape_watch = None;
+        } else if self.tab != tab {
             self.refresh_capes();
+            // A cape may arrive, or the service come back, while Skins stays open.
+            // Dropping the task on tab change cancels its timer.
+            self.cape_watch = Some(cx.spawn(async move |launcher, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(300))
+                        .await;
+                    if launcher
+                        .update(cx, |launcher, _| launcher.refresh_capes())
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
             self.figure.update(cx, |figure, cx| figure.open(cx));
         }
         if tab == Tab::Screenshots {
@@ -1438,6 +1457,7 @@ impl Launcher {
 
     /// The page to play from, from its top.
     fn show_top(&mut self, window: &mut Window) {
+        self.cape_watch = None;
         self.tab = Tab::Play;
         self.home_scroll.to_top();
         self.go_home(window);

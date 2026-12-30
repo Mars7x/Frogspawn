@@ -694,6 +694,18 @@ fn new_capes_arrive_without_signing_in_again(cx: &mut TestAppContext) {
     tried.hear(News::Capes(id.clone(), None));
     tried.press("ctrl-3");
     assert!(refresh(&tried));
+    let tick = |tried: &mut Tried| {
+        tried
+            .window
+            .executor()
+            .advance_clock(Duration::from_secs(301));
+        tried.window.run_until_parked();
+    };
+    tick(&mut tried);
+    assert!(!refresh(&tried), "one request at a time");
+    tried.hear(News::Capes(id.clone(), None));
+    tick(&mut tried);
+    assert!(refresh(&tried), "retry while Skins stays open");
     let wings = Owned {
         id: "wings".into(),
         name: "Winter Wings".into(),
@@ -702,10 +714,13 @@ fn new_capes_arrive_without_signing_in_again(cx: &mut TestAppContext) {
     };
     tried.hear(News::Capes(id.clone(), Some(vec![wings.clone()])));
     assert_eq!(tried.settings().accounts[0].capes, [wings.clone()]);
-    tried.hear(News::Capes(id, None));
+    tried.hear(News::Capes(id.clone(), None));
     tried.hear(News::Capes("someone-else".into(), Some(vec![])));
     assert_eq!(tried.has(|launcher| launcher.me().capes), [wings]);
     assert!(tried.has(|launcher| launcher.me().cape.is_none()));
+    tried.press("ctrl-1");
+    tick(&mut tried);
+    assert!(!refresh(&tried), "stop checking after leaving Skins");
 }
 
 #[skaera::test]
