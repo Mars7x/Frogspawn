@@ -572,6 +572,8 @@ fn offline_play_keeps_the_selected_name_and_world(cx: &mut TestAppContext) {
         .update_in(tried.window, |launcher, window, cx| {
             launcher.settings.accounts.push(Account {
                 name: "Alex".into(),
+                skin: "sunny".into(),
+                slim: true,
                 ..Account::default()
             });
             launcher.settings.me = 1;
@@ -579,8 +581,8 @@ fn offline_play_keeps_the_selected_name_and_world(cx: &mut TestAppContext) {
             assert!(launcher.game.is_some());
             assert_eq!(launcher.settings.me, 1);
             assert!(std::iter::from_fn(|| tried.asked.try_recv().ok()).any(
-                |ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Offline { name }, place: to, .. }
-                    if installation.id == id && to == place && name == "Alex")
+                |ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Offline { name, skin, slim: true }, place: to, .. }
+                    if installation.id == id && to == place && name == "Alex" && skin == "sunny")
             ));
             cx.notify();
         });

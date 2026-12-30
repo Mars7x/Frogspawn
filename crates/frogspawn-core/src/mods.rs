@@ -170,6 +170,11 @@ pub fn list(store: &Store, one: &Installation) -> Vec<Added> {
             if !found.is_file() || !file.to_ascii_lowercase().ends_with(ends) {
                 continue;
             }
+            if sort == Sort::Textures
+                && looks::local_skin::generated(&one.game_folder(store), &file)
+            {
+                continue;
+            }
             // Put there again by hand while it's off: only one can be told of.
             if sort == Sort::Mod && !on && place.join(&file).exists() {
                 continue;

@@ -6,6 +6,8 @@
 //! game used one at a time, and until 1.13 it called one by its file alone.
 //! Iris runs the shaders, and keeps which in a file of its own.
 
+pub mod local_skin;
+
 use crate::guard;
 use crate::installation::Installation;
 use crate::loader::{open, opened, part};
@@ -419,7 +421,7 @@ mod tests {
     use crate::{installation, mods};
     use std::io::Write as _;
 
-    fn zip(path: &Path, inner: &[(&str, &str)]) {
+    pub(super) fn zip(path: &Path, inner: &[(&str, &str)]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         for (name, text) in inner {
@@ -433,7 +435,7 @@ mod tests {
     const PACK: &str = r#"{"pack":{"pack_format":15,"description":"x"}}"#;
 
     /// An installation with these packs, put there by hand.
-    fn with_packs(version: &str, files: &[&str]) -> (tempfile::TempDir, Store, Installation) {
+    pub(super) fn with_packs(version: &str, files: &[&str]) -> (tempfile::TempDir, Store, Installation) {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::new(folder.path());
         let one = installation::create(&store, "One", "hill", version).unwrap();

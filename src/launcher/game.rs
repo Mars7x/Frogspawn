@@ -281,7 +281,11 @@ impl Launcher {
                 capes: Vec::new(),
             })
         } else if self.can_add_offline_account() {
-            Profile::Offline { name: me.name }
+            Profile::Offline {
+                name: me.name,
+                skin: me.skin,
+                slim: me.slim,
+            }
         } else {
             self.show_dialog(Open::Again(id.to_owned(), place), window, cx);
             return;

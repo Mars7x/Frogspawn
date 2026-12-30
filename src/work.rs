@@ -50,7 +50,11 @@ pub enum Wanted {
 
 pub enum Profile {
     Microsoft(Member),
-    Offline { name: String },
+    Offline {
+        name: String,
+        skin: String,
+        slim: bool,
+    },
 }
 
 /// What the window asks for.
@@ -853,6 +857,39 @@ fn own_looks(store: &Store) -> News {
     News::Looks(own(Kind::Skin), own(Kind::Cape))
 }
 
+/// A local player's arm width is determined by the UUID. Fit the faces
+/// of both arms and their sleeves to that model without changing identity.
+fn local_texture(mut skin: image::RgbaImage, slim: bool, model: bool) -> Option<Vec<u8>> {
+    if slim != model {
+        let (old, new) = if slim { (3, 4) } else { (4, 3) };
+        let before = skin.clone();
+        for (x, y) in [(40, 16), (40, 32), (32, 48), (48, 48)] {
+            let faces = |w| {
+                [
+                    (4, 0, w, 4),
+                    (4 + w, 0, w, 4),
+                    (4, 4, w, 12),
+                    (4 + w, 4, 4, 12),
+                    (8 + w, 4, w, 12),
+                ]
+            };
+            for ((from, _, width, _), (to, top, wide, high)) in
+                faces(old).into_iter().zip(faces(new))
+            {
+                for j in y + top..y + top + high {
+                    for i in 0..wide {
+                        let source = x + from + (2 * i + 1) * width / (2 * wide);
+                        skin.put_pixel(x + to + i, j, *before.get_pixel(source, j));
+                    }
+                }
+            }
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    skin.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+    Some(bytes.into_inner())
+}
+
 /// Runs the game to its end, telling how it goes.
 #[allow(clippy::too_many_arguments)]
 fn game(
@@ -868,7 +905,7 @@ fn game(
     // Nobody plays without an account Mojang says owns the game.
     let player = match profile {
         Profile::Microsoft(member) => Door::open().player(store, member)?,
-        Profile::Offline { name } => signin::offline_player(store, name)?,
+        Profile::Offline { name, .. } => signin::offline_player(store, name)?,
     };
     // Checked again each time: quick when it's all here.
     let ready = prepare(
@@ -879,6 +916,9 @@ fn game(
         progress,
         &|step| play::step(step, progress),
     )?;
+    // Clear any temporary selection left by an interrupted local game,
+    // including on the next Microsoft launch.
+    looks::local_skin::clear(store, one)?;
     if let Err(error) = looks::ready(store, one) {
         log::warn!("The packs weren’t readied: {error}");
     }
@@ -907,6 +947,19 @@ fn game(
         let _ = telling.try_send(News::Link(of.clone(), link));
     });
     let began = frogspawn_core::installation::now();
+    let worn = match profile {
+        Profile::Offline { skin, slim, .. } if !matches!(place, Place::Server(_)) => {
+            looks::local_skin::wear(store, one, &player.id, |model| {
+                let path = skins::skin(store, skin, *slim)?;
+                local_texture(crate::doll::open_skin(&path)?, *slim, model)
+            })
+            .unwrap_or_else(|error| {
+                log::warn!("Couldn’t wear the local skin: {error}");
+                None
+            })
+        }
+        _ => None,
+    };
     let ended = play::run(
         store,
         one,
@@ -918,6 +971,7 @@ fn game(
         opens,
         progress,
     );
+    drop(worn);
     // Its words, where the game isn't played in English.
     let words = numbers::language(store, one).and_then(|code| {
         let name = format!("minecraft/lang/{code}");
@@ -935,6 +989,29 @@ fn game(
 mod tests {
     use super::*;
     use frogspawn_core::worlds;
+
+    #[test]
+    fn local_texture_fits_the_sleeves_but_keeps_the_head() {
+        use image::{Rgba, RgbaImage, load_from_memory};
+        for (from, to) in [(3, 4), (4, 3)] {
+            let mut skin = RgbaImage::new(64, 64);
+            let ink = Rgba([10, 20, 30, 255]);
+            skin.put_pixel(12, 8, ink);
+            for (x, y) in [(40, 16), (40, 32), (32, 48), (48, 48)] {
+                for i in 0..from {
+                    skin.put_pixel(x + 8 + from + i, y + 15, ink);
+                }
+            }
+            let png = local_texture(skin, from == 3, to == 3).unwrap();
+            let fitted = load_from_memory(&png).unwrap().into_rgba8();
+            assert_eq!(*fitted.get_pixel(12, 8), ink);
+            for (x, y) in [(40, 16), (40, 32), (32, 48), (48, 48)] {
+                for i in 0..to {
+                    assert_eq!(*fitted.get_pixel(x + 8 + to + i, y + 15), ink);
+                }
+            }
+        }
+    }
 
     /// What takes long says so, and that it's over, even if it fails badly.
     #[test]
