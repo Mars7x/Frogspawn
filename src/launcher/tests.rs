@@ -1357,6 +1357,7 @@ fn a_mods_bar_ends_before_it_says_added(cx: &mut TestAppContext) {
     let task = Task::Add {
         project: "menu".into(),
         sort: frogspawn_core::modrinth::Sort::Mod,
+        release_id: None,
         anyway: false,
     };
     let number = tried.window.update(|_, cx| {
@@ -2370,4 +2371,68 @@ fn a_late_result_cannot_show_another_accounts_progress(cx: &mut TestAppContext) 
     old.worlds[0].numbers.level = 5;
     tried.hear(loaded(old));
     assert_eq!(tried.has(|l| l.holds[&id].worlds[0].numbers.level), 5);
+}
+
+#[skaera::test]
+fn choosing_an_older_mod_installs_the_exact_file_and_keeps_the_game(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let game = tried.has(|launcher| launcher.all[0].version.clone());
+    let release = |key: &str, game: &str, loader: &str| {
+        serde_json::from_value(serde_json::json!({
+            "id":key, "project_id":"lamp", "version_type":"release", "version_number":key,
+            "game_versions":[game], "loaders":[loader], "files":[{
+                "url":"https://example.invalid/lamp.jar", "filename":"lamp.jar", "size":10,
+                "hashes":{"sha1":"a", "sha512":"b"}
+            }]
+        }))
+        .unwrap()
+    };
+    let info = About {
+        project: serde_json::from_value(serde_json::json!({
+            "id":"lamp", "slug":"lamp", "title":"Lamp", "description":"Lights",
+            "project_type":"mod", "game_versions":[game], "loaders":["fabric"]
+        }))
+        .unwrap(),
+        maker: None,
+        releases: vec![
+            release("current", &game, "fabric"),
+            release("older", "1.19", "fabric"),
+            release("unsupported", "1.19", "forge"),
+        ]
+        .into(),
+        chosen: Default::default(),
+    };
+    let launcher = tried.launcher.clone();
+    launcher.update_in(tried.window, |launcher, window, cx| {
+        launcher.heard_about("lamp".into(), Ok(info));
+        launcher.go(Page::Project(Some(id), "lamp".into()), window, cx);
+        cx.notify();
+    });
+    tried.window.run_until_parked();
+    let click = |w: &mut VisualTestContext, id: &'static str| {
+        let target = w
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        w.simulate_click(target, Default::default());
+        w.run_until_parked();
+    };
+    assert!(tried.offers("Add Lamp"));
+    click(tried.window, "choose-release");
+    assert!(
+        tried
+            .window
+            .debug_bounds("choose-release-menu-release-unsupported")
+            .is_none()
+    );
+    click(tried.window, "choose-release-menu-release-older");
+    tried.choose("Install Lamp anyway");
+    assert!(tried.has(|launcher| {
+        launcher.jobs.iter().any(|job| matches!(
+        &job.task, Some(Task::Add { release_id: Some(file), anyway: false, .. }) if file == "older"
+    ))
+    }));
+    assert_eq!(tried.has(|launcher| launcher.all[0].version.clone()), game);
 }

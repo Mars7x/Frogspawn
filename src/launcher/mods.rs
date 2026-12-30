@@ -18,9 +18,9 @@ use skaera::widgets::preferences::{parted, row_grip};
 use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Banner, BannerKind, Button, ButtonSize, Fitting, LazyLayout, NavigationPage,
-    PictureCard, PreferencesGroup, ProgressBar, SearchEntry, Spinner, StatusPage, Style, Switch,
-    Toggle, ToggleGroup,
+    ActionRow, Banner, BannerKind, Button, ButtonSize, Fitting, LazyLayout, Menu, MenuButton,
+    MenuItem, NavigationPage, PictureCard, PreferencesGroup, ProgressBar, SearchEntry, Spinner,
+    StatusPage, Style, Switch, Toggle, ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FileType, FontWeight, ObjectFit, PathPromptOptions,
@@ -338,8 +338,18 @@ impl Launcher {
             }
             Ok(Outcome::Clash(with)) => {
                 let job = self.jobs.remove(at);
-                if let (Some(of), Some(Task::Add { project, sort, .. })) = (job.of, job.task) {
+                if let (
+                    Some(of),
+                    Some(Task::Add {
+                        project,
+                        sort,
+                        release_id,
+                        ..
+                    }),
+                ) = (job.of, job.task)
+                {
                     let open = Open::Clash {
+                        release_id,
                         of,
                         project,
                         sort,
@@ -766,7 +776,7 @@ impl Launcher {
                 .flex_col()
                 .gap(px(space::M))
                 .mt(px(space::L))
-                .child(bold_title("wont-work", "Won’t work here"))
+                .child(bold_title("wont-work", "Other versions and loaders"))
                 .child(PreferencesGroup::new().rows(rows).build(style))
         });
         div()
@@ -874,7 +884,7 @@ impl Launcher {
                 .line_clamp(2)
                 .text_ellipsis()
                 .child(hit.description.clone()),
-            Some(self.add_button(id, &hit.id, &hit.title, sort, &on_card, cx)),
+            Some(self.add_button(id, &hit.id, &hit.title, sort, None, &on_card, cx)),
             Page::Project(id.map(str::to_owned), hit.id.clone()),
             width,
             Some((ICON, ICON)),
@@ -884,12 +894,14 @@ impl Launcher {
     }
 
     /// What puts something in, or how that's going, or that it's there.
+    #[allow(clippy::too_many_arguments)]
     fn add_button(
         &self,
         of: Option<&str>,
         project: &str,
         name: &str,
         sort: Sort,
+        release: Option<(&modrinth::Release, bool)>,
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -944,8 +956,20 @@ impl Launcher {
         if of.is_some_and(|of| self.has(of, project).is_some()) {
             return there(true).into_any_element();
         }
-        let button = Button::new(id.clone()).size(ButtonSize::Small).label("Add");
-        let spoken = format!("Add {name}");
+        let release_id = release.map(|(file, _)| file.id.clone());
+        let action = if release.is_some_and(|(_, mismatch)| mismatch) {
+            "Install anyway"
+        } else {
+            "Add"
+        };
+        let button = Button::new(id.clone())
+            .size(ButtonSize::Small)
+            .label(action);
+        let spoken = if action == "Add" {
+            format!("Add {name}")
+        } else {
+            format!("Install {name} anyway")
+        };
         let (of, project, name) = (of.map(str::to_owned), project.to_owned(), name.to_owned());
         self.button(id, button, style, cx, move |launcher, _, cx| {
             let Some(id) = &of else {
@@ -959,6 +983,7 @@ impl Launcher {
             let task = Task::Add {
                 project: project.clone(),
                 sort,
+                release_id: release_id.clone(),
                 anyway: false,
             };
             launcher.begin(&one, name.clone(), task, cx);
@@ -1510,24 +1535,46 @@ impl Launcher {
             "modpack" => Sort::Pack,
             _ => Sort::Mod,
         };
-        if of.is_some_and(|one| !self.works(one, project, sort)) {
-            return None;
-        }
+        let selected = if let Some(one) = of {
+            let file = self.selected_file(one, about?, sort);
+            if file.is_none() && (!self.works(one, project, sort) || !about?.releases.is_empty()) {
+                return None;
+            }
+            file.map(|file| (file, !file.game_versions.contains(&one.version)))
+        } else {
+            None
+        };
         let id = of.map(|one| one.id.as_str());
-        Some(self.add_button(id, key, name, sort, style, cx))
+        Some(self.add_button(id, key, name, sort, selected, style, cx))
+    }
+
+    fn selected_file<'a>(
+        &self,
+        one: &Installation,
+        about: &'a About,
+        sort: Sort,
+    ) -> Option<&'a modrinth::Release> {
+        let known = match &self.versions {
+            super::Versions::Known(all) => all.as_slice(),
+            _ => &[],
+        };
+        choose_file(&about.releases, about.chosen.get(&one.id), one, sort, known)
     }
 
     fn works(&self, one: &Installation, project: &modrinth::Project, sort: Sort) -> bool {
+        project.game_versions.contains(&one.version) && Self::loader_fits(one, project, sort)
+    }
+
+    fn loader_fits(one: &Installation, project: &modrinth::Project, sort: Sort) -> bool {
         let runs: Vec<&str> = match &one.loader {
             Some(loader) => loader.kind.runs().to_vec(),
             None => Kind::ALL.iter().map(|kind| kind.id()).collect(),
         };
-        project.game_versions.contains(&one.version)
-            && (sort != Sort::Mod
-                || project
-                    .loaders
-                    .iter()
-                    .any(|loader| runs.contains(&loader.as_str())))
+        sort != Sort::Mod
+            || project
+                .loaders
+                .iter()
+                .any(|loader| runs.contains(&loader.as_str()))
     }
 
     fn project_parts(
@@ -1546,21 +1593,97 @@ impl Launcher {
         if key.starts_with("file:") {
             group = group.row(fact("Added from", "A file".to_owned()));
         }
-        if let Some(About { project, maker }) = about {
+        if let Some(info @ About { project, maker, .. }) = about {
             let mod_like = !matches!(project.project_type.as_str(), "resourcepack" | "shader");
-            let sort = if mod_like { Sort::Mod } else { Sort::Textures };
+            let sort = match project.project_type.as_str() {
+                "modpack" => Sort::Pack,
+                "shader" => Sort::Shaders,
+                "resourcepack" => Sort::Textures,
+                _ => Sort::Mod,
+            };
             if let Some(one) = of
                 && there.is_none()
-                && !self.works(one, project, sort)
             {
-                let why = self.why_not(one, &project.game_versions, &project.loaders);
-                parts.push(
-                    Banner::new("wont-work-here", format!("Won’t work here. {why}"))
-                        .kind(BannerKind::Warning)
-                        .inset(0.)
-                        .palette(style)
-                        .into_any_element(),
-                );
+                let selected = self.selected_file(one, info, sort);
+                if info.releases.is_empty() && sort != Sort::Pack {
+                    let key = key.to_owned();
+                    let retry = Button::new("retry-versions")
+                        .size(ButtonSize::Small)
+                        .label("Retry");
+                    let button =
+                        self.button("retry-versions", retry, style, cx, move |launcher, _, _| {
+                            launcher.abouts.insert(key.clone(), None);
+                            launcher.heard += 1;
+                            launcher.ask(Ask::About(key.clone()));
+                        });
+                    parts.push(
+                        ActionRow::new("No versions available")
+                            .suffix(button)
+                            .build(style)
+                            .into_any_element(),
+                    );
+                }
+                if let Some(selected) = selected {
+                    let files = info.releases.iter().filter(|file| {
+                        frogspawn_core::mods::for_loader(file, sort, one.loader.as_ref())
+                    });
+                    let choices = files.map(|file| {
+                        let (key, id, release) = (key.to_owned(), one.id.clone(), file.id.clone());
+                        MenuItem::radio(
+                            format!("release-{}", file.id),
+                            file.version_number.clone(),
+                            file.id == selected.id,
+                        )
+                        .subtitle(file_description(file, &one.version))
+                        .on_activate(Self::act(
+                            cx,
+                            move |launcher, _, _| {
+                                if let Some(Some(Ok(info))) = launcher.abouts.get_mut(&key) {
+                                    info.chosen.insert(id.clone(), release.clone());
+                                    launcher.heard += 1;
+                                }
+                            },
+                        ))
+                    });
+                    let button = MenuButton::new("choose-release")
+                        .label(selected.version_number.clone())
+                        .menu(Menu::new().items(choices))
+                        .menu_label("Choose a version")
+                        .focus_ring(&self.ring);
+                    let row = ActionRow::new("Version")
+                        .subtitle(file_description(selected, &one.version))
+                        .suffix(button)
+                        .build(style);
+                    parts.push(
+                        PreferencesGroup::new()
+                            .row(row)
+                            .build(style)
+                            .into_any_element(),
+                    );
+                }
+                let warning = match selected {
+                    Some(file) if !file.game_versions.contains(&one.version) => Some(format!(
+                        "This version may not work on Minecraft {} or may cause a crash.",
+                        one.version
+                    )),
+                    Some(_) => None,
+                    None if !info.releases.is_empty() => {
+                        Some("No files available for this mod loader.".to_owned())
+                    }
+                    None if !self.works(one, project, sort) => {
+                        Some(self.why_not(one, &project.game_versions, &project.loaders))
+                    }
+                    None => None,
+                };
+                if let Some(warning) = warning {
+                    parts.push(
+                        Banner::new("wont-work-here", warning)
+                            .kind(BannerKind::Warning)
+                            .inset(0.)
+                            .palette(style)
+                            .into_any_element(),
+                    );
+                }
             }
             if let Some(maker) = maker {
                 group = group.row(fact("Made by", maker.clone()));
@@ -1641,6 +1764,7 @@ impl Launcher {
         of: &str,
         project: String,
         sort: Sort,
+        release_id: Option<String>,
         name: String,
         cx: &mut Context<Self>,
     ) {
@@ -1648,11 +1772,81 @@ impl Launcher {
             let task = Task::Add {
                 project,
                 sort,
+                release_id,
                 anyway: true,
             };
             self.begin(&one, name, task, cx);
         }
     }
+}
+
+fn file_description(file: &modrinth::Release, game: &str) -> String {
+    let version = file
+        .game_versions
+        .iter()
+        .find(|s| s.as_str() == game)
+        .or_else(|| file.game_versions.last())
+        .map_or("unknown", String::as_str);
+    format!(
+        "Minecraft {version} · {} · {}",
+        file.loaders.join(", "),
+        file.version_type
+    )
+}
+
+fn choose_file<'a>(
+    files: &'a [modrinth::Release],
+    chosen: Option<&String>,
+    one: &Installation,
+    sort: Sort,
+    known: &[String],
+) -> Option<&'a modrinth::Release> {
+    let files: Vec<_> = files
+        .iter()
+        .filter(|file| frogspawn_core::mods::for_loader(file, sort, one.loader.as_ref()))
+        .collect();
+    if let Some(file) = files.iter().find(|file| Some(&file.id) == chosen) {
+        return Some(file);
+    }
+    let target = if files
+        .iter()
+        .any(|file| file.game_versions.contains(&one.version))
+    {
+        one.version.clone()
+    } else {
+        let games: Vec<_> = files
+            .iter()
+            .rev()
+            .flat_map(|file| file.game_versions.iter().cloned())
+            .collect();
+        nearest_version(&one.version, &games, known)?
+    };
+    files
+        .into_iter()
+        .filter(|file| file.game_versions.contains(&target))
+        .min_by_key(|file| match file.version_type.as_str() {
+            "release" => 0,
+            "beta" => 1,
+            _ => 2,
+        })
+}
+
+/// The game manifest is newest first. Prefer nearby releases, using
+/// snapshots only when there is no published stable game to try.
+fn nearest_version(game: &str, supported: &[String], known: &[String]) -> Option<String> {
+    if supported.iter().any(|v| v == game) {
+        return None;
+    }
+    let here = known.iter().position(|v| v == game).unwrap_or(0);
+    known
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| supported.contains(v))
+        .min_by_key(|(index, v)| (is_snapshot(v), index.abs_diff(here), *index < here))
+        .map(|(_, v)| v)
+        .or_else(|| supported.iter().rev().find(|v| !is_snapshot(v)))
+        .or_else(|| supported.last())
+        .cloned()
 }
 
 /// "Iris Shaders needs this", "Iris Shaders and 2 others need this".
@@ -1677,6 +1871,18 @@ fn count_words(count: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_version_mismatch_offers_the_nearest_release() {
+        let known = ["1.22", "1.21.2", "1.21.1", "1.21", "1.20"].map(String::from);
+        let choices = ["1.22", "1.21", "1.20"].map(String::from);
+        assert_eq!(
+            nearest_version("1.21.1", &choices, &known).as_deref(),
+            Some("1.21")
+        );
+        assert_eq!(nearest_version("1.21", &choices, &known), None);
+        assert_eq!(nearest_version("1.21", &[], &known), None);
+    }
 
     #[test]
     fn words() {

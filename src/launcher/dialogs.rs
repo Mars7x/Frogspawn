@@ -176,6 +176,7 @@ impl Launcher {
                     .into_any_element()
             }
             Open::Clash {
+                release_id,
                 of,
                 project,
                 sort,
@@ -191,7 +192,7 @@ impl Launcher {
                     phase,
                     cx,
                     move |launcher, _, cx| {
-                        launcher.use_clashing(&of, project.clone(), sort, name.clone(), cx);
+                        launcher.use_clashing(&of, project.clone(), sort, release_id.clone(), name.clone(), cx);
                     },
                 )
             }

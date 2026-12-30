@@ -125,6 +125,7 @@ enum Open {
     Loader(String),
     /// Something new can't be used with something that's there.
     Clash {
+        release_id: Option<String>,
         of: String,
         project: String,
         sort: Sort,

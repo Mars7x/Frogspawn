@@ -55,6 +55,8 @@ pub fn search(search: &Search) -> Result<Results> {
 pub struct About {
     pub project: Project,
     pub maker: Option<String>,
+    pub releases: std::sync::Arc<[modrinth::Release]>,
+    pub chosen: HashMap<String, String>,
 }
 
 pub fn about(id: &str) -> Result<About> {
@@ -62,7 +64,17 @@ pub fn about(id: &str) -> Result<About> {
     let project = modrinth::project(&fetcher, id)?;
     // It's still worth showing without.
     let maker = modrinth::maker(&fetcher, id).ok().flatten();
-    Ok(About { project, maker })
+    let releases = if project.project_type == "modpack" {
+        Vec::new()
+    } else {
+        modrinth::all_releases(&fetcher, id).unwrap_or_default()
+    };
+    Ok(About {
+        project,
+        maker,
+        releases: releases.into(),
+        chosen: HashMap::new(),
+    })
 }
 
 /// Fetches pictures, telling of each as it's here, or that it can't be.
@@ -111,6 +123,7 @@ pub enum Task {
     Add {
         project: String,
         sort: Sort,
+        release_id: Option<String>,
         anyway: bool,
     },
     /// Everything that's newer.
@@ -176,6 +189,7 @@ fn run_alone(
         Task::Add {
             project,
             sort,
+            release_id,
             anyway,
         } => {
             let was = mods::identify(&fetcher, store, &one)?;
@@ -184,7 +198,15 @@ fn run_alone(
                 Some(_) => Offered::default(),
                 None => offered(&fetcher, store)?,
             };
-            let wanted = mods::wanted(&fetcher, &offered, &one, &all, &project, sort)?;
+            let wanted = mods::wanted_for(
+                &fetcher,
+                &offered,
+                &one,
+                &all,
+                &project,
+                sort,
+                release_id.as_deref(),
+            )?;
             if let Some(clash) = wanted.clash {
                 if !anyway {
                     return Ok(Outcome::Clash(clash));

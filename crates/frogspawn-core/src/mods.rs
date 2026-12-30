@@ -501,6 +501,21 @@ pub struct Wanted {
 /// The mod that runs shaders, by loader.
 const SHADERS: &str = "iris";
 
+/// A different game version may be tried, but the loader still needs to read the file.
+pub fn for_loader(file: &Release, sort: Sort, loader: Option<&Loader>) -> bool {
+    let runs = |kind: Kind| {
+        file.loaders
+            .iter()
+            .any(|s| kind.runs().contains(&s.as_str()))
+    };
+    file.file().is_some()
+        && (sort != Sort::Mod
+            || loader.map_or_else(
+                || Kind::ALL.into_iter().any(runs),
+                |loader| runs(loader.kind),
+            ))
+}
+
 /// What it takes to put `project` in `one`, which has `all`.
 pub fn wanted(
     fetcher: &Fetcher,
@@ -510,7 +525,33 @@ pub fn wanted(
     project: &str,
     sort: Sort,
 ) -> Result<Wanted> {
+    wanted_for(fetcher, offered, one, all, project, sort, None)
+}
+
+/// Only the explicitly requested file may target another game version.
+/// Loader installation, shaders' runtime and unpinned dependencies still
+/// use the game that will actually launch.
+pub fn wanted_for(
+    fetcher: &Fetcher,
+    offered: &Offered,
+    one: &Installation,
+    all: &[Added],
+    project: &str,
+    sort: Sort,
+    release_id: Option<&str>,
+) -> Result<Wanted> {
     let game = one.version.as_str();
+    let mut selected = release_id
+        .map(|id| modrinth::release(fetcher, id))
+        .transpose()?;
+    if let Some(file) = &selected
+        && (file.project_id != project
+            || Some(file.id.as_str()) != release_id
+            || sort == Sort::Pack
+            || !for_loader(file, sort, one.loader.as_ref()))
+    {
+        return Err(Error::NotFor(game.to_owned()));
+    }
     let not_for = || Error::NotFor(game.to_owned());
     let mut loader = one.loader.clone();
     let mut queue: Vec<(String, Option<String>, Sort)> = Vec::new();
@@ -518,8 +559,12 @@ pub fn wanted(
     match sort {
         Sort::Mod => queue.push((project.to_owned(), None, sort)),
         Sort::Textures | Sort::Shaders | Sort::Pack => {
-            let releases = modrinth::releases(fetcher, project, game, &[])?;
-            found.push(new(best(&releases).ok_or_else(not_for)?, sort)?);
+            if let Some(file) = selected.take() {
+                found.push(new(&file, sort)?);
+            } else {
+                let releases = modrinth::releases(fetcher, project, game, &[])?;
+                found.push(new(best(&releases).ok_or_else(not_for)?, sort)?);
+            }
             if sort == Sort::Shaders {
                 let runs = modrinth::project(fetcher, SHADERS)?;
                 queue.push((runs.id, None, Sort::Mod));
@@ -530,7 +575,10 @@ pub fn wanted(
         && let Some((project, ..)) = queue.first()
     {
         // The first loader that it and the game are both ready for.
-        let releases = modrinth::releases(fetcher, project, game, &[])?;
+        let releases = match &selected {
+            Some(file) => vec![file.clone()],
+            None => modrinth::releases(fetcher, project, game, &[])?,
+        };
         let kinds = Kind::ALL.into_iter().filter(|kind| {
             let runs = kind.runs();
             let mut names = releases.iter().flat_map(|release| &release.loaders);
@@ -550,10 +598,11 @@ pub fn wanted(
         if !seen.insert(project.clone()) {
             continue;
         }
-        let release = match exact {
+        let release = match (selected.take(), exact) {
+            (Some(file), _) => file,
             // It says which version it needs.
-            Some(version) => modrinth::release(fetcher, &version)?,
-            None => {
+            (_, Some(version)) => modrinth::release(fetcher, &version)?,
+            (_, None) => {
                 let releases = modrinth::releases(fetcher, &project, game, runs)?;
                 best(&releases).ok_or_else(not_for)?.clone()
             }

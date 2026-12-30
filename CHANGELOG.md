@@ -6,6 +6,7 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
+- Choose a specific mod, resource pack or shader version before adding it. Install anyway lets you try a file for another Minecraft version without changing the game.
 - Settings tabs sit in the title bar on desktop and stay at the bottom on phones.
 
 ### Fixed
