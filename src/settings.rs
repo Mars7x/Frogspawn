@@ -25,12 +25,22 @@ pub struct Account {
 impl Account {
     /// The same UUID as the launch command, in the game's filename format.
     pub fn save_id(&self) -> String {
-        let raw = self.member.clone().unwrap_or_else(|| frogspawn_core::signin::offline_id(&self.name));
+        let raw = self
+            .member
+            .clone()
+            .unwrap_or_else(|| frogspawn_core::signin::offline_id(&self.name));
         let id = raw.replace('-', "").to_ascii_lowercase();
         if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
             return String::new();
         }
-        format!("{}-{}-{}-{}-{}", &id[..8], &id[8..12], &id[12..16], &id[16..20], &id[20..])
+        format!(
+            "{}-{}-{}-{}-{}",
+            &id[..8],
+            &id[8..12],
+            &id[12..16],
+            &id[16..20],
+            &id[20..]
+        )
     }
 
     /// Whether a cape is one Mojang says they have.

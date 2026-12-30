@@ -2337,3 +2337,37 @@ fn a_failed_download_can_go(cx: &mut TestAppContext) {
         .update(|window, cx| launcher.update(cx, |launcher, _| launcher.delete(&id, window)));
     assert!(tried.has(|launcher| launcher.jobs.is_empty() && launcher.holds.is_empty()));
 }
+
+#[skaera::test]
+fn a_late_result_cannot_show_another_accounts_progress(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let new = Change::NewWorld("Pond".into(), Mode::Survival);
+    crate::holds::change(&tried.store, &one, new, 5).unwrap();
+    let mut old = crate::holds::look(&tried.store, &one);
+    old.worlds[0].numbers.level = 23;
+    let local = Account {
+        name: "Alex".into(),
+        ..Account::default()
+    };
+    let uuid = local.save_id();
+    let loaded = |held| News::Holds([(id.clone(), held)].into());
+    tried.hear(loaded(old.clone()));
+    assert_eq!(tried.has(|l| l.holds[&id].worlds[0].numbers.level), 23);
+    tried.launcher.update(tried.window, |launcher, cx| {
+        launcher.settings.accounts.push(local);
+        launcher.settings.me = 1;
+        launcher.dressed_anew(None, cx);
+    });
+    tried.hear(loaded(old.clone()));
+    assert_eq!(tried.has(|l| l.holds[&id].worlds[0].numbers.level), 0);
+    assert!(
+        std::iter::from_fn(|| tried.asked.try_recv().ok())
+            .any(|ask| matches!(ask, Ask::Look(_, Some(player)) if player == uuid))
+    );
+    old.player = Some(uuid);
+    old.worlds[0].numbers.level = 5;
+    tried.hear(loaded(old));
+    assert_eq!(tried.has(|l| l.holds[&id].worlds[0].numbers.level), 5);
+}

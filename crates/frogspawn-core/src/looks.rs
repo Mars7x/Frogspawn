@@ -435,7 +435,10 @@ mod tests {
     const PACK: &str = r#"{"pack":{"pack_format":15,"description":"x"}}"#;
 
     /// An installation with these packs, put there by hand.
-    pub(super) fn with_packs(version: &str, files: &[&str]) -> (tempfile::TempDir, Store, Installation) {
+    pub(super) fn with_packs(
+        version: &str,
+        files: &[&str],
+    ) -> (tempfile::TempDir, Store, Installation) {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::new(folder.path());
         let one = installation::create(&store, "One", "hill", version).unwrap();

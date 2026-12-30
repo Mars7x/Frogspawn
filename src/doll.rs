@@ -455,9 +455,11 @@ impl Dressed {
 
 impl Limb {
     fn show(&self, view: &View, pieces: &mut Vec<Piece>, piece: &mut impl FnMut(Colour, &[Piece])) {
-        let mut sheets = |sheets: &[Sheet], piece: &mut dyn FnMut(Colour, &[Piece])| {
+        let mut sheets = |sheets: &[Sheet], back: bool, piece: &mut dyn FnMut(Colour, &[Piece])| {
             for sheet in sheets {
-                if let Some(light) = view.light(sheet.pieces[0][0], sheet.out) {
+                let light = view.light(sheet.pieces[0][0], sheet.out);
+                if light.is_none() == back {
+                    let light = light.unwrap_or_else(|| view.lights(sheet.out));
                     pieces.clear();
                     let placed = sheet.pieces.iter();
                     pieces.extend(placed.map(|corners| corners.map(|at| view.place(at))));
@@ -465,8 +467,11 @@ impl Limb {
                 }
             }
         };
-        sheets(&self.sides, piece);
-        sheets(&self.tops, piece);
+        // The outer box is two-sided. Its far edges can show through
+        // transparent texels around the silhouette, but never through skin.
+        sheets(&self.tops, true, piece);
+        sheets(&self.sides, false, piece);
+        sheets(&self.tops, false, piece);
     }
 }
 
@@ -574,7 +579,7 @@ impl View {
     fn lights(&self, out: Point) -> f32 {
         let [x, y, z] = self.turn(out);
         // Never more than its own colour: a pale one would go white.
-        (0.6 + 0.5 * (x * -0.38 + y * 0.57 + z * 0.73).max(0.)).min(1.)
+        (0.69 + 0.28 * (x * -0.36 + y * 0.7 + z * 0.52).max(0.)).min(1.)
     }
 }
 

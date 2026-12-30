@@ -307,7 +307,9 @@ pub fn saved_player(store: &Store) -> Option<String> {
 
 pub fn all(store: &Store, all: Vec<Installation>, player: Option<&str>) -> AllHolds {
     std::thread::scope(|scope| {
-        let read = |one: Installation| scope.spawn(move || (one.id.clone(), look_for(store, &one, player)));
+        let read = |one: Installation| {
+            scope.spawn(move || (one.id.clone(), look_for(store, &one, player)))
+        };
         let reading: Vec<_> = all.into_iter().map(read).collect();
         reading
             .into_iter()
@@ -362,7 +364,13 @@ fn look_for(store: &Store, one: &Installation, player: Option<&str>) -> Holds {
 
 /// Draws the world in `home`, once for each time it's played. One with no land
 /// to show yet has a portal to it, unless the game made a picture of it.
-fn draw(game: &Path, home: &Path, world: &World, folder: &Path, player: Option<&str>) -> Result<Option<Drawn>> {
+fn draw(
+    game: &Path,
+    home: &Path,
+    world: &World,
+    folder: &Path,
+    player: Option<&str>,
+) -> Result<Option<Drawn>> {
     let mut hasher = DefaultHasher::new();
     world.folder.hash(&mut hasher);
     if let Some(id) = player {

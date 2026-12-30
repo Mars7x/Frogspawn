@@ -53,13 +53,24 @@ pub fn read(game: &Path, home: &Path, ahead: i64) -> Result<Option<Scene>> {
 }
 
 /// Show the selected player's position, or spawn for a new player.
-pub fn read_for(game: &Path, home: &Path, ahead: i64, selected: Option<&str>) -> Result<Option<Scene>> {
+pub fn read_for(
+    game: &Path,
+    home: &Path,
+    ahead: i64,
+    selected: Option<&str>,
+) -> Result<Option<Scene>> {
     let held = crate::guard::hold(game, home)?;
     let home = held.as_ref();
     let level = unzipped(home, &home.join("level.dat"))?;
     let level = level.get("Data").unwrap_or(&level);
     let player = last_player(home, selected);
-    let player = player.as_ref().or_else(|| if selected.is_none() { level.get("Player") } else { None });
+    let player = player.as_ref().or_else(|| {
+        if selected.is_none() {
+            level.get("Player")
+        } else {
+            None
+        }
+    });
     let Some(at) = player.and_then(Spot::of).or_else(|| Spot::start(level)) else {
         return Ok(None);
     };

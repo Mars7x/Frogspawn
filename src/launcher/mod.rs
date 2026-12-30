@@ -961,7 +961,7 @@ impl Launcher {
         let player = self.save_id();
         for (id, mut holds) in holds {
             // A read started before switching accounts may finish afterwards.
-            if holds.player != player {
+            if !holds.worlds.is_empty() && holds.player != player {
                 self.look_at(&id);
                 continue;
             }
@@ -981,7 +981,9 @@ impl Launcher {
     }
 
     fn save_id(&self) -> Option<String> {
-        self.settings.account().map(crate::settings::Account::save_id)
+        self.settings
+            .account()
+            .map(crate::settings::Account::save_id)
     }
 
     fn refresh_player(&mut self) {
@@ -989,6 +991,7 @@ impl Launcher {
         let mut reload = Vec::new();
         for one in &self.all {
             if let Some(held) = self.holds.get_mut(&one.id)
+                && !held.worlds.is_empty()
                 && held.player != player
             {
                 held.player.clone_from(&player);
