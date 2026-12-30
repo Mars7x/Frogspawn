@@ -524,7 +524,7 @@ impl Launcher {
             .align(skaera::widgets::menu::Align::Start)
             .focus_ring(&self.ring);
         match self.phone {
-            true => button.floating().build(style, window, cx),
+            true => button.mobile_header().build(style, window, cx),
             false => button.build(style, window, cx),
         }
     }

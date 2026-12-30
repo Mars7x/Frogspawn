@@ -249,7 +249,7 @@ impl Launcher {
             .popover(card)
             .focus_ring(&self.ring);
         Some(match self.phone {
-            true => div().child(button.in_pill().build(style, window, cx)),
+            true => div().child(button.mobile_header().build(style, window, cx)),
             false => div()
                 .pr(px(space::XS))
                 .child(button.build(style, window, cx)),

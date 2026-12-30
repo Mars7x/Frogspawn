@@ -12,10 +12,10 @@ use frogspawn_core::launch::Place;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use skaera::widgets::motion::{self, Places, Swap};
 use skaera::widgets::navigation::breakpoints::switcher_at_foot;
-use skaera::widgets::navigation::{PictureSpot, floating_palette};
+use skaera::widgets::navigation::PictureSpot;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    Button, ButtonPill, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage,
+    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage,
     PictureCard, ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
@@ -557,21 +557,18 @@ impl Launcher {
                 .build_with(style, ring);
             header = header.title(tabs);
         }
-        // On a phone those side by side share a pill, and one alone is round.
-        let shared = match self.phone {
-            true => floating_palette(style),
-            false => style.clone(),
-        };
-        let header = match self.downloads_button(&shared, window, cx) {
+        let header = match self.downloads_button(style, window, cx) {
             Some(downloads) if self.phone => {
-                let menu = self.main_menu(cx).in_pill();
-                let menu = menu.build(&shared, window, cx);
-                let pill = ButtonPill::new("header-pill").button(downloads);
-                header.end(pill.button(menu).build(style))
+                let menu = self.main_menu(cx).mobile_header();
+                let menu = menu.build(style, window, cx);
+                header.end(HeaderBar::actions(
+                    "header-pill",
+                    [downloads.into_any_element(), menu.into_any_element()],
+                ))
             }
             downloads => {
                 let menu = self.main_menu(cx);
-                let menu = if self.phone { menu.floating() } else { menu };
+                let menu = if self.phone { menu.mobile_header() } else { menu };
                 let header = header.when_some(downloads, HeaderBar::end);
                 header.end(menu.build(style, window, cx))
             }

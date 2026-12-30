@@ -265,7 +265,7 @@ impl Launcher {
         let back = match self.phone {
             true => {
                 let back = Button::new("back")
-                    .floating()
+                    .mobile_header()
                     .size(ButtonSize::Icon)
                     .icon("go-previous")
                     .label("Back")
