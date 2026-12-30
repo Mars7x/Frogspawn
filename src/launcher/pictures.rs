@@ -11,12 +11,67 @@ use skaera::widgets::{
     Button, ButtonSize, Dialog, GridLayout, GridView, Item, NavigationPage, SelectionMode, Spinner,
     StatusPage, Style, Windowing,
 };
+use skaera::widgets::{
+    ContextMenuArea, Menu, MenuButton, MenuItem, Popover, PopoverMenu, picture::Swipe,
+};
 use skaera::{
     AnyElement, ClipboardItem, Context, FontWeight, Image, ImageFormat, ObjectFit, Window, div,
     img, prelude::*, px,
 };
+use skaera::{Bounds, KeyDownEvent, Pixels, canvas, point, size};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+#[derive(Clone)]
+pub(super) struct Target {
+    shot: Screenshot,
+    bounds: Bounds<Pixels>,
+    confirm: bool,
+    open: bool,
+}
+
+fn stamp(shot: &Screenshot) -> (String, String) {
+    let Ok(at) = Timestamp::try_from(shot.taken) else {
+        return ("Unknown date".into(), String::new());
+    };
+    let mut date = day(at);
+    if let Some(first) = date.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    (
+        date,
+        at.to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%H:%M")
+            .to_string(),
+    )
+}
+
+fn layout(
+    shots: &[Screenshot],
+    width: f32,
+    phone: bool,
+) -> Vec<(std::ops::Range<usize>, usize, Option<String>)> {
+    let mut rows = Vec::new();
+    let mut first = 0;
+    let columns = if phone {
+        2
+    } else {
+        (((width + GAP) / (SHOT + GAP)).floor() as usize).max(2)
+    };
+    for group in shots.chunk_by(|a, b| stamp(a).0 == stamp(b).0) {
+        let end = first + group.len();
+        let mut heading = Some(stamp(&group[0]).0);
+        if phone || shots.len() == 1 {
+            rows.push((first..first + 1, 1, heading.take()));
+            first += 1;
+        }
+        if first < end {
+            rows.push((first..end, columns, heading));
+        }
+        first = end;
+    }
+    rows
+}
 
 /// More than any screenshot is, in bytes.
 const LARGEST: u64 = 256 << 20;
@@ -24,11 +79,11 @@ const LARGEST: u64 = 256 << 20;
 const SHOT: f32 = 300.;
 const GAP: f32 = 14.;
 /// The words under one.
-const WORDS: f32 = 26.;
+const WORDS: f32 = 48.;
 
 impl Launcher {
     pub(super) fn screenshots_page(
-        &self,
+        &mut self,
         room: f32,
         style: &Style,
         window: &mut Window,
@@ -63,6 +118,11 @@ impl Launcher {
             );
         }
         let (side, width) = page_room(room, WIDEST);
+        self.shot_columns = if self.phone {
+            2
+        } else {
+            (((width + GAP) / (SHOT + GAP)).floor() as usize).max(2)
+        };
         let same = self.same_near(&self.shots_scroll, style);
         let inside = Self::still(
             cx,
@@ -70,7 +130,7 @@ impl Launcher {
             same,
             move |launcher, style, window, cx| launcher.shots_inside(width, style, window, cx),
         );
-        page.scroll(&self.shots_scroll.0).content(self.comes(
+        let content = self.comes(
             column(
                 "screenshots-page",
                 &self.shots_scroll,
@@ -80,7 +140,13 @@ impl Launcher {
                 style,
             ),
             style,
-        ))
+        );
+        page.scroll(&self.shots_scroll.0).content(
+            div()
+                .size_full()
+                .child(content)
+                .children(self.context_shot(style, cx)),
+        )
     }
 
     fn shots_inside(
@@ -90,95 +156,223 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shown: Rc<Vec<(Screenshot, String)>> = Rc::new(
-            self.shown_shots()
-                .map(|shot| (shot.clone(), self.shot_words(shot)))
-                .collect(),
-        );
-        let across = ((width + GAP) / (SHOT + GAP)).floor().max(1.);
-        let wide = ((width - GAP * (across - 1.)) / across).floor();
-        let tall = (wide * 10. / 16.).round();
-        let (muted, items, opened) = (style.muted, shown.clone(), shown.clone());
-        let launcher = cx.entity().downgrade();
-        let moved = launcher.clone();
-        let grid = GridView::new(
-            "screenshots",
-            Windowing::in_page(&self.shots_rows, &self.shots_scroll.0),
-            shown.len(),
-            GridLayout::fixed(across as usize, wide, tall + WORDS, GAP),
-            move |at, _, _| {
-                let (shot, words) = &items[at];
-                let content = div()
-                    .size_full()
-                    .child(
-                        img(shot.small.clone())
-                            .w_full()
-                            .h(px(tall))
-                            .rounded(px(radius::ROW))
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    .child(
-                        div()
-                            .px(px(space::XS))
-                            .h(px(WORDS))
-                            .line_height(px(WORDS))
-                            .text_size(text::SECONDARY.px())
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(muted)
-                            .truncate()
-                            .child(words.clone()),
-                    );
-                Item::new(words.clone(), content)
-            },
-        )
-        .label("Screenshots")
-        .mode(SelectionMode::None)
-        .single_click_activate(true)
-        .cursor(Some(self.shots_at.min(shown.len().saturating_sub(1))))
-        .focus(&self.shots_focus)
-        .focus_ring(&self.ring)
-        .on_select(move |change, _, cx| {
-            let Some(at) = change.cursor() else {
-                return;
-            };
-            let _ = moved.update(cx, |launcher, cx| {
-                launcher.shots_at = at;
-                cx.notify();
-            });
-        })
-        .on_activate(move |at, window, cx| {
-            let Some((shot, _)) = opened.get(at) else {
-                return;
-            };
-            let _ = launcher.update(cx, |launcher, cx| {
-                launcher.show_dialog(Open::Screenshot(shot.path.clone()), window, cx);
-                cx.notify();
-            });
-        })
-        .build(style, window, cx);
-        div()
+        self.shot_bounds.borrow_mut().clear();
+        let shots: Vec<_> = self.shown_shots().cloned().collect();
+        let cursor = self.shots_at.min(shots.len().saturating_sub(1));
+        let mut gallery = div()
             .flex()
             .flex_col()
+            .items_center()
             .gap(px(space::M))
-            .children(self.shot_choices(self.shots.as_deref().unwrap_or_default(), style, cx))
-            .child(grid)
-            .into_any_element()
+            .children(self.shot_choices(self.shots.as_deref().unwrap_or_default(), style, cx));
+        let single = shots.len() == 1;
+        let content_width = if single {
+            width
+                .min(800.)
+                .min((f32::from(window.viewport_size().height) - 206.).max(140.) * 16. / 9.)
+        } else {
+            width
+        };
+        if single && !self.phone {
+            let space = f32::from(window.viewport_size().height) - 226. - content_width * 9. / 16.;
+            gallery = gallery.pt(px((space * 0.5).max(0.)));
+        }
+        let rows = layout(&shots, width, self.phone);
+        let captions: Rc<Vec<_>> = Rc::new(shots.iter().map(|s| self.caption(s)).collect());
+        let shots = Rc::new(shots);
+        for (range, cols, heading) in rows {
+            if let Some(date) = heading.filter(|_| !single) {
+                gallery =
+                    gallery.child(div().w_full().font_weight(FontWeight::SEMIBOLD).child(date));
+            }
+            let wide = ((content_width - GAP * (cols - 1) as f32) / cols as f32).floor();
+            let tall = (wide * 9. / 16.).round();
+            let start = range.start;
+            let items = shots.clone();
+            let words = captions.clone();
+            let owner = cx.entity().downgrade();
+            let drawn = self.shot_bounds.clone();
+            let muted = style.muted;
+            let mut grid = GridView::new(
+                format!("shots-{start}"),
+                Windowing::in_page(&self.shots_rows, &self.shots_scroll.0),
+                range.len(),
+                GridLayout::fixed(cols, wide, tall + WORDS, GAP),
+                move |index, _, _| {
+                    let at = start + index;
+                    let shot = &items[at];
+                    let (name, install) = &words[at];
+                    let (date, time) = stamp(shot);
+                    let source = install.clone().unwrap_or_default();
+                    let label = format!("{name} {source} {date} {time}");
+                    let detail = if single {
+                        format!("{source}  {date} · {time}")
+                    } else {
+                        source
+                    };
+                    let handle = owner.clone();
+                    let record = drawn.clone();
+                    let target = shot.clone();
+                    let content = ContextMenuArea::new(("capture", at))
+                        .size_full()
+                        .on_request(move |req, _, cx| {
+                            let _ = handle.update(cx, |app, cx| {
+                                let half = point(px(22.), px(22.));
+                                let bounds =
+                                    if app.phone {
+                                        Bounds::new(req.position - half, size(px(44.), px(44.)))
+                                    } else {
+                                        app.shot_bounds.borrow().get(&at).copied().unwrap_or(
+                                            Bounds::new(req.position, size(px(1.), px(1.))),
+                                        )
+                                    };
+                                app.shot_menu = Some(Target {
+                                    shot: target.clone(),
+                                    bounds,
+                                    confirm: false,
+                                    open: true,
+                                });
+                                cx.notify();
+                            });
+                        })
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .child(
+                                    img(if single {
+                                        shot.path.clone()
+                                    } else {
+                                        shot.small.clone()
+                                    })
+                                    .w_full()
+                                    .h(px(tall))
+                                    .rounded(px(radius::ROW))
+                                    .object_fit(if single {
+                                        ObjectFit::Contain
+                                    } else {
+                                        ObjectFit::Cover
+                                    }),
+                                )
+                                // nothing-custom: game, only measures the capture for its keyboard menu.
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            record.borrow_mut().insert(at, bounds);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(4.))
+                                        .pt(px(4.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_size(text::SECONDARY.px())
+                                        .child(
+                                            div().flex_1().min_w_0().truncate().child(name.clone()),
+                                        )
+                                        .when(!single, |row| {
+                                            row.child(div().text_color(muted).child(time))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(4.))
+                                        .text_color(muted)
+                                        .text_size(text::SECONDARY.px())
+                                        .truncate()
+                                        .child(detail),
+                                ),
+                        );
+                    Item::new(label, content)
+                },
+            )
+            .label("Screenshots")
+            .mode(SelectionMode::None)
+            .single_click_activate(true)
+            .keys(false);
+            if range.contains(&cursor) {
+                grid = grid
+                    .focus(&self.shots_focus)
+                    .focus_ring(&self.ring)
+                    .cursor(Some(cursor - start));
+            }
+            let handle = cx.entity().downgrade();
+            let grid = grid
+                .on_activate(move |at, window, cx| {
+                    let _ = handle.update(cx, |app, cx| app.open_shot(start + at, window, cx));
+                })
+                .build(style, window, cx);
+            gallery = gallery.child(div().w(px(content_width)).child(grid));
+        }
+        if single {
+            gallery = gallery.child(
+                div()
+                    .flex()
+                    .gap(px(space::S))
+                    .child(self.copy_button(&shots[0].path, false, style, cx))
+                    .child(
+                        self.button(
+                            "expand-shot",
+                            Button::new("expand-shot")
+                                .flat()
+                                .icon("view-fullscreen")
+                                .size(ButtonSize::Icon)
+                                .label("Open viewer"),
+                            style,
+                            cx,
+                            |app, w, cx| app.open_shot(0, w, cx),
+                        ),
+                    ),
+            );
+        }
+        gallery.into_any_element()
     }
 
+    fn open_shot(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.shown_shots().nth(at).map(|s| s.path.clone());
+        if let Some(path) = path {
+            self.shots_at = at;
+            self.heard += 1;
+            window.focus(&self.shots_focus);
+            self.show_dialog(Open::Screenshot(path), window, cx);
+            self.center_strip(at, window);
+            cx.notify();
+        }
+    }
+    fn center_strip(&self, at: usize, window: &Window) {
+        self.film.0.set_offset(point(
+            px((f32::from(window.viewport_size().width) * 0.5 - 48. - at as f32 * 96.).min(0.)),
+            px(0.),
+        ));
+    }
+    fn jump(&mut self, at: usize, window: &Window) {
+        let path = self.shown_shots().nth(at).map(|s| s.path.clone());
+        if let Some(path) = path {
+            self.open = Some(Open::Screenshot(path));
+            self.viewer.reset();
+            self.center_strip(at, window);
+        }
+    }
+    fn caption(&self, shot: &Screenshot) -> (String, Option<String>) {
+        let name = self
+            .one(&shot.of)
+            .map_or_else(|| shot.of.clone(), |i| i.name.clone());
+        match &shot.world {
+            Some(world) => (world.clone(), Some(name)),
+            None => (name, None),
+        }
+    }
     /// Those shown: all, or one installation's.
     fn shown_shots(&self) -> impl Iterator<Item = &Screenshot> {
         let of = self.shots_of.as_ref();
         let all = self.shots.iter().flatten();
         all.filter(move |shot| of.is_none_or(|of| *of == shot.of))
-    }
-
-    /// "My Minecraft, yesterday".
-    fn shot_words(&self, shot: &Screenshot) -> String {
-        let name = self.one(&shot.of).map_or("", |one| one.name.as_str());
-        match Timestamp::try_from(shot.taken) {
-            Ok(taken) => format!("{name}, {}", day(taken)),
-            Err(_) => name.to_owned(),
-        }
     }
 
     /// All, or one installation's, where more than one has any.
@@ -208,86 +402,547 @@ impl Launcher {
                     .chosen(chosen),
                 style,
                 cx,
-                move |launcher, _, _| launcher.shots_of = id.clone(),
+                move |launcher, _, _| {
+                    launcher.shots_of = id.clone();
+                    launcher.shots_at = 0;
+                    launcher.shots_scroll.to_top();
+                    launcher.heard += 1;
+                },
             )
         });
         Some(div().flex().flex_wrap().gap(px(space::S)).children(choices))
     }
 
-    /// One, as large as the window has room for.
-    pub(super) fn screenshot_dialog(
+    fn copy_button(
         &self,
         path: &Path,
-        phase: Phase,
+        icon: bool,
         style: &Style,
-        window: &Window,
         cx: &Context<Self>,
-    ) -> AnyElement {
-        let shown: Vec<&Screenshot> = self.shown_shots().collect();
-        let at = shown.iter().position(|shot| shot.path == path);
-        let title = at.map(|at| self.shot_words(shown[at])).unwrap_or_default();
-        let step = |by: isize, id: &'static str, icon: &'static str, label: &'static str| {
-            let to = at.and_then(|at| at.checked_add_signed(by));
-            let to = to
-                .and_then(|to| shown.get(to))
-                .map(|shot| shot.path.clone());
-            let button = Button::new(id)
-                .flat()
-                .size(ButtonSize::Icon)
-                .icon(icon)
-                .label(label)
-                .disabled(to.is_none());
-            self.button(id, button, style, cx, move |launcher, _, _| {
-                if let Some(to) = &to {
-                    launcher.open = Some(Open::Screenshot(to.clone()));
-                }
-            })
-        };
+    ) -> skaera::Stateful<skaera::Div> {
         let copied: PathBuf = path.to_owned();
         let copy = Button::new("copy-shot")
             .flat()
             .size(ButtonSize::Icon)
             .icon("edit-copy")
+            .touch(self.phone)
             .label("Copy");
-        let copy = self.button("copy-shot", copy, style, cx, move |_, _, cx| {
-            let copied = copied.clone();
-            let read = cx.background_spawn(async move {
-                // The game can put anything there.
-                let folder = copied.parent().unwrap_or(&copied);
-                guard::read(folder, &copied, LARGEST)
-            });
-            cx.spawn(async move |launcher, cx| {
-                let read = read.await;
-                launcher.update(cx, |launcher, cx| match read {
-                    Ok(bytes) => {
-                        let image = Image::from_bytes(ImageFormat::Png, bytes);
-                        cx.write_to_clipboard(ClipboardItem::new_image(&image));
-                        launcher.say("Copied", cx);
-                    }
-                    Err(error) => launcher.fail("It couldn’t be copied", error, cx),
-                })
-            })
-            .detach();
+        let copy = if icon {
+            copy
+        } else {
+            copy.size(ButtonSize::Medium)
+        };
+        self.button("copy-shot", copy, style, cx, move |_, _, cx| {
+            Self::copy_shot(copied.clone(), cx)
+        })
+    }
+
+    fn copy_shot(copied: PathBuf, cx: &mut Context<Self>) {
+        let read = cx.background_spawn(async move {
+            // The game can put anything there.
+            let folder = copied.parent().unwrap_or(&copied);
+            guard::read(folder, &copied, LARGEST)
         });
-        let room = window.viewport_size();
-        let wide = (f32::from(room.width) - 96.).clamp(280., 1000.);
-        let tall = (wide * 9. / 16.).min(f32::from(room.height) - 190.);
-        Dialog::new("screenshot")
-            .title(title)
-            .header_start(step(-1, "shot-before", "go-previous", "Previous"))
-            .header_start(step(1, "shot-after", "go-next", "Next"))
-            .header_end(copy)
-            .close_button(true)
-            .content_width(wide)
-            .focus_ring(&self.ring)
-            .phase(phase)
-            .on_close(Self::act(cx, |launcher, _, _| launcher.close_dialog()))
+        cx.spawn(async move |launcher, cx| {
+            let read = read.await;
+            launcher.update(cx, |launcher, cx| match read {
+                Ok(bytes) => {
+                    let image = Image::from_bytes(ImageFormat::Png, bytes);
+                    cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                    launcher.say("Copied", cx);
+                }
+                Err(error) => launcher.fail("It couldn’t be copied", error, cx),
+            })
+        })
+        .detach();
+    }
+
+    fn cancel_delete(&mut self) {
+        self.shot_trash = false;
+        if let Some(target) = &mut self.shot_menu {
+            target.open = false;
+        }
+    }
+
+    fn delete_capture(&mut self, shot: &Screenshot, window: &Window, cx: &mut Context<Self>) {
+        self.cancel_delete();
+        let Some(one) = self.one(&shot.of) else {
+            self.fail("Couldn’t delete screenshot", "Installation unavailable", cx);
+            return;
+        };
+        let Some(index) = self.shown_shots().position(|s| s == shot) else {
+            self.fail("Couldn’t delete screenshot", "Screenshot changed", cx);
+            return;
+        };
+        if let Err(e) = crate::screenshots::delete(&self.store, one, shot) {
+            self.fail("Couldn’t delete screenshot", e, cx);
+            return;
+        }
+        if let Some(all) = &mut self.shots {
+            all.retain(|s| s != shot);
+        }
+        let count = self.shown_shots().count();
+        self.shot_bounds.borrow_mut().clear();
+        self.shots_at =
+            (self.shots_at - usize::from(index < self.shots_at)).min(count.saturating_sub(1));
+        if matches!(self.open, Some(Open::Screenshot(_))) {
+            if count == 0 {
+                self.close_dialog();
+            } else {
+                self.jump(index.min(count - 1), window);
+            }
+        }
+        if count == 0 {
+            self.shots_of = None;
+        }
+        self.heard += 1;
+    }
+
+    fn confirm_menu(&self, shot: Screenshot, cx: &Context<Self>) -> Menu {
+        Menu::new().section(
+            Some("Delete screenshot?"),
+            Menu::new()
+                .item(
+                    MenuItem::new("shot-cancel", "Cancel")
+                        .default(true)
+                        .on_activate(Self::act(cx, |app, _, _| app.cancel_delete())),
+                )
+                .item(
+                    MenuItem::new("shot-delete", "Delete")
+                        .destructive(true)
+                        .on_activate(Self::act(cx, move |app, w, cx| {
+                            app.delete_capture(&shot, w, cx)
+                        })),
+                ),
+        )
+    }
+
+    fn confirmation(&self, shot: Screenshot, style: &Style, cx: &Context<Self>) -> Popover {
+        let cancel = self.button(
+            "shot-cancel",
+            Button::new("shot-cancel").label("Cancel"),
+            style,
+            cx,
+            |app, _, _| app.cancel_delete(),
+        );
+        let delete = self.button(
+            "shot-delete",
+            Button::new("shot-delete").label("Delete").destructive(),
+            style,
+            cx,
+            move |app, w, cx| app.delete_capture(&shot, w, cx),
+        );
+        Popover::new("confirm-shot")
+            .glass(true)
+            .width(238.)
+            .label("Delete screenshot?")
+            .initial_focus(&self.ring.handle("shot-cancel".into(), cx))
+            .on_close(Self::act(cx, |app, _, _| app.cancel_delete()))
             .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .p(px(12.))
+                    .gap(px(12.))
+                    .items_center()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Delete screenshot?"),
+                    )
+                    .child(div().flex().gap(px(8.)).child(cancel).child(delete)),
+            )
+    }
+
+    fn context_shot(&self, style: &Style, cx: &Context<Self>) -> Option<AnyElement> {
+        let Target {
+            shot,
+            bounds,
+            confirm,
+            open,
+        } = self.shot_menu.clone()?;
+        if confirm && !self.phone {
+            return Some(
+                self.confirmation(shot, style, cx)
+                    .anchor(bounds)
+                    .open(open)
+                    .into_any_element(),
+            );
+        }
+        let menu = if confirm {
+            self.confirm_menu(shot, cx)
+        } else {
+            let copy = shot.path.clone();
+            let menu = Menu::new().item(
+                MenuItem::new("copy-shot", "Copy screenshot")
+                    .icon("edit-copy")
+                    .on_activate(Self::act(cx, move |_, _, cx| {
+                        Self::copy_shot(copy.clone(), cx)
+                    })),
+            );
+            let delete = MenuItem::new("ask-shot", "Delete screenshot")
+                .icon("trash")
+                .destructive(true);
+            if self.phone {
+                menu.submenu(delete, self.confirm_menu(shot, cx))
+            } else {
+                menu.item(delete.on_activate(Self::act(cx, move |app, _, _| {
+                    app.shot_menu = Some(Target {
+                        shot: shot.clone(),
+                        bounds,
+                        confirm: true,
+                        open: true,
+                    });
+                })))
+            }
+        };
+        let popup = PopoverMenu::new("capture-menu", menu)
+            .anchor(bounds)
+            .glass(true)
+            .keyboard(confirm)
+            .touch(self.phone)
+            .open(open)
+            .on_close(Self::act(cx, move |app, _, _| {
+                if app.shot_menu.as_ref().is_some_and(|t| t.confirm == confirm) {
+                    app.cancel_delete();
+                }
+            }));
+        Some(
+            if self.phone {
+                popup.expanding_context()
+            } else {
+                popup
+            }
+            .into_any_element(),
+        )
+    }
+
+    pub(super) fn shot_keys(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.tab != super::Tab::Screenshots
+            || self.shot_trash
+            || self.shot_menu.as_ref().is_some_and(|m| m.open)
+        {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        if let Some(Open::Screenshot(path)) = &self.open {
+            let at = self
+                .shown_shots()
+                .position(|s| s.path == *path)
+                .unwrap_or(0);
+            if key == "left" && event.keystroke.modifiers.alt {
+                self.close_dialog();
+                return true;
+            }
+            if event.keystroke.modifiers.modified() {
+                return false;
+            }
+            match key {
+                "delete" => self.shot_trash = true,
+                "left" | "right" if !self.viewer.zoomed() => self.jump(
+                    if key == "left" {
+                        at.saturating_sub(1)
+                    } else {
+                        at + 1
+                    },
+                    window,
+                ),
+                "0" => self.viewer.reset(),
+                "=" | "-" | "+" => self.viewer.toggle(),
+                _ => return false,
+            }
+            return true;
+        }
+        if self.open.is_some()
+            || !self.shots_focus.is_focused(window)
+            || event.keystroke.modifiers.modified()
+        {
+            return false;
+        }
+        let count = self.shown_shots().count();
+        if count == 0 {
+            return false;
+        }
+        let at = self.shots_at.min(count - 1);
+        match key {
+            "delete" => {
+                let Some(shot) = self.shown_shots().nth(at).cloned() else {
+                    return false;
+                };
+                let Some(bounds) = self.shot_bounds.borrow().get(&at).copied() else {
+                    return false;
+                };
+                self.shot_menu = Some(Target {
+                    shot,
+                    bounds,
+                    confirm: true,
+                    open: true,
+                });
+            }
+            "enter" | "space" => self.open_shot(at, window, cx),
+            "left" | "right" | "up" | "down" => {
+                let bounds = self.shot_bounds.borrow();
+                let vertical = matches!(key, "up" | "down");
+                let prev = matches!(key, "left" | "up");
+                let fallback = if vertical { self.shot_columns } else { 1 };
+                let step = if prev {
+                    at.saturating_sub(fallback)
+                } else {
+                    (at + fallback).min(count - 1)
+                };
+                // Vertical arrows follow visual rows, including the full-width lead.
+                self.shots_at = if vertical && let Some(here) = bounds.get(&at) {
+                    bounds
+                        .iter()
+                        .filter(|(_, b)| {
+                            if prev {
+                                b.top() < here.top()
+                            } else {
+                                b.top() > here.top()
+                            }
+                        })
+                        .min_by_key(|(_, b)| {
+                            (
+                                f32::from((b.top() - here.top()).abs()) as i32,
+                                f32::from((b.left() - here.left()).abs()) as i32,
+                            )
+                        })
+                        .map_or(step, |(&i, _)| i.min(count - 1))
+                } else {
+                    step
+                };
+                if let Some(b) = bounds.get(&self.shots_at) {
+                    let scroll = &self.shots_scroll.0;
+                    let base = scroll.bounds().top() + scroll.offset().y;
+                    let foot = if self.phone { 80. } else { 0. };
+                    if let Some(to) = skaera::widgets::collections::reveal_offset(
+                        scroll,
+                        f32::from(b.top() - base),
+                        f32::from(b.bottom() - base) + foot,
+                    ) {
+                        scroll.set_offset(point(px(0.), px(to)));
+                    }
+                }
+                self.heard += 1;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn screenshot_dialog(
+        &self,
+        path: &Path,
+        phase: Phase,
+        style: &Style,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown: Vec<_> = self.shown_shots().collect();
+        let at = shown.iter().position(|s| s.path == path).unwrap_or(0);
+        let count = shown.len();
+        let Some(shot) = shown.get(at).copied() else {
+            return Dialog::new("missing-shot")
+                .title("Screenshot unavailable")
+                .close_button(true)
+                .on_close(Self::act(cx, |app, _, _| app.close_dialog()))
+                .into_any_element();
+        };
+        let (name, source) = self.caption(shot);
+        let (day, time) = stamp(shot);
+        let detail = format!(
+            "{}{day} · {time}",
+            source.map_or(String::new(), |s| format!("{s} · "))
+        );
+        let zoomed = self.viewer.zoomed();
+        let zoom = self.button(
+            "zoom-shot",
+            Button::new("zoom-shot")
+                .touch(self.phone)
+                .flat()
+                .size(ButtonSize::Icon)
+                .icon(if zoomed {
+                    "view-restore"
+                } else {
+                    "view-fullscreen"
+                })
+                .label(if zoomed { "Fit" } else { "Zoom in" }),
+            style,
+            cx,
+            |app, _, _| app.viewer.toggle(),
+        );
+        let trash = MenuButton::new("trash-shot")
+            .icon("trash")
+            .label("Delete screenshot")
+            .focus_ring(&self.ring)
+            .open(self.shot_trash)
+            .on_toggle(cx.listener(|app, open: &bool, _, cx| {
+                app.shot_trash = *open;
+                cx.notify();
+            }));
+        let trash = if self.phone {
+            trash
+                .mobile_header()
+                .menu(self.confirm_menu(shot.clone(), cx))
+        } else {
+            trash.popover(self.confirmation(shot.clone(), style, cx))
+        };
+        let trash = trash.build(style, window, cx);
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().child(name))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(text::SECONDARY.px())
+                    .text_color(style.muted)
+                    .child(detail),
+            );
+        let owner = cx.entity().downgrade();
+        let image = self
+            .viewer
+            .build(
                 img(path.to_owned())
-                    .w_full()
-                    .h(px(tall))
-                    .rounded(px(radius::ROW))
+                    .size_full()
                     .object_fit(ObjectFit::Contain),
+                move |swipe, w, cx| {
+                    let _ = owner.update(cx, |app, cx| {
+                        match swipe {
+                            Swipe::Next => app.jump(at + 1, w),
+                            Swipe::Previous => app.jump(at.saturating_sub(1), w),
+                            Swipe::Dismiss => app.close_dialog(),
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+            .debug_selector(|| "shot-image".into())
+            .flex_1()
+            .min_h_0()
+            .w_full();
+        let step = |previous: bool| {
+            let (id, icon, label, disabled, to) = if previous {
+                (
+                    "shot-before",
+                    "go-previous",
+                    "Previous",
+                    at == 0,
+                    at.saturating_sub(1),
+                )
+            } else {
+                ("shot-after", "go-next", "Next", at + 1 >= count, at + 1)
+            };
+            self.button(
+                id,
+                Button::new(id)
+                    .flat()
+                    .touch(self.phone)
+                    .size(ButtonSize::Icon)
+                    .icon(icon)
+                    .label(label)
+                    .disabled(disabled),
+                style,
+                cx,
+                move |app, w, _| app.jump(to, w),
+            )
+        };
+        let strip = (self.phone && count > 1).then(|| {
+            let row = div()
+                .flex()
+                .gap(px(8.))
+                .p(px(4.))
+                .w(px(count as f32 * 96.))
+                .children(shown.iter().enumerate().map(|(index, item)| {
+                    let switch = Self::act(cx, move |app, w, _| app.jump(index, w));
+                    let label = format!("Show screenshot {} of {count}", index + 1);
+                    let el = div()
+                        .id(("thumb", index))
+                        .flex_none()
+                        .w(px(88.))
+                        .h(px(52.))
+                        .rounded(px(radius::ROW))
+                        .border_2()
+                        .border_color(if index == at { style.text } else { style.main })
+                        .overflow_hidden()
+                        .role(skaera::Role::Button)
+                        .aria_label(label)
+                        .cursor_pointer()
+                        .on_click(move |_, w, cx| switch(w, cx))
+                        .child(
+                            img(item.small.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Cover),
+                        );
+                    self.ring
+                        .control(el, ("thumb", index).into(), radius::ROW, cx)
+                }));
+            div().h(px(62.)).flex_none().child(
+                self.film
+                    .area("shot-strip")
+                    .horizontal(true)
+                    .shadows(false, false)
+                    .child(row)
+                    .build(style),
+            )
+        });
+        Dialog::new("screenshot")
+            .full_window()
+            .label("Screenshot viewer")
+            .phase(phase)
+            .focus_ring(&self.ring)
+            .on_close(Self::act(cx, |app, _, _| app.close_dialog()))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .p(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_none()
+                            .gap(px(4.))
+                            .child(
+                                self.button(
+                                    "close-shot",
+                                    Button::new("close-shot")
+                                        .flat()
+                                        .size(ButtonSize::Icon)
+                                        .icon("window-close")
+                                        .touch(self.phone)
+                                        .label("Close viewer"),
+                                    style,
+                                    cx,
+                                    |app, _, _| app.close_dialog(),
+                                ),
+                            )
+                            .child(title)
+                            .child(self.copy_button(path, true, style, cx))
+                            .child(zoom)
+                            .child(trash),
+                    )
+                    .child(image)
+                    .children(strip)
+                    .when(count > 1, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(12.))
+                                .child(step(true))
+                                .child(format!("{} / {count}", at + 1))
+                                .child(step(false)),
+                        )
+                    }),
             )
             .into_any_element()
     }

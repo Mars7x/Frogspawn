@@ -1101,7 +1101,7 @@ impl Launcher {
             PopoverMenu::new("look-menu", Menu::new().item(remove))
                 .anchor(Bounds::new(position - half, skaera::size(px(44.), px(44.))))
                 .align(skaera::widgets::menu::Align::Start)
-                .header_icon("trash")
+                .expanding_context()
                 .label(label)
                 .keyboard(keyboard)
                 .glass(true)
@@ -1168,7 +1168,13 @@ impl Launcher {
                 self.ring.toggle(toggle, ("arm", at).into(), cx)
             });
         let arms = ActionRow::new("Arms")
-            .suffix(div().w(px(170.)).child(arms))
+            .id("arms-row")
+            .suffix(
+                div()
+                    .w(px(138.))
+                    .debug_selector(|| "arm-options".into())
+                    .child(arms),
+            )
             .build(style);
         let wings = SwitchRow::new("elytra", "Elytra", self.figure.read(cx).elytra)
             .on_toggle(cx.listener(|launcher, on: &bool, _, cx| {

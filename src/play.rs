@@ -113,10 +113,15 @@ pub fn run(
         .stdout(log.try_clone()?)
         .stderr(log);
     let _owners = frogspawn_core::worlds::owner::prepare(store, one, place, &player.id)?;
+    let mut captures = crate::screenshots::watch(store, one);
     let child = boxed.spawn()?;
     // Only the game has the connection from here on.
     drop(boxed);
-    let ended = watch(child, progress);
+    let ended = watch(child, progress, || {
+        if let Some(watch) = &mut captures {
+            watch();
+        }
+    });
     let _ = std::fs::remove_file(&args);
     Ok(ended? || progress.check().is_err())
 }
@@ -159,7 +164,7 @@ pub fn step(step: &Step, progress: &Progress) -> frogspawn_core::Result<()> {
         .args(&step.args)
         .stdin(Stdio::null())
         .spawn()
-        .and_then(|child| watch(child, progress));
+        .and_then(|child| watch(child, progress, || {}));
     progress.check()?;
     match done? {
         true => Ok(()),
@@ -171,8 +176,9 @@ pub fn step(step: &Step, progress: &Progress) -> frogspawn_core::Result<()> {
 
 /// Waits for `child` to end, and whether it went well. Stops it if asked to:
 /// its sandbox goes with it (`--watch-bus`).
-fn watch(mut child: Child, progress: &Progress) -> std::io::Result<bool> {
+fn watch(mut child: Child, progress: &Progress, mut tick: impl FnMut()) -> std::io::Result<bool> {
     loop {
+        tick();
         if let Some(status) = child.try_wait()? {
             return Ok(status.success());
         }

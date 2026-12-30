@@ -986,6 +986,8 @@ fn the_tabs_show_their_pages(cx: &mut TestAppContext) {
         small: format!("/none/{name}.jpg").into(),
         of: id.clone(),
         taken: std::time::SystemTime::now(),
+        world: None,
+        inode: 0,
     });
     tried.press("ctrl-2");
     tried.hear(News::Screenshots(vec![first, second.clone()]));
@@ -2478,4 +2480,176 @@ fn choosing_an_older_mod_installs_the_exact_file_and_keeps_the_game(cx: &mut Tes
     ))
     }));
     assert_eq!(tried.has(|launcher| launcher.all[0].version.clone()), game);
+}
+
+#[skaera::test]
+fn arms_have_room_for_one_line(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.press("ctrl-3");
+    for width in [1060., 600., 390.] {
+        tried.window.simulate_resize(size(px(width), px(740.)));
+        tried.window.run_until_parked();
+        let row = tried.window.debug_bounds("arms-row").unwrap();
+        let options = tried.window.debug_bounds("arm-options").unwrap();
+        assert!(
+            options.left() - row.left() >= px(66.),
+            "{width}: {row:?} {options:?}"
+        );
+        assert!(options.right() <= row.right() + px(1.));
+    }
+}
+
+fn gallery<'a>(
+    cx: &'a mut TestAppContext,
+    width: f32,
+    count: usize,
+) -> (Tried<'a>, Vec<Screenshot>) {
+    let mut tried = open(cx);
+    tried.make();
+    let one = tried.has(|app| app.all[0].clone());
+    installation::save(&tried.store, &one).unwrap();
+    let folder = one.game_folder(&tried.store).join("screenshots");
+    std::fs::create_dir_all(&folder).unwrap();
+    for i in 0..count {
+        image::RgbImage::new(120, 72)
+            .save(folder.join(format!("{i}.png")))
+            .unwrap();
+    }
+    let shots = crate::screenshots::list(&tried.store);
+    assert_eq!(shots.len(), count);
+    tried.window.simulate_resize(size(px(width), px(740.)));
+    tried.press("ctrl-2");
+    tried.hear(News::Screenshots(shots.clone()));
+    let focus = tried.has(|app| app.shots_focus.clone());
+    tried.window.update(|w, _| w.focus(&focus));
+    tried.window.run_until_parked();
+    (tried, shots)
+}
+
+#[skaera::test]
+fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 390., 6);
+    let bounds = tried.has(|app| app.shot_bounds.borrow().clone());
+    assert!(bounds[&0].size.width > bounds[&1].size.width * 1.8);
+    assert_eq!(bounds[&1].top(), bounds[&2].top());
+    tried.press("enter");
+    let drag = |tried: &mut Tried, x: f32, y: f32| {
+        let at = tried.window.debug_bounds("shot-image").unwrap().center();
+        for (touch_phase, delta) in [
+            (TouchPhase::Started, (0., 0.)),
+            (TouchPhase::Moved, (x, y)),
+            (TouchPhase::Ended, (0., 0.)),
+        ] {
+            tried.window.simulate_event(ScrollWheelEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(delta.0), px(delta.1))),
+                touch_phase,
+                ..Default::default()
+            });
+            tried.window.run_until_parked();
+        }
+    };
+    drag(&mut tried, -100., 0.);
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
+    tried.choose("Zoom in");
+    drag(&mut tried, -120., 0.);
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
+    tried.press("0");
+    drag(&mut tried, 0., 120.);
+    assert!(tried.has(|app| app.open.is_none()));
+    let focus = tried.has(|app| app.shots_focus.clone());
+    assert!(tried.window.update(|w, _| focus.is_focused(w)));
+}
+
+#[skaera::test]
+fn gallery_delete_requires_explicit_confirmation(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 1050., 2);
+    tried.press("delete");
+    assert_eq!(tried.focused(), "Cancel");
+    tried.press("escape");
+    assert!(shots[0].path.exists());
+    tried.press("enter");
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[0].path.clone()))
+    );
+    tried.press("delete");
+    assert_eq!(tried.focused(), "Cancel");
+    tried.press("enter");
+    assert!(shots[0].path.exists());
+    tried.press("delete");
+    tried.choose("Delete");
+    assert!(!shots[0].path.exists());
+    assert!(!shots[0].small.exists());
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
+    tried.press("delete");
+    tried.choose("Delete");
+    assert!(tried.has(|app| app.open.is_none()));
+    assert!(!shots[1].path.exists());
+}
+
+#[skaera::test]
+fn gallery_mobile_trash_and_thumbnail_need_confirmation(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 390., 1);
+    let target = tried.has(|app| app.shot_bounds.borrow()[&0].center());
+    tried
+        .window
+        .simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+    tried
+        .window
+        .simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+    tried.window.run_until_parked();
+    let click = |t: &mut Tried, id: &'static str| {
+        let at = t
+            .window
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        t.window.simulate_click(at, Default::default());
+        t.window.run_until_parked();
+    };
+    click(&mut tried, "capture-menu-ask-shot");
+    assert!(shots[0].path.exists());
+    click(&mut tried, "capture-menu-shot-cancel");
+    assert!(shots[0].path.exists());
+    tried.window.simulate_click(target, Default::default());
+    tried.window.run_until_parked();
+    click(&mut tried, "trash-shot");
+    tried.press("escape");
+    assert!(shots[0].path.exists());
+    assert!(tried.has(|app| matches!(app.open, Some(Open::Screenshot(_)))));
+    click(&mut tried, "trash-shot");
+    click(&mut tried, "trash-shot-menu-shot-delete");
+    assert!(!shots[0].path.exists());
+}
+
+#[skaera::test]
+fn gallery_dragging_back_does_not_open_a_tile(cx: &mut TestAppContext) {
+    let (mut tried, _) = gallery(cx, 1050., 6);
+    let bounds = tried.has(|app| app.shot_bounds.borrow().clone());
+    let at = bounds[&0].center();
+    assert_eq!(bounds[&0].top(), bounds[&2].top());
+    let mouse = MouseButton::Left;
+    tried
+        .window
+        .simulate_mouse_down(at, mouse, Modifiers::default());
+    for pos in [at + point(px(42.), px(5.)), at] {
+        tried
+            .window
+            .simulate_mouse_move(pos, Some(mouse), Modifiers::default());
+    }
+    tried
+        .window
+        .simulate_mouse_up(at, mouse, Modifiers::default());
+    tried.window.run_until_parked();
+    assert!(tried.has(|app| app.open.is_none()));
 }

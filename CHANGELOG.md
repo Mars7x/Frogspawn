@@ -6,12 +6,15 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
+- Screenshots are grouped by date. Open a picture to zoom, swipe and copy. New captures show the world when it can be identified. Deleting a screenshot always asks first.
 - Wide, Slim and the Elytra preview now sit below the model. Use + Add beside Skin or Cape. Right-click or hold a custom item to remove it, or press Delete on the keyboard. Undo brings it back.
 - Choose a specific mod, resource pack or shader version before adding it. Install anyway lets you try a file for another Minecraft version without changing the game.
 - Settings tabs sit in the title bar on desktop and stay at the bottom on phones.
 
 ### Fixed
 
+- Folded Elytra use the correct texture area and preserve transparent edges. The Arms label fits beside Wide and Slim.
+- A skin or cape menu no longer draws a stray trash button. Dragging across a tile and back no longer opens it.
 - Flat mobile toolbar buttons show a rounded rectangle under the pointer and keep their separate press feedback.
 - The account button expands into its menu in narrow windows. The scrollbar starts level with the first card.
 - Switching back to a tab quickly keeps rows and tiles moving individually.

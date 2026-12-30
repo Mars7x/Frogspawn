@@ -54,6 +54,7 @@ pub struct Dressed {
     arms: [Limb; 2],
     legs: [Limb; 2],
     cape: Option<Limb>,
+    rigid: bool,
 }
 
 /// From where it's looked at, and how its cape hangs.
@@ -360,6 +361,7 @@ impl Dressed {
                 leg[0].limb(skin, [0., 16.], [0., 32.]),
                 leg[1].limb(skin, [16., 48.], [0., 48.]),
             ],
+            rigid: false,
             cape: cape.map(|cape| {
                 let solid = solid([-5., 8., -3.65], [5., 24., -2.65], [0.; 6]);
                 let mut parts = opened([0., 0.], solid.size());
@@ -383,30 +385,40 @@ impl Dressed {
     /// halves mirrored. Older capes without wing pixels use a neutral cloth.
     pub fn with_elytra(mut self, cape: Option<&RgbaImage>) -> Self {
         let mut wings = Limb::default();
+        // The atlas describes a 10 by 20 by 2 box. Each face is inset
+        // one unit for the folded model, leaving two coincident broad faces.
+        // Keep the atlas dimensions separate from the geometry.
+        let parts = opened([22., 0.], [10., 20., 2.]);
+        let cloth = cape.filter(|image| {
+            (2..22).any(|y| {
+                (24..34)
+                    .chain(36..46)
+                    .any(|x| image.get_pixel(x, y)[3] >= 25)
+            })
+        });
         for sign in [-1., 1.] {
             let wing = Solid {
-                least: [if sign < 0. { -10. } else { 0. }, 4., -4.],
-                most: [if sign < 0. { 0. } else { 10. }, 24., -3.],
+                least: [-4., 5., -3.],
+                most: [4., 23., -3.],
                 joint: Some(Joint {
-                    at: NECK,
-                    side: sign * 0.19,
-                    back: 0.12,
+                    at: [sign * 5., 24., -3.],
+                    side: sign * std::f32::consts::PI / 12.,
+                    back: std::f32::consts::PI / 12.,
                 }),
                 grown: [0.; 6],
             };
-            let parts = opened([22., 0.], wing.size());
-            for (side, part) in parts.into_iter().enumerate() {
+            for (side, part) in parts.into_iter().take(2).enumerate() {
                 wings.sides.extend(wing.sheets(side, part, false, |i, j| {
-                    let i = if sign < 0. { part[2] as u32 - 1 - i } else { i };
-                    let pixel =
-                        cape.map(|image| image.get_pixel(part[0] as u32 + i, part[1] as u32 + j).0);
-                    if let Some(colour) = pixel.filter(|p| p[3] >= 25) {
-                        return Some(colour);
+                    let i = if sign < 0. { 9 - i } else { i };
+                    if let Some(image) = cloth {
+                        let colour = image.get_pixel(part[0] as u32 + i, part[1] as u32 + j).0;
+                        return (colour[3] >= 25).then_some(colour);
                     }
-                    if side < 2 && (i + j / 2 < 3 || i + 2 * (19 - j) < 6) {
+                    let outside = if side == 1 { i } else { 9 - i };
+                    if outside + j / 2 < 3 || outside + 2 * (19 - j) < 6 {
                         return None;
                     }
-                    Some(if side >= 2 || i == 0 || i == 9 || j == 0 {
+                    Some(if i == 0 || i == 9 || j == 0 {
                         [65, 66, 82, 255]
                     } else {
                         [116, 119, 141, 255]
@@ -414,6 +426,7 @@ impl Dressed {
                 }));
             }
         }
+        self.rigid = true;
         self.cape = Some(wings);
         self
     }
@@ -455,7 +468,7 @@ impl Dressed {
                 (true, true) => order.len() - 1,
                 (true, false) => order.len(),
             };
-            order.insert(at, (cape, &hung));
+            order.insert(at, (cape, if self.rigid { &view } else { &hung }));
         }
         let mut pieces = Vec::new();
         for (limb, view) in order {
@@ -839,6 +852,38 @@ mod tests {
         );
         let [red, _, blue, _] = face_of(PI);
         assert!(blue > 100 && red == 0);
+    }
+
+    #[test]
+    fn folded_wings_use_the_atlas_without_filling_its_holes() {
+        let mut atlas = RgbaImage::new(64, 32);
+        atlas.put_pixel(36, 2, Rgba([201, 40, 30, 255]));
+        atlas.put_pixel(45, 21, Rgba([50, 200, 60, 255]));
+        let model = Dressed::new(&skin(), false, None).with_elytra(Some(&atlas));
+        let wings = model.cape.as_ref().unwrap();
+        assert_eq!(wings.sides.len(), 4);
+        for sheet in &wings.sides {
+            assert_eq!(sheet.pieces.len(), 1);
+            for [x, _, _] in sheet.pieces[0] {
+                assert!(x.abs() < 10.);
+            }
+        }
+        let pose = Pose {
+            yaw: PI,
+            ..Pose::small()
+        };
+        assert_eq!(
+            model.draw(pose, 180, 200),
+            model.draw(
+                Pose {
+                    lift: 0.65,
+                    roll: 0.2,
+                    ..pose
+                },
+                180,
+                200
+            )
+        );
     }
 
     #[test]

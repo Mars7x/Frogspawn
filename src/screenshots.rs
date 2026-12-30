@@ -6,7 +6,9 @@ use frogspawn_core::store::Store;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder};
+use rustix::fs::{FlockOperation, fcntl_lock, inotify};
 use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -27,6 +29,8 @@ pub struct Screenshot {
     /// The installation it was taken in, by its id.
     pub of: String,
     pub taken: SystemTime,
+    pub world: Option<String>,
+    pub inode: u64,
 }
 
 /// All of them, the newest first, each with its small copy made.
@@ -36,7 +40,10 @@ pub fn list(store: &Store) -> Vec<Screenshot> {
         .iter()
         .flat_map(|one| {
             let small = store.previews().join(&one.id);
-            let shots = within(&one.game_folder(store).join("screenshots"), &small, &one.id);
+            let mut shots = within(&one.game_folder(store).join("screenshots"), &small, &one.id);
+            for shot in &mut shots {
+                shot.world = std::fs::read_to_string(shot.small.with_extension("world")).ok();
+            }
             forget_others(&small, &shots);
             shots
         })
@@ -71,19 +78,25 @@ fn within(folder: &Path, small: &Path, of: &str) -> Vec<Screenshot> {
     let files = real.then(|| std::fs::read_dir(folder).ok()).flatten();
     let shots = files.into_iter().flatten().flatten().filter_map(|file| {
         let path = file.path();
-        let about = file.metadata().ok()?;
+        let about = std::fs::symlink_metadata(&path).ok()?;
         let picture = about.is_file() && path.extension()? == "png";
         let taken = about.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         // Another in its place, by the same name, is drawn anew.
         let since = taken.duration_since(SystemTime::UNIX_EPOCH);
-        let since = since.unwrap_or_default().as_millis();
+        let since = since.unwrap_or_default().as_nanos();
         let name = path.file_stem()?.to_string_lossy();
         let name: String = name.chars().take(50).collect();
         picture.then(|| Screenshot {
-            small: small.join(format!("{name} {since:x} {:x}.jpg", about.len())),
+            small: small.join(format!(
+                "{name} {since:x} {:x} {:x}.jpg",
+                about.len(),
+                about.ino()
+            )),
             path,
             of: of.to_owned(),
             taken,
+            world: None,
+            inode: about.ino(),
         })
     });
     shots.collect()
@@ -94,7 +107,11 @@ fn forget_others(small: &Path, shots: &[Screenshot]) {
     let kept: BTreeSet<&Path> = shots.iter().map(|shot| &*shot.small).collect();
     for file in std::fs::read_dir(small).into_iter().flatten().flatten() {
         let path = file.path();
-        if path.extension().is_some_and(|end| end == "jpg") && !kept.contains(&*path) {
+        if path
+            .extension()
+            .is_some_and(|end| end == "jpg" || end == "world")
+            && !kept.contains(&*path.with_extension("jpg"))
+        {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -163,5 +180,180 @@ mod tests {
             (300, 200)
         );
         assert!(!found[0].small.exists());
+    }
+}
+
+/// Observe completed PNG writes while the Java process is alive. No history
+/// lookup: opening another world in the same process must not relabel a shot.
+pub fn watch<'a>(
+    store: &'a Store,
+    one: &'a installation::Installation,
+) -> Option<impl FnMut() + 'a> {
+    use inotify::{CreateFlags, WatchFlags};
+    let game = one.game_folder(store);
+    let folder = game.join("screenshots");
+    let _ = std::fs::create_dir(&folder);
+    let held = guard::hold(&game, &folder).ok()?;
+    let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok()?;
+    inotify::add_watch(&fd, held.as_ref(), WatchFlags::CLOSE_WRITE).ok()?;
+    let small = store.previews().join(&one.id);
+    Some(move || {
+        use std::os::unix::ffi::OsStrExt;
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = inotify::Reader::new(&fd, &mut buf);
+        let mut names = BTreeSet::new();
+        while let Ok(event) = events.next() {
+            if let Some(name) = event.file_name() {
+                let name = std::ffi::OsStr::from_bytes(name.to_bytes());
+                if Path::new(name).extension().is_some_and(|e| e == "png") {
+                    names.insert(folder.join(name));
+                }
+            }
+        }
+        if names.is_empty() || !guard::is_folder(&game, &folder) {
+            return;
+        }
+        let Some(world) = active(store, one) else {
+            return;
+        };
+        for shot in within(&folder, &small, &one.id) {
+            if names.contains(&shot.path) {
+                if let Err(error) = guard::write(
+                    &small,
+                    &shot.small.with_extension("world"),
+                    world.as_bytes(),
+                ) {
+                    log::warn!("Could not save the screenshot source: {error}");
+                }
+            }
+        }
+    })
+}
+
+/// Java holds an exclusive session lock while playing a local world.
+/// Missing, ambiguous or unsupported locks leave only the installation.
+fn active(store: &Store, one: &installation::Installation) -> Option<String> {
+    let game = one.game_folder(store);
+    let saves = game.join("saves");
+    let held = guard::hold(&game, &saves).ok()?;
+    let mut found = None;
+    for entry in std::fs::read_dir(held.as_ref()).ok()? {
+        let entry = entry.ok()?;
+        if !entry.file_type().ok()?.is_dir() {
+            continue;
+        }
+        let path = saves.join(entry.file_name()).join("session.lock");
+        let Ok(file) = guard::open(&game, &path) else {
+            continue;
+        };
+        if let Err(error) = fcntl_lock(&file, FlockOperation::NonBlockingLockShared) {
+            if !matches!(error, rustix::io::Errno::AGAIN | rustix::io::Errno::ACCESS)
+                || found.is_some()
+            {
+                return None;
+            }
+            found = Some(entry.file_name());
+        }
+    }
+    let folder = found?;
+    frogspawn_core::worlds::list(store, one)
+        .into_iter()
+        .find(|w| folder == w.folder.as_str())
+        .map(|w| w.name)
+}
+
+pub fn delete(
+    store: &Store,
+    one: &installation::Installation,
+    shot: &Screenshot,
+) -> frogspawn_core::Result<()> {
+    let game = one.game_folder(store);
+    let folder = game.join("screenshots");
+    let bad = || frogspawn_core::Error::Damaged("The screenshot has changed".into());
+    if one.id != shot.of
+        || shot.path.parent() != Some(&folder)
+        || shot.path.extension().is_none_or(|e| e != "png")
+    {
+        return Err(bad());
+    }
+    let held = guard::there(&game, &shot.path)?;
+    let meta = std::fs::symlink_metadata(held.as_ref())?;
+    if !meta.is_file() || meta.ino() != shot.inode || meta.modified()? != shot.taken {
+        return Err(bad());
+    }
+    std::fs::remove_file(held.as_ref())?;
+    if shot.small.parent() == Some(&store.previews().join(&one.id)) {
+        for file in [shot.small.clone(), shot.small.with_extension("world")] {
+            if let Err(error) = std::fs::remove_file(file)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("Could not remove screenshot metadata: {error}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use frogspawn_core::worlds;
+    #[test]
+    fn gallery_tracks_only_live_world_locks_and_rejects_replacements() {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        // An independent process, as POSIX locks are process-scoped.
+        if let Some(path) = std::env::var_os("FROGSPAWN_TEST_SESSION") {
+            let file = std::fs::File::create(path).unwrap();
+            fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).unwrap();
+            std::io::stderr().write_all(b"!").unwrap();
+            let mut byte = [0];
+            let _ = std::io::stdin().read(&mut byte);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let one = installation::create(&store, "One", "hill", "1.20.1").unwrap();
+        let world = worlds::create(&store, &one, "Valley", worlds::Mode::Survival, 7).unwrap();
+        let game = one.game_folder(&store);
+        let lock = game.join("saves").join(world).join("session.lock");
+        let mut watch = watch(&store, &one).unwrap();
+        let mut child=Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","screenshots::capture_tests::gallery_tracks_only_live_world_locks_and_rejects_replacements","--nocapture"])
+            .env("FROGSPAWN_TEST_SESSION",lock)
+            .stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let mut ready = [0];
+        child
+            .stderr
+            .as_mut()
+            .unwrap()
+            .read_exact(&mut ready)
+            .unwrap();
+        assert_eq!(ready, [b'!']);
+        let image = image::RgbImage::new(8, 8);
+        let path = game.join("screenshots/a.png");
+        image.save(&path).unwrap();
+        watch();
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        image.save(game.join("screenshots/b.png")).unwrap();
+        watch();
+        drop(watch);
+        let shots = list(&Store::new(dir.path()));
+        let tagged = shots.iter().find(|s| s.path == path).unwrap();
+        assert_eq!(tagged.world.as_deref(), Some("Valley"));
+        assert!(
+            shots
+                .iter()
+                .find(|s| s.path != path)
+                .unwrap()
+                .world
+                .is_none()
+        );
+        std::fs::rename(&path, game.join("saved.png")).unwrap();
+        image.save(&path).unwrap();
+        assert!(delete(&store, &one, tagged).is_err());
+        assert!(path.exists());
+        assert!(list(&store).iter().all(|s| s.world.is_none()));
     }
 }

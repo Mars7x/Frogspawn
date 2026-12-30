@@ -216,6 +216,12 @@ pub struct Launcher {
     shots_focus: FocusHandle,
     /// The one the keyboard is on.
     shots_at: usize,
+    shot_columns: usize,
+    viewer: skaera::widgets::picture::PictureView,
+    film: Scroller,
+    shot_menu: Option<pictures::Target>,
+    shot_trash: bool,
+    shot_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, skaera::Bounds<skaera::Pixels>>>>,
     /// The pages open over the one to play from, the one shown last.
     pages: Vec<Page>,
     pane: Pane,
@@ -451,6 +457,12 @@ impl Launcher {
             shots_scroll: Scroller::default(),
             shots_focus: cx.focus_handle().tab_stop(true),
             shots_at: 0,
+            shot_columns: 2,
+            viewer: Default::default(),
+            film: Default::default(),
+            shot_menu: None,
+            shot_trash: false,
+            shot_bounds: Default::default(),
             pages: Vec::new(),
             pane: Pane::Holds,
             left: None,
@@ -1134,6 +1146,7 @@ impl Launcher {
     }
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.shot_menu = None;
         if tab != Tab::Skins {
             self.look_menu = None;
             self.cape_watch = None;
@@ -1164,6 +1177,10 @@ impl Launcher {
     }
 
     fn show_dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(open, Open::Screenshot(_)) {
+            self.viewer.reset();
+            self.shot_trash = false;
+        }
         self.report_scroll.to_top();
         let typed = match &open {
             Open::NewInstallation => {
@@ -1241,6 +1258,7 @@ impl Launcher {
 
     /// The keyboard goes back to what opened it.
     fn close_dialog(&mut self) {
+        self.shot_trash = false;
         if matches!(self.open, Some(Open::Microsoft | Open::Again(..))) {
             self.stop_signing();
         }
@@ -1581,6 +1599,11 @@ impl Launcher {
     }
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shot_keys(event, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let modifiers = event.keystroke.modifiers;
         if game::fills(event) {
             window.toggle_fullscreen();
