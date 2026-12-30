@@ -154,8 +154,7 @@ pub(super) struct Figure {
     focus: FocusHandle,
 }
 
-/// A finger on the figure. Sideways it turns it, and up or down it scrolls
-/// the page.
+/// A finger on the preview turns and tilts the figure in one gesture.
 enum Finger {
     /// It hasn't gone either way yet.
     Down,
@@ -292,6 +291,11 @@ impl Figure {
         self.stand.borrow().turning.pose().yaw
     }
 
+    #[cfg(test)]
+    pub(super) fn pitch(&self) -> f32 {
+        self.stand.borrow().turning.pose().pitch
+    }
+
     /// The pointer went somewhere, while it's held or not.
     fn moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some((at, then)) = self.held else {
@@ -321,7 +325,7 @@ impl Figure {
             (TouchPhase::Moved, ScrollDelta::Pixels(by)) => {
                 let then = match self.finger.take() {
                     Some(Finger::Turns(then)) => then,
-                    Some(Finger::Down) if by.x.abs() > by.y.abs() => {
+                    Some(Finger::Down) => {
                         self.stand.borrow_mut().turning.hold();
                         Instant::now()
                     }

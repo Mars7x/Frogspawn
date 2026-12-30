@@ -807,8 +807,8 @@ fn the_figure_turns_wherever_the_pointer_goes(cx: &mut TestAppContext) {
     assert_eq!(yaw(&mut tried), last);
 }
 
-/// A finger going sideways turns the figure and nothing else, and one going up
-/// or down, or a touchpad, leaves it be.
+/// Both axes belong to the preview from the first motion of a finger.
+/// A touchpad scrolls the page instead.
 #[skaera::test]
 fn a_finger_turns_the_figure(cx: &mut TestAppContext) {
     let mut tried = open(cx);
@@ -825,8 +825,14 @@ fn a_finger_turns_the_figure(cx: &mut TestAppContext) {
             ..Default::default()
         });
         tried.window.run_until_parked();
-        let yaw = tried.window.update(|_, cx| figure.read(cx).yaw());
-        (yaw, tried.window.debug_bounds("figure").unwrap().top())
+        let (yaw, pitch) = tried
+            .window
+            .update(|_, cx| (figure.read(cx).yaw(), figure.read(cx).pitch()));
+        (
+            yaw,
+            tried.window.debug_bounds("figure").unwrap().top(),
+            pitch,
+        )
     };
     let still = go(&mut tried, TouchPhase::Started, 0., 0.);
     let turned = go(&mut tried, TouchPhase::Moved, 30., 5.);
@@ -838,13 +844,16 @@ fn a_finger_turns_the_figure(cx: &mut TestAppContext) {
     let done = go(&mut tried, TouchPhase::Ended, 0., 0.);
 
     go(&mut tried, TouchPhase::Started, 0., 0.);
-    let up = go(&mut tried, TouchPhase::Moved, 5., -40.);
-    assert_eq!(up.0, done.0);
-    assert!(up.1 < still.1, "the page didn’t scroll");
-    let up = go(&mut tried, TouchPhase::Moved, 40., 0.);
-    assert_eq!(up.0, done.0);
-    go(&mut tried, TouchPhase::Ended, 0., 0.);
-    assert_eq!(go(&mut tried, TouchPhase::Moved, 40., 0.).0, done.0);
+    let up = go(&mut tried, TouchPhase::Moved, 0., -20.);
+    assert!(up.2 < done.2);
+    assert_eq!((up.0, up.1), (done.0, still.1));
+    let down = go(&mut tried, TouchPhase::Moved, 10., 40.);
+    assert!(down.0 > up.0 && down.2 > up.2);
+    assert_eq!(down.1, still.1);
+    let released = go(&mut tried, TouchPhase::Ended, 0., 0.);
+    let scrolled = go(&mut tried, TouchPhase::Moved, 0., -40.);
+    assert!(scrolled.1 < still.1, "the touchpad didn't scroll");
+    assert_eq!((scrolled.0, scrolled.2), (released.0, released.2));
 }
 
 #[skaera::test]
