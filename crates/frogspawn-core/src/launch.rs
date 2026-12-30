@@ -138,7 +138,10 @@ pub fn command(
             ("user_properties", "{}"),
             ("clientid", "0"),
             ("auth_xuid", "0"),
-            ("user_type", "msa"),
+            (
+                "user_type",
+                if player.token == "0" { "legacy" } else { "msa" },
+            ),
             ("version_type", version.kind.as_str()),
             ("natives_directory", &natives.to_string_lossy()),
             ("launcher_name", "Frogspawn"),

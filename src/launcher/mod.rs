@@ -139,6 +139,7 @@ enum Open {
     GoBack(String, String, Backup),
     MoveWorld(String, String),
     Microsoft,
+    OfflineAccount,
     /// Microsoft signed them out: this is played once they're back.
     Again(String, Place),
     /// The window was closed with a game open.
@@ -1116,6 +1117,7 @@ impl Launcher {
                 self.search.update(cx, |search, cx| search.clear(cx));
                 one.map(|one| one.name)
             }
+            Open::OfflineAccount => Some(String::new()),
             Open::NewWorld => {
                 self.mode = Mode::Survival;
                 let first = self.can_hold_worlds().next().map(|one| one.id.clone());
@@ -1237,6 +1239,33 @@ impl Launcher {
                     one.name = typed;
                     one.block = block;
                 });
+            }
+            Some(Open::OfflineAccount) => {
+                if !self.can_add_offline_account() {
+                    return self.show_dialog(Open::Microsoft, window, cx);
+                }
+                if typed.is_empty() {
+                    return self.nameless(window, cx);
+                }
+                if !frogspawn_core::launch::is_player_name(&typed) {
+                    self.refused = Some("Use 1–16 letters (A–Z), digits or underscores");
+                } else if self
+                    .settings
+                    .accounts
+                    .iter()
+                    .any(|one| one.name.eq_ignore_ascii_case(&typed))
+                {
+                    self.refused = Some("That player name is already in use");
+                }
+                if self.refused.is_some() {
+                    return window.focus(&self.name.focus_handle(cx));
+                }
+                self.settings.accounts.push(crate::settings::Account {
+                    name: typed,
+                    ..Default::default()
+                });
+                self.settings.me = self.settings.accounts.len() - 1;
+                self.dressed_anew(None, cx);
             }
             Some(Open::NewWorld) => {
                 if typed.is_empty() {

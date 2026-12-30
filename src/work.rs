@@ -48,6 +48,11 @@ pub enum Wanted {
     Rest(Installation),
 }
 
+pub enum Profile {
+    Microsoft(Member),
+    Offline { name: String, owners: Vec<String> },
+}
+
 /// What the window asks for.
 #[allow(clippy::large_enum_variant)] // One at a time, and rarely.
 pub enum Ask {
@@ -63,7 +68,7 @@ pub enum Ask {
         installation: Installation,
         /// With the keys as they were last set, in whichever it was.
         carry: bool,
-        member: Member,
+        profile: Profile,
         place: Place,
         /// The room there is, in pixels.
         size: (i32, i32),
@@ -463,7 +468,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         Ask::Play {
             installation,
             carry,
-            member,
+            profile,
             place,
             size,
             may,
@@ -480,7 +485,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             let ended = game(
                 store,
                 &installation,
-                &member,
+                &profile,
                 &place,
                 size,
                 may,
@@ -841,7 +846,7 @@ fn own_looks(store: &Store) -> News {
 fn game(
     store: &Store,
     one: &Installation,
-    member: &Member,
+    profile: &Profile,
     place: &Place,
     size: (i32, i32),
     may: May,
@@ -849,7 +854,10 @@ fn game(
     tell: &Sender<News>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     // Nobody plays without an account Mojang says owns the game.
-    let player = Door::open().player(store, member)?;
+    let player = match profile {
+        Profile::Microsoft(member) => Door::open().player(store, member)?,
+        Profile::Offline { name, owners } => signin::offline_player(store, owners, name)?,
+    };
     // Checked again each time: quick when it's all here.
     let ready = prepare(
         &Fetcher::default(),

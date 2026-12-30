@@ -556,7 +556,7 @@ fn nobody_plays_without_signing_in(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
-fn saved_profile_can_continue_the_same_world_from_a_local_profile(cx: &mut TestAppContext) {
+fn offline_play_keeps_the_selected_name_and_world(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let id = tried.make();
     tried.hear(News::Ready(id.clone(), Ok(())));
@@ -570,9 +570,17 @@ fn saved_profile_can_continue_the_same_world_from_a_local_profile(cx: &mut TestA
             });
             launcher.settings.me = 1;
             launcher.play_at(&id, place.clone(), window, cx);
-            assert!(launcher.game.is_none());
+            assert!(launcher.game.is_some());
+            assert_eq!(launcher.settings.me, 1);
+            assert!(std::iter::from_fn(|| tried.asked.try_recv().ok()).any(
+                |ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Offline { name, owners }, place: to, .. }
+                    if installation.id == id && to == place && name == "Alex" && owners == [player().member.unwrap()])
+            ));
             cx.notify();
         });
+    // A missing stored pass still offers recovery for this same world.
+    tried.hear(News::SignedOut);
+    tried.ended(Ok(true));
     for wide in [1100., 360.] {
         tried.window.simulate_resize(size(px(wide), px(800.)));
         tried.window.run_until_parked();
@@ -585,9 +593,63 @@ fn saved_profile_can_continue_the_same_world_from_a_local_profile(cx: &mut TestA
     tried.choose("Play as Player");
     assert_eq!(tried.has(|launcher| launcher.settings.me), 0);
     assert!(std::iter::from_fn(|| tried.asked.try_recv().ok()).any(
-        |ask| matches!(ask, Ask::Play { installation, member, place: to, .. }
+        |ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Microsoft(member), place: to, .. }
             if installation.id == id && to == place && Some(&member.id) == player().member.as_ref())
     ));
+}
+
+#[skaera::test]
+fn offline_accounts_can_be_added_selected_and_removed(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.choose("Player");
+    tried.press("end up up enter");
+    assert!(tried.has(|launcher| matches!(launcher.open, Some(Open::OfflineAccount))));
+    for invalid in ["", "two words", "pLaYeR", "12345678901234567"] {
+        tried.press("ctrl-a backspace");
+        tried.window.simulate_input(invalid);
+        tried.press("enter");
+        assert!(
+            tried.has(|launcher| launcher.refused.is_some()),
+            "{invalid}"
+        );
+        assert_eq!(tried.focused(), "Name");
+    }
+    tried.press("ctrl-a backspace");
+    tried.window.simulate_input("Fern_2");
+    tried.press("enter");
+    let saved = tried.settings();
+    assert_eq!(saved.accounts.len(), 2);
+    assert_eq!(saved.me, 1);
+    assert_eq!(saved.accounts[0], player());
+    assert_eq!(saved.accounts[1].name, "Fern_2");
+    assert!(saved.accounts[1].member.is_none());
+
+    tried.choose("Fern_2");
+    tried.press("home enter");
+    assert_eq!(tried.settings().me, 0);
+    tried.choose("Player");
+    tried.press("home down enter");
+    assert_eq!(tried.settings().me, 1);
+    tried.choose("Fern_2");
+    tried.press("end enter");
+    assert_eq!(tried.settings().accounts, [player()]);
+    tried.choose("Undo");
+    assert_eq!(tried.settings(), saved);
+
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let mut holds = crate::holds::look(&tried.store, &one);
+    holds.opens = true;
+    tried.hear(News::Holds([(id, holds)].into()));
+    tried.choose("New world");
+    tried.press("enter");
+    let change = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|ask| match ask {
+        Ask::Change(_, change @ Change::NewWorld(..), _) => Some(change),
+        _ => None,
+    });
+    crate::holds::change(&tried.store, &one, change.unwrap(), 5).unwrap();
+    assert_eq!(tried.has(|launcher| launcher.me().name), "Fern_2");
 }
 
 #[skaera::test]

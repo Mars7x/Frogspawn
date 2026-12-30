@@ -209,6 +209,10 @@ impl Launcher {
                         .child(self.blocks(style, window, cx)),
                 )
                 .into_any_element(),
+            Open::OfflineAccount => form("offline-account-form", "Offline account", "Add", true)
+                .child(self.name_field(style, cx))
+                .child(dialog::body("Choose a player name for local worlds. Keep a Microsoft account that owns the game signed in to Frogspawn.", style))
+                .into_any_element(),
             Open::Microsoft => self.microsoft_dialog(false, phase, style, cx),
             Open::Again(..) => self.microsoft_dialog(true, phase, style, cx),
             Open::NewWorld => form("new-world-form", "New world", "Create", true)

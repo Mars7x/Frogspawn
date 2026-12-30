@@ -9,7 +9,7 @@ use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
 use crate::blocks::{self, Block, block};
 use crate::holds::Change;
 use crate::links::{self, Leads};
-use crate::work::{Ask, News};
+use crate::work::{Ask, News, Profile};
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::{self, now};
 use frogspawn_core::launch::Place;
@@ -273,7 +273,25 @@ impl Launcher {
         }
         // Play is for those who've signed in with an account that owns the game.
         let me = self.me();
-        let Some(member) = me.member else {
+        let profile = if let Some(id) = me.member {
+            Profile::Microsoft(Member {
+                id,
+                name: me.name,
+                skin: None,
+                capes: Vec::new(),
+            })
+        } else if self.can_add_offline_account() {
+            let owners = self
+                .settings
+                .accounts
+                .iter()
+                .filter_map(|a| a.member.clone())
+                .collect();
+            Profile::Offline {
+                name: me.name,
+                owners,
+            }
+        } else {
             self.show_dialog(Open::Again(id.to_owned(), place), window, cx);
             return;
         };
@@ -293,12 +311,7 @@ impl Launcher {
         self.ask(Ask::Play {
             installation: one,
             carry: self.settings.carry,
-            member: Member {
-                capes: Vec::new(),
-                id: member,
-                name: me.name,
-                skin: None,
-            },
+            profile,
             place: place.clone(),
             size: (pixels(room.width), pixels(room.height)),
             may: may.clone(),

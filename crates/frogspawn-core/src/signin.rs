@@ -533,6 +533,35 @@ fn keep(store: &Store, id: &str, pass: Option<Pass>) -> Result<()> {
     saved.map_err(Refused::Unknown)
 }
 
+/// Local play uses a saved owner's earlier verification, never their online identity.
+/// Only accounts still present in settings count, even while sign-out can be undone.
+pub fn offline_player(store: &Store, owners: &[String], name: &str) -> Result<Player> {
+    let passes = kept(store);
+    if !is_player_name(name)
+        || !owners.iter().any(|id| {
+            passes
+                .get(id)
+                .is_some_and(|pass| !pass.token.is_empty() && !pass.refresh.is_empty())
+        })
+    {
+        return Err(Refused::SignedOut);
+    }
+    // Stable, app-specific UUIDv8. Switching or renewing the saved owner
+    // must not move a local player's inventory to another identity.
+    let key = format!("io.github.Mars7x.Frogspawn/profile/{name}");
+    use aws_lc_rs::digest::{SHA256, digest};
+    let hash = digest(&SHA256, key.as_bytes());
+    let mut bytes = hash.as_ref()[..16].to_vec();
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let id = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(Player {
+        name: name.to_owned(),
+        id,
+        token: "0".into(),
+    })
+}
+
 /// Forgets those who aren't in `ids`: they were signed out.
 pub fn forget_others(store: &Store, ids: &[&str]) {
     for id in kept(store).keys() {
@@ -701,6 +730,19 @@ mod tests {
         let nowhere = Door::at("http://127.0.0.1:1", false);
         assert_eq!(nowhere.player(&store, &member).unwrap().token, "game");
 
+        let owners = [String::from("absent"), ID.to_owned()];
+        let local = offline_player(&store, &owners, "Steve").unwrap();
+        assert_eq!(local.id, "1ea6034d06ae86db8d4d66221fc2e1f4");
+        assert_eq!(local.name, "Steve");
+        assert_eq!(local.token, "0");
+        assert_ne!(
+            local.id,
+            offline_player(&store, &owners, "Alex").unwrap().id
+        );
+        assert!(offline_player(&store, &owners[..1], "Steve").is_err());
+        assert!(offline_player(&store, &owners, "../").is_err());
+        assert_eq!(asked_of("/token"), 3);
+
         // Nobody plays who hasn't signed in, whatever their settings say.
         let nobody = Member {
             id: "f".repeat(32),
@@ -709,6 +751,10 @@ mod tests {
         assert_eq!(door.player(&store, &nobody), Err(Refused::SignedOut));
 
         forget_others(&store, &[]);
+        assert_eq!(
+            offline_player(&store, &owners, "Steve"),
+            Err(Refused::SignedOut)
+        );
         assert_eq!(door.player(&store, &member), Err(Refused::SignedOut));
     }
 

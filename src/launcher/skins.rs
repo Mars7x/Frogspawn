@@ -482,6 +482,13 @@ impl Launcher {
         head.map(ImageSource::from)
     }
 
+    pub(super) fn can_add_offline_account(&self) -> bool {
+        self.settings
+            .accounts
+            .iter()
+            .any(|one| one.member.is_some())
+    }
+
     /// Who plays, and the others who can.
     pub(super) fn accounts(
         &self,
@@ -496,7 +503,7 @@ impl Launcher {
                 if who.member.is_some() {
                     who.name.clone()
                 } else {
-                    format!("{} (local profile)", who.name)
+                    format!("{} (offline)", who.name)
                 },
                 at == self.settings.me,
             )
@@ -507,18 +514,32 @@ impl Launcher {
             }))
         });
         let each: Vec<_> = each.collect();
-        let add = MenuItem::new("add-account", "Add an account")
+        let mut actions = Menu::new();
+        if self.can_add_offline_account() {
+            let offline = MenuItem::new("add-offline", "Add an offline account")
+                .icon("list-add")
+                .on_activate(Self::act(cx, |launcher, window, cx| {
+                    launcher.show_dialog(Open::OfflineAccount, window, cx);
+                }));
+            actions = actions.item(offline);
+        }
+        let add = MenuItem::new("add-account", "Add a Microsoft account")
             .icon("list-add")
             .on_activate(Self::act(cx, |launcher, window, cx| {
                 launcher.show_dialog(Open::Microsoft, window, cx);
             }));
         let name = me.name.clone();
-        let remove = MenuItem::new("remove-account", "Sign out")
-            .icon("eject")
+        let (label, icon) = if me.member.is_some() {
+            ("Sign out", "eject")
+        } else {
+            ("Remove offline account", "trash")
+        };
+        let remove = MenuItem::new("remove-account", label)
+            .icon(icon)
             .on_activate(Self::act(cx, |launcher, _, cx| launcher.remove_account(cx)));
         let menu = Menu::new()
             .items(each)
-            .section(None::<SharedString>, Menu::new().item(add).item(remove));
+            .section(None::<SharedString>, actions.item(add).item(remove));
         let button = MenuButton::new("player")
             .picture(self.face(&me).unwrap_or_else(|| crate::HEAD.into()))
             .label(name)
@@ -559,14 +580,21 @@ impl Launcher {
         self.settings.me = 0;
         self.dressed_anew(None, cx);
         self.name.update(cx, |name, cx| name.clear(cx));
-        let words = format!("{} signed out", gone.name);
+        let words = if gone.member.is_some() {
+            format!("{} signed out", gone.name)
+        } else {
+            format!("{} removed", gone.name)
+        };
         self.deleted(words, Undo::Account(Box::new(gone), at), cx);
     }
 
     /// Puts an account back where it was, unless they've signed in with it again.
     pub(super) fn account_back(&mut self, gone: &Account, at: usize, cx: &mut Context<Self>) {
         let all = &mut self.settings.accounts;
-        let there = all.iter().position(|one| same(one, gone));
+        let there = all.iter().position(|one| match &gone.member {
+            Some(id) => one.member.as_ref() == Some(id),
+            None => one.member.is_none() && one.name.eq_ignore_ascii_case(&gone.name),
+        });
         self.settings.me = there.unwrap_or_else(|| {
             let at = at.min(all.len());
             all.insert(at, gone.clone());
