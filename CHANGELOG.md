@@ -10,6 +10,7 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- Switching back to a tab quickly keeps rows and tiles moving individually.
 - In worlds with a single-player owner ID, opening a world with another account loads that player’s inventory, health and position while keeping builds shared.
 - Skin previews keep hair and clothing on thin outer layers. Local offline games can wear the selected skin using a temporary resource pack.
 - World previews and progress follow the selected player. Players still share their builds.
