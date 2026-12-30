@@ -13,6 +13,7 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- Settings cards slide between tabs without cutting off controls at their resting edges.
 - A game no longer stays running in the background if Frogspawn exits unexpectedly or you force a stuck game to stop.
 - Folded Elytra meet along the spine, with mirrored edges and transparent tips. The Arms label fits beside Wide and Slim.
 - A skin or cape menu no longer draws a stray trash button. Dragging across a tile and back no longer opens it.
