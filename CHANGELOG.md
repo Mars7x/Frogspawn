@@ -10,7 +10,7 @@ without mods, and each game sees only its own files.
 - In a narrow window the tabs float over the page, with a translucent highlight that follows the pointer and the tab you choose.
 - At phone width the top buttons sit directly on the page and light up when pressed. Menus pick up colour from the page. Switches stretch as they slide.
 - System details in About includes the Skaera version when you view or copy it.
-- On a phone, menu labels appear at full size as the menu opens and fade away as it closes.
+- At narrow widths, menus stay clear of Close and labels appear in sequence as the menu grows.
 - Header shadows fade smoothly. Floating pills sit directly on the content without shading the page.
 - Starting a game from a partly scrolled picture keeps the hidden part behind the header as the picture grows and shrinks.
 - At phone width the menu grows from its button and folds back into it.
