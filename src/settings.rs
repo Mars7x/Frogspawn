@@ -111,7 +111,17 @@ impl Settings {
             let _ = std::fs::rename(store.settings(), store.damaged_settings());
             Settings::default()
         });
-        kept.accounts.retain(|one| is_player_name(&one.name));
+        // Removing an invalid earlier entry mustn't switch the selected player.
+        let valid = |one: &Account| is_player_name(&one.name);
+        kept.me = if kept.accounts.get(kept.me).is_some_and(valid) {
+            kept.accounts[..kept.me]
+                .iter()
+                .filter(|one| valid(one))
+                .count()
+        } else {
+            0
+        };
+        kept.accounts.retain(valid);
         for one in &mut kept.accounts {
             one.only_theirs(store);
         }

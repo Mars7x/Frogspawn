@@ -9,6 +9,9 @@ without mods, and each game sees only its own files.
 
 - In a narrow window the tabs float over the page, with a translucent highlight that follows the pointer and the tab you choose.
 - At phone width the top buttons sit directly on the page and light up when pressed. Menus pick up colour from the page. Switches stretch as they slide.
+- Header shadows fade smoothly. Floating pills sit directly on the content without shading the page.
+- Starting a game from a partly scrolled picture keeps the hidden part behind the header as the picture grows and shrinks.
+- At phone width the menu grows from its button and folds back into it.
 
 - Make installations of any version of Minecraft, and play them, back to the first of 2009.
 - What you played last leads the page, with a world’s numbers beside it: how long you’ve
@@ -59,6 +62,9 @@ without mods, and each game sees only its own files.
 - Settings: full screen, backups, a speed limit, and what takes up space.
 
 ### Fixed
+
+- If a local profile can’t play, choose a saved Microsoft account to open the same
+  world. The sign-in buttons are centred.
 
 - On a touchscreen the scrollbar widens as soon as you touch it. You can drag it
   straight away, with one pulse when you take hold.

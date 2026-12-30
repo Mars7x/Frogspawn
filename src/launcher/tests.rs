@@ -556,6 +556,41 @@ fn nobody_plays_without_signing_in(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
+fn saved_profile_can_continue_the_same_world_from_a_local_profile(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let place = Place::World("Oak".into());
+    tried
+        .launcher
+        .update_in(tried.window, |launcher, window, cx| {
+            launcher.settings.accounts.push(Account {
+                name: "Alex".into(),
+                ..Account::default()
+            });
+            launcher.settings.me = 1;
+            launcher.play_at(&id, place.clone(), window, cx);
+            assert!(launcher.game.is_none());
+            cx.notify();
+        });
+    for wide in [1100., 360.] {
+        tried.window.simulate_resize(size(px(wide), px(800.)));
+        tried.window.run_until_parked();
+        let body = tried.window.debug_bounds("sign-in-body").unwrap();
+        let button = tried.window.debug_bounds("sign-in-button").unwrap();
+        let left = button.left() - body.left();
+        let right = body.right() - button.right();
+        assert!(left >= px(0.) && right >= px(0.) && f32::from(left - right).abs() <= 1.);
+    }
+    tried.choose("Play as Player");
+    assert_eq!(tried.has(|launcher| launcher.settings.me), 0);
+    assert!(std::iter::from_fn(|| tried.asked.try_recv().ok()).any(
+        |ask| matches!(ask, Ask::Play { installation, member, place: to, .. }
+            if installation.id == id && to == place && Some(&member.id) == player().member.as_ref())
+    ));
+}
+
+#[skaera::test]
 fn someone_signs_out(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     tried.choose("Player");
@@ -1958,11 +1993,14 @@ fn damaged_settings_are_put_aside() {
         ..player()
     };
     let kept = Settings {
-        accounts: vec![bad, player()],
+        accounts: vec![bad, player(), Account::default()],
+        me: 1,
         ..Settings::default()
     };
     write(&store.settings(), &kept.written()).unwrap();
-    assert_eq!(Settings::read(&store).accounts.len(), 1);
+    let loaded = Settings::read(&store);
+    assert_eq!(loaded.accounts.len(), 2);
+    assert_eq!(loaded.account(), Some(&player()));
 }
 
 /// Nothing said since takes Undo away, nor does another deletion.

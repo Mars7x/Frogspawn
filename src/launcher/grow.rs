@@ -63,7 +63,7 @@ pub(super) enum Within {
 /// Where a game's window grows out of, and what the picture there looks like.
 #[derive(Clone)]
 pub(super) struct Origin {
-    spot: PictureSpot,
+    pub(super) spot: PictureSpot,
     looks: Looks,
     page: Page,
     /// The page it's on, where it opens `page` from there.

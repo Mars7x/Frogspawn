@@ -493,7 +493,11 @@ impl Launcher {
         let each = self.settings.accounts.iter().enumerate().map(|(at, who)| {
             MenuItem::radio(
                 format!("account-{at}"),
-                who.name.clone(),
+                if who.member.is_some() {
+                    who.name.clone()
+                } else {
+                    format!("{} (local profile)", who.name)
+                },
                 at == self.settings.me,
             )
             .picture(self.face(who).unwrap_or_else(|| crate::HEAD.into()))

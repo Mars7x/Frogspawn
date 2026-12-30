@@ -117,7 +117,13 @@ impl Launcher {
     fn signing_view(&self, style: &Style, cx: &Context<Self>) -> Div {
         let (said, buttons) = self.signing_parts(style, cx);
         let buttons = (!buttons.is_empty()).then(|| actions(buttons));
-        let view = div().flex().flex_col().gap(px(space::L));
+        let view = div()
+            .debug_selector(|| "sign-in-body".into())
+            .w_full()
+            .flex()
+            .flex_col()
+            .text_center()
+            .gap(px(space::L));
         view.children(said).children(buttons)
     }
 
@@ -137,6 +143,7 @@ impl Launcher {
             div()
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(space::M))
                 .child(Spinner::new("signing-in", 20., style.muted).label(what))
                 .child(words(what.to_owned()))
@@ -150,9 +157,53 @@ impl Launcher {
             self.button("sign-in", button, style, cx, |launcher, _, _| {
                 launcher.sign_in();
             })
+            .debug_selector(|| "sign-in-button".into())
             .into_any_element()
         };
         match &self.signing {
+            Signing::Not if matches!(self.open, Some(Open::Again(..))) => {
+                let me = self.me();
+                let mut buttons = Vec::new();
+                for (at, who) in self.settings.accounts.iter().enumerate() {
+                    if who.member.is_none() || who.member == me.member {
+                        continue;
+                    }
+                    let key = format!("play-as-{at}");
+                    let button = Button::new(key.clone())
+                        .size(ButtonSize::Large)
+                        .label(format!("Play as {}", who.name));
+                    let button =
+                        self.button(key, button, style, cx, move |launcher, window, cx| {
+                            let Some(Open::Again(id, place)) = launcher.open.clone() else {
+                                return;
+                            };
+                            launcher.settings.me = at;
+                            launcher.dressed_anew(None, cx);
+                            launcher.close_dialog();
+                            // The usual launch path checks this profile’s own pass.
+                            launcher.play_at(&id, place, window, cx);
+                        });
+                    buttons.push(button.into_any_element());
+                }
+                let reason = if me.member.is_none() {
+                    format!(
+                        "{} is a local profile. Sign in with the Microsoft account you use for Minecraft: Java Edition.",
+                        me.name
+                    )
+                } else {
+                    format!(
+                        "Frogspawn couldn’t use the saved sign-in for {}. Connect to the internet and sign in again.",
+                        me.name
+                    )
+                };
+                let next = if buttons.is_empty() {
+                    "After signing in and downloading the game, you can play local worlds offline."
+                } else {
+                    "Or choose a saved account to keep playing."
+                };
+                buttons.push(sign_in("Sign in with Microsoft"));
+                (vec![words(reason), words(next.to_owned())], buttons)
+            }
             Signing::Not => (
                 vec![words(
                     "You need an account that owns Minecraft: Java Edition.".to_owned(),
@@ -222,7 +273,9 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let title = if again {
+        let title = if again && self.me().member.is_none() {
+            "Choose an account"
+        } else if again {
             "Sign in again"
         } else {
             "Microsoft account"
@@ -382,7 +435,9 @@ impl Launcher {
 fn actions(buttons: impl IntoIterator<Item = impl IntoElement>) -> AnyElement {
     div()
         .flex()
-        .flex_wrap()
+        .w_full()
+        .flex_col()
+        .items_center()
         .gap(px(space::S))
         .children(buttons)
         .into_any_element()

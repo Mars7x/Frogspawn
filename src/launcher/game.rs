@@ -951,17 +951,25 @@ impl Launcher {
                     .opacity(motion::stage(come, 0., 0.3))
             }
         };
+        let content = div()
+            .absolute()
+            .inset_0()
+            .children(starting)
+            .children(playing)
+            .children(left)
+            .children(bar.map(|bar| {
+                // The rest have their own corners.
+                let top = div().absolute().inset_0().overflow_hidden();
+                top.rounded(px(corners)).child(bar)
+            }));
+        let content = match from {
+            Some(origin) if game.was.is_some() => origin.spot.reveal(eased, content),
+            _ => content.into_any_element(),
+        };
         Some(
             view.rounded(px(corners))
                 .occlude()
-                .children(starting)
-                .children(playing)
-                .children(left)
-                .children(bar.map(|bar| {
-                    // The rest have their own corners.
-                    let top = div().absolute().inset_0().overflow_hidden();
-                    top.rounded(px(corners)).child(bar)
-                }))
+                .child(content)
                 .into_any_element(),
         )
     }
