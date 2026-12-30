@@ -328,40 +328,40 @@ impl Launcher {
         let mut buttons: Vec<Stateful<Div>> = news.collect();
         if !spots.is_empty() {
             let title = Some(bold_title("spots", called));
-            let cards = spots.iter().map(|(one, spot)| {
+            let cards = spots.iter().enumerate().map(|(index, (one, spot))| {
                 let shown = self.spot_card(one, spot, card, phone, style, cx);
                 let id = format!("{}-{}", one.id, spot.key());
-                places.holds(ElementId::Name(id.into()), shown)
+                motion::turn_tile(index, across, places.holds(ElementId::Name(id.into()), shown))
             });
             let worlds = part()
                 .child(
-                    places.holds(
+                    motion::turn_grid_heading(places.holds(
                         "worlds-title",
                         section(title, std::mem::take(&mut buttons))
                             .id("add-worlds")
                             .focus_section(),
-                    ),
+                    )),
                 )
                 .child(grid().children(cards).id("worlds").focus_section());
-            inside = inside.child(motion::in_turn(worlds));
+            inside = inside.child(worlds);
         }
         buttons.push(add);
         let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
         let long = (width - GAP * (banners - 1.)) / banners;
-        let cards = others.iter().map(|one| {
-            places.holds(
+        let cards = others.iter().enumerate().map(|(index, one)| {
+            motion::turn_tile(index, banners as usize, places.holds(
                 ElementId::Name(one.id.clone().into()),
                 self.banner(one, long, style, cx),
-            )
+            ))
         });
         let installations = part()
             .child(
-                places.holds(
+                motion::turn_grid_heading(places.holds(
                     "installations-title",
                     section(title, buttons)
                         .id("add-installations")
                         .focus_section(),
-                ),
+                )),
             )
             .child(
                 grid()
@@ -370,7 +370,7 @@ impl Launcher {
                     .focus_section(),
             );
         inside
-            .child(motion::in_turn(installations))
+            .child(installations)
             .into_any_element()
     }
 

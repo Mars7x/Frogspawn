@@ -925,7 +925,13 @@ impl Launcher {
             mine.then(|| part("removes-part", Self::removes)),
             Some(part("arms-part", Self::arms)),
         ];
-        let parts = parts.into_iter().flatten();
+        let parts = parts.into_iter().enumerate().filter_map(|(index, part)| {
+            part.map(|part| match index {
+                0 | 2 => motion::turn_grid_heading(part).into_any_element(),
+                1 | 3 => part, // GridView moves the tiles and their captions together.
+                _ => motion::in_turn(part).into_any_element(),
+            })
+        });
         let rest = div()
             .flex_1()
             .min_w_0()
@@ -937,7 +943,8 @@ impl Launcher {
                     .text_size(text::LARGE_TITLE.px())
                     .line_height(text::LARGE_TITLE.line_px())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(me.name.clone()),
+                    .child(me.name.clone())
+                    .map(motion::in_turn),
             )
             .children(parts);
         let places = Places::new("skins-places", phone, window, cx);
@@ -946,7 +953,7 @@ impl Launcher {
             .when(phone, |all| all.flex_col())
             .items_start()
             .gap(px(BESIDE))
-            .child(places.holds("stage", stage.focus_section()))
+            .child(motion::in_turn(places.holds("stage", stage.focus_section())))
             .child(
                 places.holds(
                     "rest",
