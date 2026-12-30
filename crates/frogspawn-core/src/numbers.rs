@@ -286,8 +286,8 @@ struct Files {
     advancements: Option<PathBuf>,
 }
 
-/// Those of whoever played last.
-fn files(home: &Path) -> Files {
+/// Only maintenance without an active profile may use the most recent player.
+fn files(home: &Path, selected: Option<&str>) -> Files {
     let real = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|about| about.is_dir());
     let within = |names: [&str; 2]| {
         let now = home.join("players").join(names[0]);
@@ -309,6 +309,18 @@ fn files(home: &Path) -> Files {
     let data = within(["data", "playerdata"]);
     let counts = within(["stats", "stats"]);
     let advancements = within(["advancements", "advancements"]);
+    if let Some(id) = selected {
+        let named = |folder: Option<PathBuf>, suffix: &str| {
+            if id.is_empty() || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') { return None; }
+            let path = folder?.join(format!("{id}.{suffix}"));
+            std::fs::symlink_metadata(&path).ok()?.is_file().then_some(path)
+        };
+        return Files {
+            data: named(data, "dat"),
+            counts: named(counts, "json"),
+            advancements: named(advancements, "json"),
+        };
+    }
     let data = newest(&data, ".dat");
     let who = data.as_ref().and_then(|path| path.file_stem());
     let same = |folder: Option<PathBuf>| {
@@ -344,21 +356,31 @@ fn whole(value: Option<&Value>) -> u64 {
 
 /// What `world`, in `one`, has to say.
 pub fn read(store: &Store, one: &Installation, world: &World) -> Numbers {
+    read_for(store, one, world, None)
+}
+
+/// Read only this player's progress, even if another account played more recently.
+pub fn read_for(store: &Store, one: &Installation, world: &World, selected: Option<&str>) -> Numbers {
     let Ok(home) = worlds::home(store, one, &world.folder) else {
         return Numbers::default();
     };
     let known = known(store, &one.version);
     let died = deaths(store, one).remove(&world.folder);
-    of(&home, world.mode, &known, died)
+    for_player(&home, world.mode, &known, died, selected)
 }
 
+#[cfg(test)]
 fn of(home: &Path, mode: Mode, known: &Known, died: Option<Death>) -> Numbers {
-    let files = files(home);
+    for_player(home, mode, known, died, None)
+}
+
+fn for_player(home: &Path, mode: Mode, known: &Known, died: Option<Death>, selected: Option<&str>) -> Numbers {
+    let files = files(home, selected);
     let level = unpacked(&home.join("level.dat"));
     let level = level.as_ref().and_then(|level| level.get("Data"));
     let own = files.data.as_deref().and_then(unpacked);
     // One world's only player was once a part of the world.
-    let player = own.as_ref().or_else(|| level?.get("Player"));
+    let player = own.as_ref().or_else(|| if selected.is_none() { level?.get("Player") } else { None });
     let counts = files.counts.as_deref().and_then(|path| contents(path).ok());
     let counts = counts.map(|text| Counts::read(&text));
     let counted = counts.is_some();
@@ -413,7 +435,8 @@ fn of(home: &Path, mode: Mode, known: &Known, died: Option<Death>) -> Numbers {
     Numbers {
         time: match counted {
             true => counts.time(),
-            false => steps / STEPS,
+            false if selected.is_none() => steps / STEPS,
+            false => 0,
         },
         days: whole(clock) / DAY,
         level: whole(player.and_then(|player| player.get("XpLevel"))),
@@ -643,6 +666,22 @@ mod tests {
         Known {
             blocks: set(&["stone", "dirt"]),
             advancements: set(&["story/root", "story/mine_stone", "end/root"]),
+        }
+    }
+
+    #[test]
+    fn switching_players_changes_progress_without_changing_the_world() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        for (data, stats) in [("playerdata", "stats"), ("players/data", "players/stats")] {
+            for (id, level) in [("aa", 12), ("bb", 4)] {
+                pack(&home.join(format!("{data}/{id}.dat")), &map(&[("XpLevel", Value::Int(level))]));
+            }
+            put(home.join(format!("{stats}/bb.json")), r#"{"stats":{"minecraft:custom":{"minecraft:mob_kills":7}}}"#);
+            let read = |id| for_player(home, Mode::Survival, &some(), None, Some(id));
+            assert_eq!((read("aa").level, read("aa").mobs), (12, 0));
+            assert_eq!((read("bb").level, read("bb").mobs), (4, 7));
+            assert_eq!((read("cc").level, read("cc").mobs), (0, 0));
         }
     }
 

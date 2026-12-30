@@ -604,6 +604,15 @@ pub fn offline_player(store: &Store, name: &str) -> Result<Player> {
     if !is_player_name(name) || !verified_here(store) {
         return Err(Refused::SignedOut);
     }
+    Ok(Player {
+        name: name.to_owned(),
+        id: offline_id(name),
+        token: "0".into(),
+    })
+}
+
+/// The save identity of a local player, independent of sign-in state.
+pub fn offline_id(name: &str) -> String {
     // Stable, app-specific UUIDv8. Switching or renewing the saved owner
     // must not move a local player's inventory to another identity.
     let key = format!("io.github.Mars7x.Frogspawn/profile/{name}");
@@ -612,12 +621,7 @@ pub fn offline_player(store: &Store, name: &str) -> Result<Player> {
     let mut bytes = hash.as_ref()[..16].to_vec();
     bytes[6] = (bytes[6] & 0x0f) | 0x80;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let id = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(Player {
-        name: name.to_owned(),
-        id,
-        token: "0".into(),
-    })
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Forgets those who aren't in `ids`: they were signed out.

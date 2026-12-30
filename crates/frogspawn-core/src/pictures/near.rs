@@ -49,12 +49,17 @@ const MOST_MOBS: usize = 2000;
 /// or it's in a form this doesn't know. The world is somewhere in `game`, and
 /// the clock where it was played is `ahead` seconds before the world's own.
 pub fn read(game: &Path, home: &Path, ahead: i64) -> Result<Option<Scene>> {
+    read_for(game, home, ahead, None)
+}
+
+/// Show the selected player's position, or spawn for a new player.
+pub fn read_for(game: &Path, home: &Path, ahead: i64, selected: Option<&str>) -> Result<Option<Scene>> {
     let held = crate::guard::hold(game, home)?;
     let home = held.as_ref();
     let level = unzipped(home, &home.join("level.dat"))?;
     let level = level.get("Data").unwrap_or(&level);
-    let player = last_player(home);
-    let player = player.as_ref().or(level.get("Player"));
+    let player = last_player(home, selected);
+    let player = player.as_ref().or_else(|| if selected.is_none() { level.get("Player") } else { None });
     let Some(at) = player.and_then(Spot::of).or_else(|| Spot::start(level)) else {
         return Ok(None);
     };
@@ -797,12 +802,13 @@ impl Spot {
 }
 
 /// Whoever's file was written last.
-fn last_player(home: &Path) -> Option<Value> {
+fn last_player(home: &Path, selected: Option<&str>) -> Option<Value> {
     let mut last: Option<(SystemTime, PathBuf)> = None;
     for folder in ["players/data", "playerdata"] {
         let files = crate::guard::files(home, &home.join(folder));
         for (path, changed) in files.into_iter().flatten() {
-            if path.extension().is_some_and(|end| end == "dat")
+            if selected.is_none_or(|id| path.file_stem().is_some_and(|stem| stem == id))
+                && path.extension().is_some_and(|end| end == "dat")
                 && last.as_ref().is_none_or(|(before, _)| changed > *before)
             {
                 last = Some((changed, path));

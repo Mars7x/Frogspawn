@@ -607,6 +607,7 @@ impl Launcher {
 
     pub(super) fn dressed_anew(&mut self, back: Option<bool>, cx: &mut Context<Self>) {
         self.keep_settings();
+        self.refresh_player();
         self.dress(cx);
         if let Some(back) = back {
             self.figure.update(cx, |figure, cx| figure.face(back, cx));

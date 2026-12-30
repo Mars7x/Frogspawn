@@ -1001,7 +1001,7 @@ impl Launcher {
             self.button(
                 "cancel-start",
                 Button::new("cancel-start")
-                    .glass()
+                    .white()
                     .size(ButtonSize::Large)
                     .label("Cancel"),
                 style,

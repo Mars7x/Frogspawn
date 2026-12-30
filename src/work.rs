@@ -78,7 +78,7 @@ pub enum Ask {
     },
     Delete(Installation),
     /// What these hold.
-    Look(Vec<Installation>),
+    Look(Vec<Installation>, Option<String>),
     /// A change to what one holds, keeping so many backups of a world.
     Change(Installation, Change, usize),
     /// The trash, emptied, pictures not needed any more, and the passes of
@@ -337,7 +337,7 @@ impl First {
         away("first", move || {
             let began = Instant::now();
             let all = installation::list(&store_of).unwrap_or_default();
-            let holds = holds::all(&store_of, all);
+            let holds = holds::all(&store_of, all, holds::saved_player(&store_of).as_deref());
             log::debug!("What’s in them read in {:?}", began.elapsed());
             // Too late for the first page: it's told as any other.
             if let Err(late) = hand.send(holds) {
@@ -550,7 +550,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::Shown(Kind::Cape, member.id, shown.map_err(|why| why.to_string()))
         }
         Ask::Screenshots => News::Screenshots(screenshots::list(store)),
-        Ask::Look(all) => News::Holds(holds::all(store, all)),
+        Ask::Look(all, player) => News::Holds(holds::all(store, all, player.as_deref())),
         Ask::Change(one, change, keep) => {
             // Both, where a world went from one to the other.
             let mut touched = vec![one.clone()];

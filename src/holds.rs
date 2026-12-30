@@ -63,6 +63,7 @@ pub struct HeldServer {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Holds {
+    pub player: Option<String>,
     /// Whether its version can open a world as it starts.
     pub opens: bool,
     pub worlds: Vec<HeldWorld>,
@@ -298,9 +299,15 @@ fn seed(name: &str) -> i64 {
 }
 
 /// What's in all of these, read at the same time.
-pub fn all(store: &Store, all: Vec<Installation>) -> AllHolds {
+pub fn saved_player(store: &Store) -> Option<String> {
+    let bytes = std::fs::read(store.settings()).ok()?;
+    let settings = serde_json::from_slice::<crate::settings::Settings>(&bytes).ok()?;
+    settings.account().map(Account::save_id)
+}
+
+pub fn all(store: &Store, all: Vec<Installation>, player: Option<&str>) -> AllHolds {
     std::thread::scope(|scope| {
-        let read = |one: Installation| scope.spawn(move || (one.id.clone(), look(store, &one)));
+        let read = |one: Installation| scope.spawn(move || (one.id.clone(), look_for(store, &one, player)));
         let reading: Vec<_> = all.into_iter().map(read).collect();
         reading
             .into_iter()
@@ -311,6 +318,10 @@ pub fn all(store: &Store, all: Vec<Installation>) -> AllHolds {
 
 /// What `one` holds now.
 pub fn look(store: &Store, one: &Installation) -> Holds {
+    look_for(store, one, saved_player(store).as_deref())
+}
+
+fn look_for(store: &Store, one: &Installation, player: Option<&str>) -> Holds {
     let views = store.previews().join(&one.id).join("views");
     let view = |png: Vec<u8>| {
         view(&png, &views)
@@ -319,11 +330,11 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
     };
     let worlds = worlds::list(store, one).into_iter().map(|world| HeldWorld {
         drawn: worlds::home(store, one, &world.folder)
-            .and_then(|home| draw(&one.game_folder(store), &home, &world, &views))
+            .and_then(|home| draw(&one.game_folder(store), &home, &world, &views, player))
             .inspect_err(|error| log::warn!("A world isn’t drawn: {error}"))
             .unwrap_or_default(),
         before: None,
-        numbers: Box::new(numbers::read(store, one, &world)),
+        numbers: Box::new(numbers::read_for(store, one, &world, player)),
         backups: worlds::backups(store, one, &world.folder),
         view: world
             .picture
@@ -339,6 +350,7 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
         server,
     });
     Holds {
+        player: player.map(str::to_owned),
         opens: opens_worlds(store, &one.version),
         worlds,
         servers: servers.collect(),
@@ -350,9 +362,12 @@ pub fn look(store: &Store, one: &Installation) -> Holds {
 
 /// Draws the world in `home`, once for each time it's played. One with no land
 /// to show yet has a portal to it, unless the game made a picture of it.
-fn draw(game: &Path, home: &Path, world: &World, folder: &Path) -> Result<Option<Drawn>> {
+fn draw(game: &Path, home: &Path, world: &World, folder: &Path, player: Option<&str>) -> Result<Option<Drawn>> {
     let mut hasher = DefaultHasher::new();
     world.folder.hash(&mut hasher);
+    if let Some(id) = player {
+        id.hash(&mut hasher);
+    }
     let whose = format!("world-{:016x}-", hasher.finish());
     let new = if world.fresh { "-new" } else { "" };
     let name = format!("{whose}{}{new}-{DRAWING}", world.played);
@@ -367,7 +382,7 @@ fn draw(game: &Path, home: &Path, world: &World, folder: &Path) -> Result<Option
     let ahead = ahead.map_or(0, |then| {
         jiff::tz::TimeZone::system().to_offset(then).seconds()
     });
-    let scene = near::read(game, home, ahead.into())?;
+    let scene = near::read_for(game, home, ahead.into(), player)?;
     if scene.is_none() && world.picture.is_some() {
         return Ok(None);
     }
@@ -533,10 +548,10 @@ mod tests {
             ..world.world.clone()
         };
         let home = worlds::home(&store, &one, &world.world.folder).unwrap();
-        let after = draw(folder.path(), &home, &played, folder.path()).unwrap();
+        let after = draw(folder.path(), &home, &played, folder.path(), None).unwrap();
         assert_ne!(after.unwrap().card.file_name(), drawn.card.file_name());
         std::fs::write(home.join("level.dat"), b"no").unwrap();
-        assert!(draw(folder.path(), &home, &world.world, folder.path()).is_err());
+        assert!(draw(folder.path(), &home, &world.world, folder.path(), None).is_err());
     }
 
     #[test]

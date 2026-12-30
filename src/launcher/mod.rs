@@ -958,7 +958,13 @@ impl Launcher {
     /// the one it had, to be seen till the new one can be: there'd be none between.
     fn hold_all(&mut self, holds: AllHolds) {
         self.read = true;
+        let player = self.save_id();
         for (id, mut holds) in holds {
+            // A read started before switching accounts may finish afterwards.
+            if holds.player != player {
+                self.look_at(&id);
+                continue;
+            }
             let had = self.holds.remove(&id).map(|had| had.worlds);
             for was in had.unwrap_or_default() {
                 let mut worlds = holds.worlds.iter_mut();
@@ -974,10 +980,36 @@ impl Launcher {
         }
     }
 
+    fn save_id(&self) -> Option<String> {
+        self.settings.account().map(crate::settings::Account::save_id)
+    }
+
+    fn refresh_player(&mut self) {
+        let player = self.save_id();
+        let mut reload = Vec::new();
+        for one in &self.all {
+            if let Some(held) = self.holds.get_mut(&one.id)
+                && held.player != player
+            {
+                held.player.clone_from(&player);
+                for world in &mut held.worlds {
+                    *world.numbers = Default::default();
+                    world.drawn = None;
+                    world.before = None;
+                }
+                reload.push(one.clone());
+            }
+        }
+        if !reload.is_empty() {
+            self.heard += 1;
+            self.ask(Ask::Look(reload, player));
+        }
+    }
+
     /// What `id` holds, looked at again.
     fn look_at(&self, id: &str) {
         if let Some(one) = self.one(id) {
-            self.ask(Ask::Look(vec![one.clone()]));
+            self.ask(Ask::Look(vec![one.clone()], self.save_id()));
         }
     }
 
