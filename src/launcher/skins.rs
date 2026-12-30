@@ -285,7 +285,12 @@ impl Figure {
     }
 
     fn face(&mut self, back: bool, cx: &mut Context<Self>) {
-        self.stand.borrow_mut().turning.face(back);
+        let turning = &mut self.stand.borrow_mut().turning;
+        if back && self.elytra {
+            turning.face_wings();
+        } else {
+            turning.face(back);
+        }
         cx.notify();
     }
 

@@ -317,6 +317,30 @@ impl Solid {
     }
 }
 
+/// Cut a textured quadrilateral at the symmetry plane in model space.
+/// A cut can leave three to five corners. The renderer accepts quads,
+/// so repeat the last corner for triangles and split off a fifth corner.
+fn half_wing(quad: [Point; 4], sign: f32) -> Vec<[Point; 4]> {
+    let mut points = Vec::with_capacity(5);
+    let mut a = quad[3];
+    for b in quad {
+        if (a[0] * sign >= 0.) != (b[0] * sign >= 0.) {
+            let t = a[0] / (a[0] - b[0]);
+            points.push([0., a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
+        }
+        if b[0] * sign >= 0. {
+            points.push(b);
+        }
+        a = b;
+    }
+    match points.as_slice() {
+        &[a, b, c] => vec![[a, b, c, c]],
+        &[a, b, c, d] => vec![[a, b, c, d]],
+        &[a, b, c, d, e] => vec![[a, b, c, d], [a, d, e, e]],
+        _ => Vec::new(),
+    }
+}
+
 impl Dressed {
     pub fn new(skin: &RgbaImage, slim: bool, cape: Option<&RgbaImage>) -> Dressed {
         let arm = if slim { 3. } else { 4. };
@@ -385,9 +409,8 @@ impl Dressed {
     /// halves mirrored. Older capes without wing pixels use a neutral cloth.
     pub fn with_elytra(mut self, cape: Option<&RgbaImage>) -> Self {
         let mut wings = Limb::default();
-        // The atlas describes a 10 by 20 by 2 box. Each face is inset
-        // one unit for the folded model, leaving two coincident broad faces.
-        // Keep the atlas dimensions separate from the geometry.
+        // The two boxes meet at the centre of the back. Clip their
+        // intersecting faces there before grouping them for the painter.
         let parts = opened([22., 0.], [10., 20., 2.]);
         let cloth = cape.filter(|image| {
             (2..22).any(|y| {
@@ -398,21 +421,34 @@ impl Dressed {
         });
         for sign in [-1., 1.] {
             let wing = Solid {
-                least: [-4., 5., -3.],
-                most: [4., 23., -3.],
+                least: [-5., 5., -5.],
+                most: [5., 25., -3.],
                 joint: Some(Joint {
-                    at: [sign * 5., 24., -3.],
+                    at: [sign * 5., 25., -3.],
                     side: sign * std::f32::consts::PI / 12.,
                     back: std::f32::consts::PI / 12.,
                 }),
                 grown: [0.; 6],
             };
-            for (side, part) in parts.into_iter().take(2).enumerate() {
-                wings.sides.extend(wing.sheets(side, part, false, |i, j| {
-                    let i = if sign < 0. { 9 - i } else { i };
+            for (texture, part) in parts.into_iter().enumerate() {
+                let side = if sign < 0. && matches!(texture, 2 | 3) {
+                    5 - texture
+                } else {
+                    texture
+                };
+                let faces = wing.sheets(side, part, false, |i, j| {
+                    let i = if (sign < 0.) != (side == 5) {
+                        part[2] as u32 - 1 - i
+                    } else {
+                        i
+                    };
+                    let j = if side == 5 { 1 - j } else { j };
                     if let Some(image) = cloth {
                         let colour = image.get_pixel(part[0] as u32 + i, part[1] as u32 + j).0;
                         return (colour[3] >= 25).then_some(colour);
+                    }
+                    if side >= 2 {
+                        return None;
                     }
                     let outside = if side == 1 { i } else { 9 - i };
                     if outside + j / 2 < 3 || outside + 2 * (19 - j) < 6 {
@@ -423,7 +459,17 @@ impl Dressed {
                     } else {
                         [116, 119, 141, 255]
                     })
-                }));
+                });
+                for mut face in faces {
+                    face.pieces = face
+                        .pieces
+                        .into_iter()
+                        .flat_map(|quad| half_wing(quad, sign))
+                        .collect();
+                    if !face.pieces.is_empty() {
+                        wings.sides.push(face);
+                    }
+                }
             }
         }
         self.rigid = true;
@@ -737,6 +783,12 @@ impl Turning {
         self.tilt = TILT;
     }
 
+    /// Look slightly upward at the fold, keeping both tips in view.
+    pub fn face_wings(&mut self) {
+        self.face(true);
+        self.tilt = -0.115;
+    }
+
     pub fn hold(&mut self) {
         (self.goal, self.speed, self.held) = (None, 0., Some(0.));
     }
@@ -863,9 +915,14 @@ mod tests {
         let wings = model.cape.as_ref().unwrap();
         assert_eq!(wings.sides.len(), 4);
         for sheet in &wings.sides {
-            assert_eq!(sheet.pieces.len(), 1);
-            for [x, _, _] in sheet.pieces[0] {
-                assert!(x.abs() < 10.);
+            // Clipping a single texel across the seam may split it into
+            // a quad and a triangle. Neither extends into transparent cloth.
+            assert!((1..=2).contains(&sheet.pieces.len()));
+            let points = sheet.pieces.iter().flatten();
+            let first = sheet.pieces[0][0];
+            for p in points {
+                let distance = (0..3).map(|i| (p[i] - first[i]).powi(2)).sum::<f32>();
+                assert!(distance <= 2.4);
             }
         }
         let pose = Pose {
@@ -884,6 +941,28 @@ mod tests {
                 200
             )
         );
+    }
+
+    #[test]
+    fn wings_meet_at_the_spine_without_crossing() {
+        let atlas = RgbaImage::from_pixel(64, 32, Rgba([200, 20, 100, 255]));
+        let model = Dressed::new(&skin(), false, None).with_elytra(Some(&atlas));
+        let mut seam = [false; 2];
+        let mut reach = [0f32; 2];
+        for sheet in &model.cape.as_ref().unwrap().sides {
+            for piece in &sheet.pieces {
+                let low = piece.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+                let high = piece.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+                assert!(low >= 0. || high <= 0.);
+                let side = usize::from(high > 0.);
+                if sheet.out[2] < -0.9 {
+                    seam[side] |= piece.iter().any(|p| p[0] == 0. && p[1] > 20.);
+                    reach[side] = reach[side].max(low.abs().max(high.abs()));
+                }
+            }
+        }
+        assert_eq!(seam, [true, true]);
+        assert!((reach[0] - reach[1]).abs() < 0.01 && reach[0] > 9.9);
     }
 
     #[test]

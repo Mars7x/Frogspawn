@@ -13,7 +13,7 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
-- Folded Elytra use the correct texture area and preserve transparent edges. The Arms label fits beside Wide and Slim.
+- Folded Elytra meet along the spine, with mirrored edges and transparent tips. The Arms label fits beside Wide and Slim.
 - A skin or cape menu no longer draws a stray trash button. Dragging across a tile and back no longer opens it.
 - Flat mobile toolbar buttons show a rounded rectangle under the pointer and keep their separate press feedback.
 - The account button expands into its menu in narrow windows. The scrollbar starts level with the first card.
