@@ -13,9 +13,9 @@ use image::{Frame, RgbaImage};
 use skaera::widgets::motion::Places;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    ActionRow, Button, ButtonSize, GridLayout, GridView, Item, LazyRows, Menu, MenuButton,
-    MenuItem, NavigationPage, PreferencesGroup, SelectionMode, Style, Toggle, ToggleGroup,
-    Windowing, motion,
+    ActionRow, Button, ButtonSize, ContextMenuArea, GridLayout, GridView, Item, LazyRows, Menu,
+    MenuButton, MenuItem, NavigationPage, PopoverMenu, PreferencesGroup, SelectionMode, Style,
+    SwitchRow, Toggle, ToggleGroup, Windowing, motion,
 };
 use skaera::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, ElementId, FileType, FocusHandle,
@@ -30,6 +30,15 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
+
+#[derive(Clone)]
+pub(super) struct Removal {
+    kind: Kind,
+    id: String,
+    position: Point<Pixels>,
+    keyboard: bool,
+    open: bool,
+}
 
 /// A skin or a cape to choose.
 const CHOICE: (f32, f32) = (78., 112.);
@@ -149,6 +158,7 @@ type Shadow = (Arc<RenderImage>, [Range<f32>; 2]);
 pub(super) struct Figure {
     stand: Rc<RefCell<Stand>>,
     worn: Option<Account>,
+    elytra: bool,
     held: Option<(Point<Pixels>, Instant)>,
     finger: Option<Finger>,
     focus: FocusHandle,
@@ -220,6 +230,7 @@ impl Figure {
                 last: None,
             })),
             worn: None,
+            elytra: false,
             held: None,
             finger: None,
             focus: cx.focus_handle(),
@@ -238,19 +249,27 @@ impl Figure {
         }
         self.worn = Some(who.clone());
         let (store, who) = (store.clone(), who.clone());
+        let wings = self.elytra;
         let dressing = cx.background_spawn(async move {
             let skin = skins::skin(&store, &who.skin, who.slim);
             let skin = skin.and_then(|path| doll::open_skin(&path));
             let cape = who.cape.as_deref().and_then(|id| skins::cape(&store, id));
             let cape = cape.and_then(|path| doll::open_cape(&path));
-            let dressed = skin.map(|skin| Dressed::new(&skin, who.slim, cape.as_ref()));
+            let dressed = skin.map(|skin| {
+                let model = Dressed::new(&skin, who.slim, cape.as_ref());
+                if wings {
+                    model.with_elytra(cape.as_ref())
+                } else {
+                    model
+                }
+            });
             (who, dressed)
         });
         // It stays in what it had on till then.
         cx.spawn(async move |figure, cx| {
             let (who, dressed) = dressing.await;
             let _ = figure.update(cx, |figure, cx| {
-                if figure.worn.as_ref() == Some(&who) {
+                if figure.worn.as_ref() == Some(&who) && figure.elytra == wings {
                     figure.stand.borrow_mut().dressed = dressed;
                     cx.notify();
                 }
@@ -799,6 +818,13 @@ impl Launcher {
     }
 
     fn take_off(&mut self, kind: Kind, id: &str, cx: &mut Context<Self>) {
+        if !self.removable(kind, id) {
+            return;
+        }
+        self.heard += 1;
+        if let Some(menu) = &mut self.look_menu {
+            menu.open = false;
+        }
         let bytes = match skins::remove(&self.store, kind, id) {
             Ok(bytes) => bytes,
             Err(error) => return self.fail("That couldn’t be removed", error, cx),
@@ -816,7 +842,11 @@ impl Launcher {
             Kind::Cape => &mut self.own_capes,
         };
         own.retain(|one| one != id);
-        self.dressed_anew(Some(false), cx);
+        match kind {
+            Kind::Skin => self.skins_grid.at = None,
+            Kind::Cape => self.capes_grid.at = None,
+        }
+        self.dressed_anew(None, cx);
         if kind == Kind::Skin && was.account().is_some_and(|me| me.skin == id) {
             self.show_everyone(kind, cx);
         }
@@ -872,7 +902,7 @@ impl Launcher {
         let me = self.me();
         let (side, width) = page_room(room, WIDEST.min(860.));
         let phone = room < 600.;
-        let (wide, tall) = if phone { (width, 270.) } else { (250., 400.) };
+        let (wide, tall) = if phone { (width, 212.) } else { (250., 400.) };
         self.dress(cx);
         let label = format!("{} in 3D. Left and Right turn it", me.name);
         let focus = self.figure.read(cx).focus.clone();
@@ -907,7 +937,15 @@ impl Launcher {
         };
         let alone = me.cape.as_deref().is_some_and(|id| !me.owns(id));
         let others = alone && !me.capes.is_empty();
-        let mine = self.worn_of_mine(&me).next().is_some();
+        let stage = div()
+            .id("preview-controls")
+            .w(px(wide))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .child(stage)
+            .child(self.preview_controls(style, cx));
         let parts = [
             Some(part("skin-part", |launcher, _, style, _, cx| {
                 launcher.heading(Kind::Skin, style, cx)
@@ -923,8 +961,6 @@ impl Launcher {
                     .into_any_element()
             }),
             others.then(|| part("others-part", Self::others_see)),
-            mine.then(|| part("removes-part", Self::removes)),
-            Some(part("arms-part", Self::arms)),
         ];
         let parts = parts.into_iter().enumerate().filter_map(|(index, part)| {
             part.map(|part| match index {
@@ -954,7 +990,9 @@ impl Launcher {
             .when(phone, |all| all.flex_col())
             .items_start()
             .gap(px(BESIDE))
-            .child(motion::in_turn(places.holds("stage", stage.focus_section())))
+            .child(motion::in_turn(
+                places.holds("stage", stage.focus_section()),
+            ))
             .child(
                 places.holds(
                     "rest",
@@ -963,10 +1001,15 @@ impl Launcher {
                         .focus_section(),
                 ),
             );
-        page.scroll(&self.skins_scroll.0).content(self.comes(
-            column("skins", &self.skins_scroll, side, width, inside, style),
-            style,
-        ))
+        let page_content = column("skins", &self.skins_scroll, side, width, inside, style);
+        let body = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(page_content)
+            .children(self.removal_menu(cx));
+        page.scroll(&self.skins_scroll.0)
+            .content(self.comes(body, style))
     }
 
     fn skin_choices(
@@ -1012,8 +1055,9 @@ impl Launcher {
         };
         let button = Button::new(add)
             .size(ButtonSize::Small)
-            .icon("folder")
-            .label("Add from a file");
+            .icon("list-add")
+            .pill()
+            .label("Add");
         let button = self.button(add, button, style, cx, move |launcher, window, cx| {
             launcher.pick_look(kind, window, cx);
         });
@@ -1022,38 +1066,53 @@ impl Launcher {
             .items_center()
             .justify_between()
             .child(bold_title(id, words))
-            .child(button)
+            .child(button.aria_label(format!("Add {id} from a file")))
             .into_any_element()
     }
 
-    /// What's worn of what the player added themselves.
-    fn worn_of_mine(&self, me: &Account) -> impl Iterator<Item = (Kind, String)> + use<> {
-        let skin = self.own_skins.contains(&me.skin).then(|| me.skin.clone());
-        let cape = me.cape.clone().filter(|id| self.own_capes.contains(id));
-        let skin = skin.map(|id| (Kind::Skin, id));
-        skin.into_iter().chain(cape.map(|id| (Kind::Cape, id)))
+    fn removable(&self, kind: Kind, id: &str) -> bool {
+        match kind {
+            Kind::Skin => !BUILT_IN.contains(&id) && self.own_skins.iter().any(|own| own == id),
+            Kind::Cape => self.own_capes.iter().any(|own| own == id) && !self.me().owns(id),
+        }
     }
 
-    fn removes(&self, _: f32, style: &Style, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let each = self.worn_of_mine(&self.me()).map(|(kind, id)| {
-            let (name, words) = match kind {
-                Kind::Skin => ("remove-skin", "Remove this skin"),
-                Kind::Cape => ("remove-cape", "Remove this cape"),
-            };
-            self.button(
-                name,
-                Button::new(name).size(ButtonSize::Medium).label(words),
-                style,
-                cx,
-                move |launcher, _, cx| launcher.take_off(kind, &id, cx),
-            )
-        });
-        let each: Vec<_> = each.collect();
-        div()
-            .flex()
-            .gap(px(space::S))
-            .children(each)
-            .into_any_element()
+    fn removal_menu(&self, cx: &Context<Self>) -> Option<PopoverMenu> {
+        let Removal {
+            kind,
+            id,
+            position,
+            keyboard,
+            open,
+        } = self.look_menu.clone()?;
+        let label = if kind == Kind::Skin {
+            "Remove skin"
+        } else {
+            "Remove cape"
+        };
+        let remove = MenuItem::new("remove", label)
+            .icon("trash")
+            .destructive(true)
+            .on_activate(Self::act(cx, move |launcher, _, cx| {
+                launcher.take_off(kind, &id, cx)
+            }));
+        let half = point(px(22.), px(22.));
+        Some(
+            PopoverMenu::new("look-menu", Menu::new().item(remove))
+                .anchor(Bounds::new(position - half, skaera::size(px(44.), px(44.))))
+                .align(skaera::widgets::menu::Align::Start)
+                .header_icon("trash")
+                .label(label)
+                .keyboard(keyboard)
+                .glass(true)
+                .touch(self.phone)
+                .open(open)
+                .on_close(Self::act(cx, |launcher, _, _| {
+                    if let Some(menu) = &mut launcher.look_menu {
+                        menu.open = false;
+                    }
+                })),
+        )
     }
 
     /// The cape others see, while the one worn is only seen here.
@@ -1090,7 +1149,7 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn arms(&self, _: f32, style: &Style, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn preview_controls(&self, style: &Style, cx: &Context<Self>) -> AnyElement {
         let me = self.me();
         let arms = ToggleGroup::new("arms")
             .label("Arms")
@@ -1111,8 +1170,20 @@ impl Launcher {
         let arms = ActionRow::new("Arms")
             .suffix(div().w(px(170.)).child(arms))
             .build(style);
+        let wings = SwitchRow::new("elytra", "Elytra", self.figure.read(cx).elytra)
+            .on_toggle(cx.listener(|launcher, on: &bool, _, cx| {
+                launcher.figure.update(cx, |figure, cx| {
+                    figure.elytra = *on;
+                    figure.look_again(cx);
+                    figure.face(*on, cx);
+                });
+                launcher.dress(cx);
+                cx.notify();
+            }))
+            .build(style);
         PreferencesGroup::new()
             .row(arms)
+            .row(wings)
             .build(style)
             .into_any_element()
     }
@@ -1138,7 +1209,18 @@ impl Launcher {
         let (shown, chosen) = (all.clone(), all.clone());
         let (moved, launcher) = (cx.entity().downgrade(), cx.entity().downgrade());
         let divider = style.divider;
-        GridView::new(
+        let cursor = grid.at.or(on).unwrap_or(0).min(all.len().saturating_sub(1));
+        let custom: Rc<Vec<_>> = Rc::new(
+            all.iter()
+                .map(|one| one.id.clone().filter(|id| self.removable(kind, id)))
+                .collect(),
+        );
+        let targets = custom.clone();
+        // Focus belongs to the grid. Anchor keyboard requests to the actual tile.
+        let positions = Rc::new(RefCell::new(HashMap::new()));
+        let drawn = positions.clone();
+        let owner = cx.entity().downgrade();
+        let view = GridView::new(
             id,
             Windowing::in_page(&grid.rows, &self.skins_scroll.0),
             all.len(),
@@ -1149,16 +1231,49 @@ impl Launcher {
                     Kind::Skin => skin_shown(one),
                     Kind::Cape => cape_shown(one, divider),
                 };
-                Item::new(one.name.clone(), content).selected(on == Some(at))
+                let Some(item) = targets[at].clone() else {
+                    return Item::new(one.name.clone(), content).selected(on == Some(at));
+                };
+                let owner = owner.clone();
+                let positions = drawn.clone();
+                let content = content
+                    .id(("appearance", at))
+                    .debug_selector(move || format!("{id}-custom-{at}"))
+                    .relative()
+                    .child(
+                        // nothing-custom: game, measures the appearance tile for keyboard menus. Draws nothing.
+                        canvas(
+                            move |bounds, _, _| {
+                                positions.borrow_mut().insert(at, bounds.center());
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                let area = ContextMenuArea::new(("custom", at))
+                    .size_full()
+                    .on_request(move |request, _, cx| {
+                        let _ = owner.update(cx, |launcher, cx| {
+                            launcher.look_menu = Some(Removal {
+                                kind,
+                                id: item.clone(),
+                                position: request.position,
+                                keyboard: false,
+                                open: true,
+                            });
+                            cx.notify();
+                        });
+                    })
+                    .child(content);
+                Item::new(one.name.clone(), area).selected(on == Some(at))
             },
         )
         .label(label)
         // Moving the keyboard over them wears none: Mojang would hear of each.
         .mode(SelectionMode::None)
         .single_click_activate(true)
-        .cursor(Some(
-            grid.at.or(on).unwrap_or(0).min(all.len().saturating_sub(1)),
-        ))
+        .cursor(Some(cursor))
         .focus(&grid.focus)
         .focus_ring(&self.ring)
         .on_select(move |change, _, cx| {
@@ -1182,7 +1297,61 @@ impl Launcher {
                 cx.notify();
             });
         })
-        .build(style, window, cx)
+        .build(style, window, cx);
+        div()
+            .id(ElementId::Name(format!("{id}-keys").into()))
+            .w_full()
+            .on_key_down(
+                cx.listener(move |launcher, event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    let menu = skaera::widgets::menu::context::is_menu_key(key)
+                        || (key.key == "f10" && key.modifiers.shift);
+                    let remove = key.key == "delete" && !key.modifiers.modified();
+                    if !menu && !remove {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if event.is_held {
+                        return;
+                    }
+                    let grid = match kind {
+                        Kind::Skin => &launcher.skins_grid,
+                        Kind::Cape => &launcher.capes_grid,
+                    };
+                    let at = grid
+                        .at
+                        .unwrap_or(cursor)
+                        .min(custom.len().saturating_sub(1));
+                    let Some(Some(item)) = custom.get(at) else {
+                        return;
+                    };
+                    if remove {
+                        launcher.take_off(kind, item, cx);
+                    } else {
+                        let position = positions
+                            .borrow()
+                            .get(&at)
+                            .copied()
+                            .or_else(|| window.focused_bounds().map(|bounds| bounds.center()))
+                            .unwrap_or_else(|| {
+                                point(
+                                    window.viewport_size().width * 0.5,
+                                    window.viewport_size().height * 0.5,
+                                )
+                            });
+                        launcher.look_menu = Some(Removal {
+                            kind,
+                            id: item.clone(),
+                            position,
+                            keyboard: true,
+                            open: true,
+                        });
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(view)
+            .into_any_element()
     }
 
     /// The picture of one to choose, once it's drawn: till then a skin's with

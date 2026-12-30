@@ -6,6 +6,7 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
+- Wide, Slim and the Elytra preview now sit below the model. Use + Add beside Skin or Cape. Right-click or hold a custom item to remove it, or press Delete on the keyboard. Undo brings it back.
 - Choose a specific mod, resource pack or shader version before adding it. Install anyway lets you try a file for another Minecraft version without changing the game.
 - Settings tabs sit in the title bar on desktop and stay at the bottom on phones.
 

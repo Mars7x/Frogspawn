@@ -337,6 +337,7 @@ pub struct Launcher {
     downloads_scroll: Scroller,
     blocks_scroll: UniformListScrollHandle,
     blocks_bar: ScrollBar,
+    look_menu: Option<skins::Removal>,
     skins_grid: skins::Choices,
     capes_grid: skins::Choices,
     blocks_focus: FocusHandle,
@@ -531,6 +532,7 @@ impl Launcher {
             downloads_scroll: Scroller::default(),
             blocks_scroll: UniformListScrollHandle::new(),
             blocks_bar: ScrollBar::default(),
+            look_menu: None,
             skins_grid: skins::Choices::new(cx),
             capes_grid: skins::Choices::new(cx),
             blocks_focus: cx.focus_handle().tab_stop(true),
@@ -1133,6 +1135,7 @@ impl Launcher {
 
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if tab != Tab::Skins {
+            self.look_menu = None;
             self.cape_watch = None;
         } else if self.tab != tab {
             self.refresh_capes();

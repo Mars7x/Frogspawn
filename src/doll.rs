@@ -379,6 +379,45 @@ impl Dressed {
         }
     }
 
+    /// Preview only. Folded wings share the cape attachment, with the two
+    /// halves mirrored. Older capes without wing pixels use a neutral cloth.
+    pub fn with_elytra(mut self, cape: Option<&RgbaImage>) -> Self {
+        let mut wings = Limb::default();
+        for sign in [-1., 1.] {
+            let wing = Solid {
+                least: [if sign < 0. { -10. } else { 0. }, 4., -4.],
+                most: [if sign < 0. { 0. } else { 10. }, 24., -3.],
+                joint: Some(Joint {
+                    at: NECK,
+                    side: sign * 0.19,
+                    back: 0.12,
+                }),
+                grown: [0.; 6],
+            };
+            let parts = opened([22., 0.], wing.size());
+            for (side, part) in parts.into_iter().enumerate() {
+                wings.sides.extend(wing.sheets(side, part, false, |i, j| {
+                    let i = if sign < 0. { part[2] as u32 - 1 - i } else { i };
+                    let pixel =
+                        cape.map(|image| image.get_pixel(part[0] as u32 + i, part[1] as u32 + j).0);
+                    if let Some(colour) = pixel.filter(|p| p[3] >= 25) {
+                        return Some(colour);
+                    }
+                    if side < 2 && (i + j / 2 < 3 || i + 2 * (19 - j) < 6) {
+                        return None;
+                    }
+                    Some(if side >= 2 || i == 0 || i == 9 || j == 0 {
+                        [65, 66, 82, 255]
+                    } else {
+                        [116, 119, 141, 255]
+                    })
+                }));
+            }
+        }
+        self.cape = Some(wings);
+        self
+    }
+
     /// Everything seen of it in `wide` by `tall`, the farthest first: pieces
     /// of one colour at a time.
     pub fn show(&self, pose: Pose, wide: f32, tall: f32, mut piece: impl FnMut(Colour, &[Piece])) {
@@ -800,6 +839,26 @@ mod tests {
         );
         let [red, _, blue, _] = face_of(PI);
         assert!(blue > 100 && red == 0);
+    }
+
+    #[test]
+    fn wings_show_in_the_preview_even_without_a_cape() {
+        let pose = Pose {
+            yaw: PI,
+            wide: 16.,
+            ..Pose::small()
+        };
+        let plain = Dressed::new(&skin(), false, None);
+        let before = plain.draw(pose, 180, 200);
+        let wings = plain.with_elytra(None).draw(pose, 180, 200);
+        assert!(
+            wings
+                .pixels()
+                .zip(before.pixels())
+                .filter(|(a, b)| a != b)
+                .count()
+                > 500
+        );
     }
 
     #[test]

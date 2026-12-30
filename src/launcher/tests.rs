@@ -726,6 +726,40 @@ fn new_capes_arrive_without_signing_in_again(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
+fn a_secondary_click_and_delete_do_not_equip_the_custom_cape(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let mut cape = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([125, 64, 235, 255]))
+        .write_to(&mut cape, image::ImageFormat::Png)
+        .unwrap();
+    let id = skins::add(&tried.store, Kind::Cape, cape.get_ref()).unwrap();
+    tried.press("ctrl-3");
+    tried.hear(News::Looks(Vec::new(), vec![id.clone()]));
+    let target = tried
+        .window
+        .debug_bounds("capes-grid-custom-1")
+        .unwrap()
+        .center();
+    tried
+        .window
+        .simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+    tried
+        .window
+        .simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("look-menu-remove").is_some());
+    assert!(tried.has(|launcher| launcher.me().cape.is_none()));
+    tried.press("escape");
+    let focus = tried.has(|launcher| launcher.capes_grid.focus.clone());
+    tried.window.update(|window, _| window.focus(&focus));
+    tried.press("home delete");
+    assert_eq!(skins::own(&tried.store, Kind::Cape), [id]);
+    tried.press("right delete");
+    assert!(skins::own(&tried.store, Kind::Cape).is_empty());
+    assert!(tried.has(|launcher| launcher.me().cape.is_none()));
+}
+
+#[skaera::test]
 fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let mut skin = std::io::Cursor::new(Vec::new());
@@ -741,7 +775,16 @@ fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     assert_eq!(tried.has(|launcher| launcher.me().skin), id);
     tried.choose("Slim");
     assert!(tried.settings().accounts[0].slim);
-    tried.choose("Remove this skin");
+    tried.window.update(|window, _| window.focus(&focus));
+    tried.window.run_until_parked();
+    tried.press("menu");
+    assert!(
+        tried.has(|launcher| launcher.look_menu.is_some()),
+        "menu state, focused {:?}",
+        here(&mut tried)
+    );
+    assert!(tried.window.debug_bounds("look-menu-remove").is_some());
+    tried.press("enter");
     assert_eq!(tried.has(|launcher| launcher.me().skin), "steve");
     assert!(skins::own(&tried.store, Kind::Skin).is_empty());
     tried.choose("Undo");
@@ -1822,7 +1865,7 @@ fn the_arrows_reach_everything(cx: &mut TestAppContext) {
             for one in every {
                 assert!(
                     found.contains(&one),
-                    "{one:?} in {pages:?} {pane:?} at {wide}"
+                    "{one:?} in {pages:?} {pane:?} at {wide} {tab:?} {found:?}"
                 );
             }
         }
