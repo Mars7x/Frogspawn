@@ -63,13 +63,13 @@ only have its files come from the four hosts Modrinth allows.
 
 The player enters a short code on Microsoft's own page, so no password comes near
 Frogspawn (`signin.rs`). Mojang then says who they are, or that they don't own the
-game. Nobody plays without that: a game starts only with a pass from Mojang, and a
-new one is asked for when it's over. Without internet the last pass still opens
-worlds on this computer.
+game. A Microsoft profile refreshes its pass when needed. Without internet
+the last pass still opens worlds on this computer.
 
-A local profile needs a previously verified owner still saved in Frogspawn.
-At launch the worker checks the saved passes for that owner, even if the
-profile was imported. Local worlds use a separate stable ID for each name.
+After the first successful ownership check Frogspawn remembers its date
+separately from login credentials in this user's app data. This lets local
+profiles keep playing after sign-out. Older installations migrate from a
+saved game pass. A profile name alone never establishes ownership. Local worlds use a separate stable ID for each name.
 The game receives no Microsoft credentials in this mode.
 
 What gets the next pass is in `passes.json`, which only the user can read. A game's

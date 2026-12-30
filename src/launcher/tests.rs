@@ -44,7 +44,12 @@ fn open(cx: &mut TestAppContext) -> Tried<'_> {
         ..Settings::default()
     };
     write(&store.settings(), &settings.written()).unwrap();
-    open_in(folder, cx)
+    let tried = open_in(folder, cx);
+    // The launcher tests simulate a successful sign-in. Core tests exercise the store.
+    tried
+        .launcher
+        .update_in(tried.window, |launcher, _, _| launcher.verified = true);
+    tried
 }
 
 fn open_in(folder: tempfile::TempDir, cx: &mut TestAppContext) -> Tried<'_> {
@@ -545,6 +550,7 @@ fn nobody_plays_without_signing_in(cx: &mut TestAppContext) {
     tried
         .launcher
         .update_in(tried.window, |launcher, window, cx| {
+            launcher.verified = false;
             launcher.settings.accounts = vec![Account::default()];
             launcher.play(&id, window, cx);
             assert!(launcher.game.is_none());
@@ -573,8 +579,8 @@ fn offline_play_keeps_the_selected_name_and_world(cx: &mut TestAppContext) {
             assert!(launcher.game.is_some());
             assert_eq!(launcher.settings.me, 1);
             assert!(std::iter::from_fn(|| tried.asked.try_recv().ok()).any(
-                |ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Offline { name, owners }, place: to, .. }
-                    if installation.id == id && to == place && name == "Alex" && owners == [player().member.unwrap()])
+                |ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Offline { name }, place: to, .. }
+                    if installation.id == id && to == place && name == "Alex")
             ));
             cx.notify();
         });
@@ -650,6 +656,20 @@ fn offline_accounts_can_be_added_selected_and_removed(cx: &mut TestAppContext) {
     });
     crate::holds::change(&tried.store, &one, change.unwrap(), 5).unwrap();
     assert_eq!(tried.has(|launcher| launcher.me().name), "Fern_2");
+}
+
+#[skaera::test]
+fn signing_out_still_allows_offline_worlds(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.choose("Player");
+    tried.press("end enter");
+    tried.choose("Add an offline account");
+    tried.window.simulate_input("Birch");
+    tried.press("enter");
+    let id = tried.make();
+    tried.hear(News::Ready(id, Ok(())));
+    tried.choose("Launch");
+    assert!(tried.has(|launcher| launcher.game.is_some() && launcher.me().name == "Birch"));
 }
 
 #[skaera::test]

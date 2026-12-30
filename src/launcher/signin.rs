@@ -81,6 +81,7 @@ impl Launcher {
                 self.signing = Signing::Refused(why);
             }
             Step::Done(Ok(account)) => {
+                self.verified = true;
                 self.signs = None;
                 self.signing = Signing::Not;
                 let accounts = &mut self.settings.accounts;
@@ -203,6 +204,22 @@ impl Launcher {
                 };
                 buttons.push(sign_in("Sign in with Microsoft"));
                 (vec![words(reason), words(next.to_owned())], buttons)
+            }
+            Signing::Not if self.verified && self.settings.accounts.is_empty() => {
+                let add = Button::new("welcome-offline")
+                    .size(ButtonSize::Large)
+                    .label("Add an offline account");
+                let offline =
+                    self.button("welcome-offline", add, style, cx, |launcher, window, cx| {
+                        launcher.show_dialog(Open::OfflineAccount, window, cx);
+                    });
+                (
+                    vec![words("Play offline or sign in with Microsoft.".into())],
+                    vec![
+                        offline.into_any_element(),
+                        sign_in("Sign in with Microsoft"),
+                    ],
+                )
             }
             Signing::Not => (
                 vec![words(

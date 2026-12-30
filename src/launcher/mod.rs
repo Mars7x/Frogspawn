@@ -253,6 +253,7 @@ pub struct Launcher {
     drawn: Drawn,
     own_skins: Vec<String>,
     own_capes: Vec<String>,
+    verified: bool,
     signing: Signing,
     first: First,
     /// Stops the signing in that's under way.
@@ -471,6 +472,7 @@ impl Launcher {
             drawn: Drawn::default(),
             own_skins: Vec::new(),
             own_capes: Vec::new(),
+            verified: frogspawn_core::signin::verified_here(&store),
             signing: Signing::Not,
             first: First::default(),
             signs: None,

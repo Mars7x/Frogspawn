@@ -483,10 +483,7 @@ impl Launcher {
     }
 
     pub(super) fn can_add_offline_account(&self) -> bool {
-        self.settings
-            .accounts
-            .iter()
-            .any(|one| one.member.is_some())
+        self.verified
     }
 
     /// Who plays, and the others who can.

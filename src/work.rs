@@ -50,7 +50,7 @@ pub enum Wanted {
 
 pub enum Profile {
     Microsoft(Member),
-    Offline { name: String, owners: Vec<String> },
+    Offline { name: String },
 }
 
 /// What the window asks for.
@@ -856,7 +856,7 @@ fn game(
     // Nobody plays without an account Mojang says owns the game.
     let player = match profile {
         Profile::Microsoft(member) => Door::open().player(store, member)?,
-        Profile::Offline { name, owners } => signin::offline_player(store, owners, name)?,
+        Profile::Offline { name } => signin::offline_player(store, name)?,
     };
     // Checked again each time: quick when it's all here.
     let ready = prepare(

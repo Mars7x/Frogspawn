@@ -221,6 +221,7 @@ impl Door {
         let (pass, member) = self.enter(&token, refresh)?;
         progress.check().map_err(|_| Refused::Stopped)?;
         keep(store, &member.id, Some(pass))?;
+        remember_ownership(store)?;
         Ok(member)
     }
 
@@ -533,17 +534,47 @@ fn keep(store: &Store, id: &str, pass: Option<Pass>) -> Result<()> {
     saved.map_err(Refused::Unknown)
 }
 
-/// Local play uses a saved owner's earlier verification, never their online identity.
-/// Only accounts still present in settings count, even while sign-out can be undone.
-pub fn offline_player(store: &Store, owners: &[String], name: &str) -> Result<Player> {
-    let passes = kept(store);
-    if !is_player_name(name)
-        || !owners.iter().any(|id| {
-            passes
-                .get(id)
-                .is_some_and(|pass| !pass.token.is_empty() && !pass.refresh.is_empty())
-        })
+/// The local entitlement survives sign-out. It contains no login data and
+/// cannot be used for any Microsoft service.
+fn ownership(store: &Store) -> PathBuf {
+    store.settings().with_file_name("java-ownership.json")
+}
+
+#[derive(Serialize, Deserialize)]
+struct Ownership {
+    verified_at: u64,
+}
+
+fn remember_ownership(store: &Store) -> Result<()> {
+    let record = Ownership { verified_at: now() };
+    let bytes = serde_json::to_vec(&record).map_err(|e| Refused::Unknown(e.to_string()))?;
+    write(&ownership(store), &bytes).map_err(|e| Refused::Unknown(e.to_string()))
+}
+
+/// Before the separate record existed, only a successful verification
+/// left a game pass. Migrate it before old sign-ins are cleaned up.
+pub fn verified_here(store: &Store) -> bool {
+    if std::fs::read(ownership(store))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Ownership>(&b).ok())
+        .is_some_and(|record| record.verified_at > 0)
     {
+        return true;
+    }
+    if !kept(store)
+        .values()
+        .any(|pass| !pass.token.is_empty() && !pass.refresh.is_empty())
+    {
+        return false;
+    }
+    if let Err(error) = remember_ownership(store) {
+        log::warn!("Couldn’t remember ownership for offline play: {error}");
+    }
+    true
+}
+
+pub fn offline_player(store: &Store, name: &str) -> Result<Player> {
+    if !is_player_name(name) || !verified_here(store) {
         return Err(Refused::SignedOut);
     }
     // Stable, app-specific UUIDv8. Switching or renewing the saved owner
@@ -730,17 +761,19 @@ mod tests {
         let nowhere = Door::at("http://127.0.0.1:1", false);
         assert_eq!(nowhere.player(&store, &member).unwrap().token, "game");
 
-        let owners = [String::from("absent"), ID.to_owned()];
-        let local = offline_player(&store, &owners, "Steve").unwrap();
+        assert!(ownership(&store).exists());
+        std::fs::remove_file(ownership(&store)).unwrap();
+        assert!(
+            verified_here(&store),
+            "upgrade a previously verified account"
+        );
+        let local = offline_player(&store, "Steve").unwrap();
         assert_eq!(local.id, "1ea6034d06ae86db8d4d66221fc2e1f4");
         assert_eq!(local.name, "Steve");
         assert_eq!(local.token, "0");
-        assert_ne!(
-            local.id,
-            offline_player(&store, &owners, "Alex").unwrap().id
-        );
-        assert!(offline_player(&store, &owners[..1], "Steve").is_err());
-        assert!(offline_player(&store, &owners, "../").is_err());
+        assert_ne!(local.id, offline_player(&store, "Alex").unwrap().id);
+
+        assert!(offline_player(&store, "../").is_err());
         assert_eq!(asked_of("/token"), 3);
 
         // Nobody plays who hasn't signed in, whatever their settings say.
@@ -751,8 +784,12 @@ mod tests {
         assert_eq!(door.player(&store, &nobody), Err(Refused::SignedOut));
 
         forget_others(&store, &[]);
+        assert!(kept(&store).is_empty());
+        let reopened = Store::new(folder.path());
+        assert_eq!(offline_player(&reopened, "Steve").unwrap(), local);
+        let fresh = tempfile::tempdir().unwrap();
         assert_eq!(
-            offline_player(&store, &owners, "Steve"),
+            offline_player(&Store::new(fresh.path()), "Steve"),
             Err(Refused::SignedOut)
         );
         assert_eq!(door.player(&store, &member), Err(Refused::SignedOut));

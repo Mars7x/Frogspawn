@@ -23,8 +23,8 @@ without mods, and each game sees only its own files.
 - Show an installation as any of Minecraft’s own blocks.
 - Keys set in one installation are set in the others too, old and new.
 - After signing in with a Microsoft account that owns Minecraft: Java Edition,
-  add offline accounts from the player menu. Keep the owner signed in and
-  use your offline name to create worlds and play installed versions.
+  add offline accounts from the player menu. Create worlds and play installed
+  versions even after signing out or when Microsoft is unavailable.
 - Choose a skin or a cape you own and everyone sees it. A cape you add from a file is yours
   alone to see, and you choose what others see instead.
 - Screenshots from every installation, on a page of their own.

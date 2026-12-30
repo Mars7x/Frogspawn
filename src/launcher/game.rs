@@ -281,16 +281,7 @@ impl Launcher {
                 capes: Vec::new(),
             })
         } else if self.can_add_offline_account() {
-            let owners = self
-                .settings
-                .accounts
-                .iter()
-                .filter_map(|a| a.member.clone())
-                .collect();
-            Profile::Offline {
-                name: me.name,
-                owners,
-            }
+            Profile::Offline { name: me.name }
         } else {
             self.show_dialog(Open::Again(id.to_owned(), place), window, cx);
             return;

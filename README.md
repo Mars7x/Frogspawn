@@ -15,7 +15,7 @@ Frogspawn is written in Rust with the [Skaera](https://github.com/Mars7x/Skaera)
 toolkit, and runs on Linux with Wayland.
 
 Sign in once with a Microsoft account that owns Minecraft: Java Edition.
-While it stays saved, choose **Add an offline account** in the player menu
+Even after signing out, choose **Add an offline account** in the player menu
 to play under another name. Download the game and any mods before going offline.
 Use the Microsoft profile for authenticated servers and online account services.
 
