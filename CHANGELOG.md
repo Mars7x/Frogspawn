@@ -8,6 +8,7 @@ The first release. It plays any version of Minecraft back to the first of 2009, 
 without mods, and each game sees only its own files.
 
 - In a narrow window the tabs float over the page, with a translucent highlight that follows the pointer and the tab you choose.
+- Floating controls and menus pick up colour from the page. Switches stretch as they slide.
 
 - Make installations of any version of Minecraft, and play them, back to the first of 2009.
 - What you played last leads the page, with a world’s numbers beside it: how long you’ve
