@@ -2,6 +2,14 @@
 
 What changed in Frogspawn, newest first.
 
+## 2026.12.30
+
+### Fixed
+
+- Skin previews keep hair and clothing on thin outer layers. Local offline games can wear the selected skin using a temporary resource pack.
+- World previews and progress follow the selected player. Players still share their builds.
+- Cancel stays readable on the loading picture. The header shadow fades as the picture expands and returns.
+
 ## 2026.12.29
 
 The first release. It plays any version of Minecraft back to the first of 2009, with or
