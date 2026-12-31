@@ -13,6 +13,8 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- Header buttons keep desktop-sized mouse highlights in narrow windows.
+- Skin previews show a more level face and larger, sharper thumbnails.
 - Switching back to Skins reuses drawing textures to avoid a hitch as the model appears.
 - Ctrl+1, Ctrl+2 and Ctrl+3 move keyboard focus directly to the selected tab, avoiding an extra redraw when the old page disappears.
 - Full-window dialogs no longer leave a gap around the edges when the desktop draws the window frame.

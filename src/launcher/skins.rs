@@ -42,6 +42,8 @@ pub(super) struct Removal {
 
 /// A skin or a cape to choose.
 const CHOICE: (f32, f32) = (78., 112.);
+const SKIN_PREVIEW: (u32, u32) = (68, 104);
+const PREVIEW_SCALE: u32 = 3;
 /// Between the figure and what's beside it.
 const BESIDE: f32 = 28.;
 
@@ -89,7 +91,11 @@ impl Look {
         Some(swapped(match self {
             Look::Skin(id, slim) => {
                 let skin = doll::open_skin(&skins::skin(store, id, *slim)?)?;
-                Dressed::new(&skin, *slim, None).draw(doll::Pose::small(), 116, 184)
+                Dressed::new(&skin, *slim, None).draw(
+                    doll::Pose::small(),
+                    SKIN_PREVIEW.0 * PREVIEW_SCALE,
+                    SKIN_PREVIEW.1 * PREVIEW_SCALE,
+                )
             }
             Look::Cape(id) => doll::cloth(&doll::open_cape(&skins::cape(store, id)?)?, 70, 112),
         }))
@@ -1436,7 +1442,11 @@ fn skin_shown(one: &Choice) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .children(picture.map(|picture| img(picture).w(px(58.)).h(px(92.))))
+        .children(picture.map(|picture| {
+            img(picture)
+                .w(px(SKIN_PREVIEW.0 as f32))
+                .h(px(SKIN_PREVIEW.1 as f32))
+        }))
 }
 
 /// A cape as it hangs, with its name.

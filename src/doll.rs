@@ -11,7 +11,8 @@ use std::path::Path;
 /// Turned a little, so it's seen to be solid.
 pub const FRONT: f32 = -0.45;
 pub const BACK: f32 = PI - 0.5;
-const TILT: f32 = 0.14;
+// At rest the camera is near eye level, even though it turns about the waist.
+const TILT: f32 = 0.065;
 /// How far it can be looked at from above and from below.
 const TILTS: (f32, f32) = (-0.5, 0.95);
 /// How many times finer a picture is worked out than it's shown, each way: its
@@ -74,7 +75,7 @@ impl Pose {
     pub fn small() -> Pose {
         Pose {
             yaw: FRONT,
-            pitch: 0.12,
+            pitch: TILT,
             lift: 0.1,
             roll: 0.,
             tall: 18.6,
@@ -618,8 +619,9 @@ struct View {
     hangs: Option<Joint>,
 }
 
-/// How far away it's looked at from.
-const AWAY: f32 = 90.;
+/// A longer lens keeps the head and feet close to the same scale as the
+/// waist, while retaining depth when the figure turns.
+const AWAY: f32 = 220.;
 
 impl View {
     fn new(pose: Pose, wide: f32, tall: f32) -> View {
@@ -895,6 +897,20 @@ mod tests {
         let drawn = Dressed::new(&skin(), false, None).draw(pose, 100, 160);
         // The head's middle: 12 above the figure's.
         drawn.get_pixel(50, 80 - 46).0
+    }
+
+    #[test]
+    fn a_level_face_stays_square_in_both_previews() {
+        for pose in [Turning::new().pose(), Pose::small()] {
+            let view = View::new(Pose { yaw: 0., ..pose }, 300., 500.);
+            let [left, top] = view.place([-4., 32., 4.]);
+            let [right, bottom] = view.place([4., 24., 4.]);
+            let width = right - left;
+            let height = bottom - top;
+            assert!((width / height - 1.).abs() < 0.003);
+            let waist = view.place([4., 16., 2.])[0] - view.place([-4., 16., 2.])[0];
+            assert!((width / waist - 1.).abs() < 0.02);
+        }
     }
 
     #[test]
