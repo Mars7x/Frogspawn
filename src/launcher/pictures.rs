@@ -386,9 +386,10 @@ impl Launcher {
     }
 
     fn open_shot(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.shown_shots().nth(at).map(|s| s.path.clone());
+        let path = self.shot_at(at).map(|s| s.path.clone());
         if let Some(path) = path {
             self.shots_at = at;
+            self.viewer_at = at;
             self.heard += 1;
             window.focus(&self.shots_focus);
             self.show_dialog(Open::Screenshot(path), window, cx);
@@ -396,8 +397,9 @@ impl Launcher {
         }
     }
     fn jump(&mut self, at: usize, _window: &Window) {
-        let path = self.shown_shots().nth(at).map(|s| s.path.clone());
+        let path = self.shot_at(at).map(|s| s.path.clone());
         if let Some(path) = path {
+            self.viewer_at = at;
             self.open = Some(Open::Screenshot(path));
             self.viewer.change();
         }
@@ -422,11 +424,33 @@ impl Launcher {
             None => (name, None),
         }
     }
-    /// Those shown: all, or one installation's.
-    fn shown_shots(&self) -> impl Iterator<Item = &Screenshot> {
+    /// Build the visible order when the collection or installation changes.
+    /// Keep the keyboard's gallery position independent of the open picture.
+    pub(super) fn index_shots(&mut self) {
+        let shots = self.shots.as_deref().unwrap_or_default();
         let of = self.shots_of.as_ref();
-        let all = self.shots.iter().flatten();
-        all.filter(move |shot| of.is_none_or(|of| *of == shot.of))
+        self.shot_order.clear();
+        self.shot_order.extend((0..shots.len()).filter(|&i| of.is_none_or(|id| *id == shots[i].of)));
+        if let Some(Open::Screenshot(path)) = &self.open {
+            self.viewer_at = self.shot_index(path);
+        }
+    }
+
+    fn shown_shots(&self) -> impl ExactSizeIterator<Item = &Screenshot> {
+        let shots = self.shots.as_deref().unwrap_or_default();
+        self.shot_order.iter().map(|&i| &shots[i])
+    }
+
+    fn shot_at(&self, at: usize) -> Option<&Screenshot> {
+        self.shots.as_ref()?.get(*self.shot_order.get(at)?)
+    }
+
+    fn shot_index(&self, path: &Path) -> usize {
+        if self.shot_at(self.viewer_at).is_some_and(|s| s.path == path) {
+            return self.viewer_at;
+        }
+        // The directory changed, or a previous picture is still closing.
+        self.shown_shots().position(|s| s.path == path).unwrap_or(0)
     }
 
     /// All, or one installation's, where more than one has any.
@@ -462,6 +486,7 @@ impl Launcher {
                 cx,
                 move |launcher, _, _| {
                     launcher.shots_of = id.clone();
+                    launcher.index_shots();
                     launcher.shots_at = 0;
                     launcher.shots_scroll.to_top();
                     launcher.heard += 1;
@@ -536,6 +561,7 @@ impl Launcher {
         }
         if let Some(all) = &mut self.shots {
             all.retain(|s| s != shot);
+            self.index_shots();
         }
         let count = self.shown_shots().count();
         self.shot_bounds.borrow_mut().clear();
@@ -685,10 +711,7 @@ impl Launcher {
         }
         let key = event.keystroke.key.as_str();
         if let Some(Open::Screenshot(path)) = &self.open {
-            let at = self
-                .shown_shots()
-                .position(|s| s.path == *path)
-                .unwrap_or(0);
+            let at = self.shot_index(path);
             if key == "left" && event.keystroke.modifiers.alt {
                 self.close_dialog();
                 return true;
@@ -731,7 +754,7 @@ impl Launcher {
         let at = self.shots_at.min(count - 1);
         match key {
             "delete" => {
-                let Some(shot) = self.shown_shots().nth(at).cloned() else {
+                let Some(shot) = self.shot_at(at).cloned() else {
                     return false;
                 };
                 let Some(bounds) = self.shot_bounds.borrow().get(&at).copied() else {
@@ -803,11 +826,10 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shown: Vec<_> = self.shown_shots().collect();
-        let at = shown.iter().position(|s| s.path == path).unwrap_or(0);
-        let count = shown.len();
+        let at = self.shot_index(path);
+        let count = self.shot_order.len();
         let preview = self.film.preview().filter(|&i| i < count && i != at);
-        let Some(shot) = shown.get(preview.unwrap_or(at)).copied() else {
+        let Some(shot) = self.shot_at(preview.unwrap_or(at)) else {
             return Dialog::new("missing-shot")
                 .title("Screenshot unavailable")
                 .close_button(true)
@@ -942,7 +964,7 @@ impl Launcher {
                     });
                 });
             for by in self.shot_pages.in_sight(1).filter(|&by| by != 0) {
-                let Some(item) = at.checked_add_signed(by as isize).and_then(|i| shown.get(i)) else {
+                let Some(item) = at.checked_add_signed(by as isize).and_then(|i| self.shot_at(i)) else {
                     continue;
                 };
                 let rect = self.viewer.frame(
@@ -969,7 +991,7 @@ impl Launcher {
                 style,
                 &self.ring,
                 |i| {
-                    let item = shown[i];
+                    let item = self.shot_at(i).expect("filmstrip index within collection");
                     let (name, _) = self.caption(item);
                     skaera::widgets::filmstrip::Tile {
                         label: format!("{name}, screenshot {} of {count}", i + 1),

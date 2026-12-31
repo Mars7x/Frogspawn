@@ -2572,6 +2572,36 @@ fn unchanged_gallery_refresh_preserves_page_recordings(cx: &mut TestAppContext) 
 }
 
 #[skaera::test]
+fn gallery_filter_keeps_viewer_indices_relative_to_the_installation(cx: &mut TestAppContext) {
+    let (mut tried, mut shots) = gallery(cx, 1050., 4);
+    shots[0].of = "other".into();
+    shots[2].of = "other".into();
+    tried.launcher.update_in(tried.window, |app, _, _| {
+        app.shots_of = Some(shots[1].of.clone());
+        app.index_shots();
+    });
+    tried.hear(News::Screenshots(shots.clone()));
+    assert_eq!(tried.has(|app| app.shot_order.clone()), vec![1, 3]);
+    tried.press("enter");
+    assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[1].path.clone())));
+    tried.press("right");
+    assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[3].path.clone())));
+}
+
+#[skaera::test]
+fn viewer_tracks_the_same_path_after_a_gallery_refresh(cx: &mut TestAppContext) {
+    let (mut tried, mut shots) = gallery(cx, 1050., 3);
+    tried.press("enter");
+    tried.press("right");
+    assert_eq!(tried.has(|app| app.viewer_at), 1);
+    shots.swap(0, 1);
+    tried.hear(News::Screenshots(shots.clone()));
+    assert_eq!(tried.has(|app| app.viewer_at), 0);
+    tried.press("right");
+    assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[1].path.clone())));
+}
+
+#[skaera::test]
 fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 390., 6);
     let bounds = tried.has(|app| app.shot_bounds.borrow().clone());
@@ -2704,11 +2734,11 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
         .window
         .simulate_click(before.center(), Default::default());
     tried.window.run_until_parked();
-    tried
-        .window
-        .cx
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(310));
+    let pause = Duration::from_millis(330);
+    tried.window.executor().advance_clock(pause);
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("media-filmstrip").is_some());
+    tried.window.executor().advance_clock(skaera::platform::touch::DOUBLE_CLICK_INTERVAL - pause);
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_none());
     assert!(tried.window.debug_bounds("shot-image").unwrap().size.height > before.size.height);

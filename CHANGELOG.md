@@ -11,6 +11,8 @@ What changed in Frogspawn, newest first.
 - Flick to glide through the filmstrip and press to stop. Closing starts immediately and keeps the thumbnails in place while they fade.
 - Scrolling while returning to Play keeps the world picture below the header.
 - Skin previews keep the same pose with parallel edges and sharper pixel detail.
+- Double-tapping a screenshot zooms without switching the controls. Returning to fit after a pinch keeps the image steady.
+- Moving between screenshots in a large collection no longer searches the whole list every frame.
 
 ## 2026.12.30
 

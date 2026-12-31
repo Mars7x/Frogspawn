@@ -209,6 +209,8 @@ pub struct Launcher {
     /// installation whose alone are shown.
     shots: Option<Vec<Screenshot>>,
     shots_of: Option<String>,
+    shot_order: Vec<usize>,
+    viewer_at: usize,
     shots_rows: LazyRows,
     page_rows: LazyRows,
     found_rows: LazyRows,
@@ -459,6 +461,8 @@ impl Launcher {
             tab: Tab::Play,
             shots: None,
             shots_of: None,
+            shot_order: Vec::new(),
+            viewer_at: 0,
             shots_rows: LazyRows::default(),
             page_rows: LazyRows::default(),
             found_rows: LazyRows::default(),
@@ -792,6 +796,7 @@ impl Launcher {
                     self.shots_of = None;
                 }
                 self.shots = Some(shots);
+                self.index_shots();
             }
             News::Holds(mut holds) => {
                 for id in self.choosing.keys() {
