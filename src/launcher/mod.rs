@@ -415,6 +415,13 @@ impl Launcher {
         cx.spawn_in(window, async move |launcher, cx| {
             while let Ok(news) = news.recv().await {
                 let heard = launcher.update_in(cx, |launcher, window, cx| {
+                    // Reopening Screenshots refreshes the directory in the background.
+                    // An identical result should not invalidate every page mid-transition.
+                    if let News::Screenshots(shots) = &news
+                        && launcher.shots.as_ref() == Some(shots)
+                    {
+                        return;
+                    }
                     if let Some(news) = launcher.next_picture(news, window) {
                         launcher.hear(news, window, cx);
                         cx.notify();

@@ -31,6 +31,7 @@ pub struct Screenshot {
     pub taken: SystemTime,
     pub world: Option<String>,
     pub inode: u64,
+    pub dimensions: Option<(u32, u32)>,
 }
 
 /// All of them, the newest first, each with its small copy made.
@@ -42,6 +43,18 @@ pub fn list(store: &Store) -> Vec<Screenshot> {
             let small = store.previews().join(&one.id);
             let mut shots = within(&one.game_folder(store).join("screenshots"), &small, &one.id);
             for shot in &mut shots {
+                // Read the original aspect on the listing worker, even for cached previews.
+                shot.dimensions = guard::open(shot.path.parent().unwrap_or(&shot.path), &shot.path)
+                    .ok()
+                    .and_then(|file| {
+                        image::ImageReader::with_format(
+                            std::io::BufReader::new(file),
+                            image::ImageFormat::Png,
+                        )
+                        .into_dimensions()
+                        .ok()
+                    })
+                    .filter(|&(w, h)| w > 0 && h > 0 && w.max(h) <= LARGEST);
                 shot.world = std::fs::read_to_string(shot.small.with_extension("world")).ok();
             }
             forget_others(&small, &shots);
@@ -97,6 +110,7 @@ fn within(folder: &Path, small: &Path, of: &str) -> Vec<Screenshot> {
             taken,
             world: None,
             inode: about.ino(),
+            dimensions: None,
         })
     });
     shots.collect()

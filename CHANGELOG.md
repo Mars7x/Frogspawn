@@ -13,11 +13,12 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- A single screenshot keeps its original proportions, with its details and actions together underneath. Delete now sits below the viewer. Returning to an unchanged gallery avoids an extra redraw.
+- Toolbar highlights keep the same rounded corners when the window narrows or a button is pressed.
 - Settings cards slide between tabs without cutting off controls at their resting edges.
 - A game no longer stays running in the background if Frogspawn exits unexpectedly or you force a stuck game to stop.
 - Folded Elytra meet along the spine, with mirrored edges and transparent tips. The Arms label fits beside Wide and Slim.
 - A skin or cape menu no longer draws a stray trash button. Dragging across a tile and back no longer opens it.
-- Flat mobile toolbar buttons show a rounded rectangle under the pointer and keep their separate press feedback.
 - The account button expands into its menu in narrow windows. The scrollbar starts level with the first card.
 - Switching back to a tab quickly keeps rows and tiles moving individually.
 - In worlds with a single-player owner ID, opening a world with another account loads that player’s inventory, health and position while keeping builds shared.

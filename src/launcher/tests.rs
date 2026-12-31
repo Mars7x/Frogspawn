@@ -988,6 +988,7 @@ fn the_tabs_show_their_pages(cx: &mut TestAppContext) {
         taken: std::time::SystemTime::now(),
         world: None,
         inode: 0,
+        dimensions: None,
     });
     tried.press("ctrl-2");
     tried.hear(News::Screenshots(vec![first, second.clone()]));
@@ -2524,6 +2525,34 @@ fn gallery<'a>(
     tried.window.update(|w, _| w.focus(&focus));
     tried.window.run_until_parked();
     (tried, shots)
+}
+
+#[skaera::test]
+fn gallery_single_matches_capture_and_aligns_actions(cx: &mut TestAppContext) {
+    let (mut tried, _) = gallery(cx, 1050., 1);
+    let preview = tried.has(|app| app.shot_bounds.borrow()[&0]);
+    assert!((f32::from(preview.size.height) - f32::from(preview.size.width) * 0.6).abs() < 1.);
+    let footer = tried.window.debug_bounds("shot-caption").unwrap();
+    assert_eq!(footer.left(), preview.left());
+    assert_eq!(footer.right(), preview.right());
+    tried.press("enter");
+    let image = tried.window.debug_bounds("shot-image").unwrap();
+    assert!(tried.window.debug_bounds("trash-shot").unwrap().top() >= image.bottom());
+    assert_eq!(
+        tried.window.debug_bounds("shot-title").unwrap().center().x,
+        image.center().x
+    );
+}
+
+#[skaera::test]
+fn unchanged_gallery_refresh_preserves_page_recordings(cx: &mut TestAppContext) {
+    let (mut tried, mut shots) = gallery(cx, 1050., 1);
+    let before = tried.has(|app| app.heard);
+    tried.hear(News::Screenshots(shots.clone()));
+    assert_eq!(tried.has(|app| app.heard), before);
+    shots[0].world = Some("New world".into());
+    tried.hear(News::Screenshots(shots));
+    assert!(tried.has(|app| app.heard) > before);
 }
 
 #[skaera::test]

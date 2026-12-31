@@ -30,6 +30,14 @@ pub(super) struct Target {
     open: bool,
 }
 
+fn subtitle(shot: &Screenshot, source: Option<&str>) -> String {
+    let (day, time) = stamp(shot);
+    format!(
+        "{}{day} · {time}",
+        source.map_or(String::new(), |s| format!("{s} · "))
+    )
+}
+
 fn stamp(shot: &Screenshot) -> (String, String) {
     let Ok(at) = Timestamp::try_from(shot.taken) else {
         return ("Unknown date".into(), String::new());
@@ -166,17 +174,19 @@ impl Launcher {
             .gap(px(space::M))
             .children(self.shot_choices(self.shots.as_deref().unwrap_or_default(), style, cx));
         let single = shots.len() == 1;
-        let content_width = if single {
-            width
-                .min(800.)
-                .min((f32::from(window.viewport_size().height) - 206.).max(140.) * 16. / 9.)
+        let (content_width, preview_height) = if single {
+            let (w, h) = shots[0].dimensions.unwrap_or((16, 9));
+            let ratio = w as f32 / h as f32;
+            let room = (f32::from(window.viewport_size().height) - 206.).max(140.);
+            let wide = width.min(778.).min(room * ratio).floor().max(1.);
+            let tall = (wide / ratio).round().max(1.);
+            if !self.phone {
+                gallery = gallery.pt(px(((room - tall) * 0.5).max(0.)));
+            }
+            (wide, tall)
         } else {
-            width
+            (width, 0.)
         };
-        if single && !self.phone {
-            let space = f32::from(window.viewport_size().height) - 226. - content_width * 9. / 16.;
-            gallery = gallery.pt(px((space * 0.5).max(0.)));
-        }
         let rows = layout(&shots, width, self.phone);
         let captions: Rc<Vec<_>> = Rc::new(shots.iter().map(|s| self.caption(s)).collect());
         let shots = Rc::new(shots);
@@ -186,7 +196,11 @@ impl Launcher {
                     gallery.child(div().w_full().font_weight(FontWeight::SEMIBOLD).child(date));
             }
             let wide = ((content_width - GAP * (cols - 1) as f32) / cols as f32).floor();
-            let tall = (wide * 9. / 16.).round();
+            let tall = if single {
+                preview_height
+            } else {
+                (wide * 9. / 16.).round()
+            };
             let start = range.start;
             let items = shots.clone();
             let words = captions.clone();
@@ -197,7 +211,11 @@ impl Launcher {
                 format!("shots-{start}"),
                 Windowing::in_page(&self.shots_rows, &self.shots_scroll.0),
                 range.len(),
-                GridLayout::fixed(cols, wide, tall + WORDS, GAP),
+                if single {
+                    GridLayout::fixed(1, wide, tall, 0.)
+                } else {
+                    GridLayout::fixed(cols, wide, tall + WORDS, GAP)
+                },
                 move |index, _, _| {
                     let at = start + index;
                     let shot = &items[at];
@@ -205,11 +223,6 @@ impl Launcher {
                     let (date, time) = stamp(shot);
                     let source = install.clone().unwrap_or_default();
                     let label = format!("{name} {source} {date} {time}");
-                    let detail = if single {
-                        format!("{source}  {date} · {time}")
-                    } else {
-                        source
-                    };
                     let handle = owner.clone();
                     let record = drawn.clone();
                     let target = shot.clone();
@@ -265,29 +278,33 @@ impl Launcher {
                                     .absolute()
                                     .inset_0(),
                                 )
-                                .child(
-                                    div()
-                                        .px(px(4.))
-                                        .pt(px(4.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .text_size(text::SECONDARY.px())
-                                        .child(
-                                            div().flex_1().min_w_0().truncate().child(name.clone()),
-                                        )
-                                        .when(!single, |row| {
-                                            row.child(div().text_color(muted).child(time))
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(4.))
-                                        .text_color(muted)
-                                        .text_size(text::SECONDARY.px())
-                                        .truncate()
-                                        .child(detail),
-                                ),
+                                .when(!single, |tile| {
+                                    tile.child(
+                                        div()
+                                            .px(px(4.))
+                                            .pt(px(4.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .text_size(text::SECONDARY.px())
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(name.clone()),
+                                            )
+                                            .child(div().text_color(muted).child(time)),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(4.))
+                                            .text_color(muted)
+                                            .text_size(text::SECONDARY.px())
+                                            .truncate()
+                                            .child(source),
+                                    )
+                                }),
                         );
                     Item::new(label, content)
                 },
@@ -311,15 +328,38 @@ impl Launcher {
             gallery = gallery.child(div().w(px(content_width)).child(grid));
         }
         if single {
+            let (name, source) = &captions[0];
             gallery = gallery.child(
                 div()
+                    .debug_selector(|| "shot-caption".into())
+                    .w(px(content_width.max(320.).min(width)))
                     .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(style.muted)
+                                    .text_size(text::SECONDARY.px())
+                                    .child(subtitle(&shots[0], source.as_deref())),
+                            ),
+                    )
                     .gap(px(space::S))
                     .child(self.copy_button(&shots[0].path, false, style, cx))
                     .child(
                         self.button(
                             "expand-shot",
                             Button::new("expand-shot")
+                                .touch(self.phone)
                                 .flat()
                                 .icon("view-fullscreen")
                                 .size(ButtonSize::Icon)
@@ -422,15 +462,13 @@ impl Launcher {
     ) -> skaera::Stateful<skaera::Div> {
         let copied: PathBuf = path.to_owned();
         let copy = Button::new("copy-shot")
-            .flat()
-            .size(ButtonSize::Icon)
             .icon("edit-copy")
             .touch(self.phone)
             .label("Copy");
         let copy = if icon {
-            copy
+            copy.flat().size(ButtonSize::Icon)
         } else {
-            copy.size(ButtonSize::Medium)
+            copy.pill().size(ButtonSize::Medium)
         };
         self.button("copy-shot", copy, style, cx, move |_, _, cx| {
             Self::copy_shot(copied.clone(), cx)
@@ -754,11 +792,7 @@ impl Launcher {
                 .into_any_element();
         };
         let (name, source) = self.caption(shot);
-        let (day, time) = stamp(shot);
-        let detail = format!(
-            "{}{day} · {time}",
-            source.map_or(String::new(), |s| format!("{s} · "))
-        );
+        let detail = subtitle(shot, source.as_deref());
         let zoomed = self.viewer.zoomed();
         let zoom = self.button(
             "zoom-shot",
@@ -794,9 +828,16 @@ impl Launcher {
         };
         let trash = trash.build(style, window, cx);
         let title = div()
+            .debug_selector(|| "shot-title".into())
+            .when(!self.phone, |d| d.text_center())
             .flex_1()
             .min_w_0()
-            .child(div().truncate().child(name))
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
             .child(
                 div()
                     .truncate()
@@ -902,47 +943,71 @@ impl Launcher {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .p(px(8.))
                     .child(
                         div()
+                            .h(px(60.))
+                            .px(px(8.))
                             .flex()
                             .items_center()
                             .flex_none()
                             .gap(px(4.))
                             .child(
-                                self.button(
-                                    "close-shot",
-                                    Button::new("close-shot")
-                                        .flat()
-                                        .size(ButtonSize::Icon)
-                                        .icon("window-close")
-                                        .touch(self.phone)
-                                        .label("Close viewer"),
-                                    style,
-                                    cx,
-                                    |app, _, _| app.close_dialog(),
-                                ),
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .w(px(if self.phone { 44. } else { 88. }))
+                                    .child(
+                                        self.button(
+                                            "close-shot",
+                                            Button::new("close-shot")
+                                                .flat()
+                                                .size(ButtonSize::Icon)
+                                                .icon("window-close")
+                                                .touch(self.phone)
+                                                .label("Close viewer"),
+                                            style,
+                                            cx,
+                                            |app, _, _| app.close_dialog(),
+                                        ),
+                                    ),
                             )
                             .child(title)
-                            .child(self.copy_button(path, true, style, cx))
-                            .child(zoom)
-                            .child(trash),
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .w(px(88.))
+                                    .justify_end()
+                                    .child(self.copy_button(path, true, style, cx))
+                                    .child(zoom),
+                            ),
                     )
                     .child(image)
                     .children(strip)
-                    .when(count > 1, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(12.))
-                                .child(step(true))
-                                .child(format!("{} / {count}", at + 1))
-                                .child(step(false)),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(56.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(12.))
+                            .when(count > 1, |d| {
+                                d.child(step(true))
+                                    .child(format!("{} / {count}", at + 1))
+                                    .child(step(false))
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(8.))
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .child(trash),
+                            ),
+                    ),
             )
             .into_any_element()
     }
