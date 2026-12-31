@@ -6,7 +6,8 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
-- Open screenshots from their thumbnails and return to the gallery with the same motion as worlds and installations. The picture expands against black when you hide the controls.
+- Screenshots stay centred at the same size as the toolbar and filmstrip fade in and out.
+- Open screenshots from their thumbnails and return to the gallery with the same motion as worlds and installations.
 - Scrub through previews in a centred filmstrip. The first and last pictures can sit in the middle too.
 - Flick to glide through the filmstrip and press to stop. Closing starts immediately and keeps the thumbnails in place while they fade.
 - Scrolling while returning to Play keeps the world picture below the header.

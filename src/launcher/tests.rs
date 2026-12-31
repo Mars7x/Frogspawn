@@ -2552,7 +2552,8 @@ fn gallery_single_matches_capture_and_aligns_actions(cx: &mut TestAppContext) {
     assert_eq!(footer.right(), preview.right());
     tried.press("enter");
     let image = tried.window.debug_bounds("shot-image").unwrap();
-    assert!(tried.window.debug_bounds("trash-shot").unwrap().bottom() <= image.top());
+    assert!(tried.window.debug_bounds("trash-shot").is_some());
+    assert!((image.center().y - px(370.)).abs() < px(1.));
     assert!(tried.window.debug_bounds("media-filmstrip").is_none());
     assert_eq!(
         tried.window.debug_bounds("shot-title").unwrap().center().x,
@@ -2741,7 +2742,11 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
     tried.window.executor().advance_clock(skaera::widgets::picture::MEDIA_TAP_DELAY - pause);
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_none());
-    assert!(tried.window.debug_bounds("shot-image").unwrap().size.height > before.size.height);
+    assert_eq!(tried.window.debug_bounds("shot-image"), Some(before));
+    tried.window.simulate_mouse_move(before.center() + point(px(16.), px(0.)), None, Modifiers::default());
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("media-filmstrip").is_some());
+    assert_eq!(tried.window.debug_bounds("shot-image"), Some(before));
     tried.press("right");
     assert_eq!(
         tried.has(|a| a.open.clone()),

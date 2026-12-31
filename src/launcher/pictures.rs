@@ -897,15 +897,10 @@ impl Launcher {
                     .child(detail),
             );
         let owner = cx.entity().downgrade();
-        let bar = if count > 1 {
-            skaera::widgets::filmstrip::Filmstrip::height(self.phone)
-        } else {
-            0.
-        };
         let origin = self.shot_bounds.borrow().get(&at).copied();
         let frame = self
             .viewer
-            .frame(phase, origin, shot.dimensions, [60., bar], window, cx);
+            .frame(phase, origin, shot.dimensions, [0., 0.], window, cx);
         let bounds = frame.bounds;
         let small = shot.small.clone();
         let radius = frame.radius;
@@ -968,7 +963,7 @@ impl Launcher {
                     continue;
                 };
                 let rect = self.viewer.frame(
-                    phase, None, item.dimensions, [60., bar], window, cx,
+                    phase, None, item.dimensions, [0., 0.], window, cx,
                 ).bounds;
                 pages = pages.page(by, img(item.small.clone())
                     .absolute()
@@ -980,6 +975,14 @@ impl Launcher {
                     .object_fit(ObjectFit::Contain));
             }
             pages.build(window).into_any_element()
+        };
+        // The controls overlay the image. High contrast keeps a solid surface.
+        let overlay = |bar: skaera::Div| {
+            if style.high_contrast {
+                bar.bg(style.main)
+            } else {
+                skaera::widgets::style::frost(bar.bg(style.main.opacity(0.78)), frame.controls)
+            }
         };
         let chrome = frame.controls > 0. || !self.viewer.immersive() || self.shot_trash;
         let strip = (chrome && count > 1).then(|| {
@@ -1026,7 +1029,7 @@ impl Launcher {
                     .flex_col()
                     .child(image)
                     .children(chrome.then(|| {
-                        div()
+                        overlay(div())
                             .absolute()
                             .top_0()
                             .w_full()
@@ -1070,7 +1073,7 @@ impl Launcher {
                             )
                     }))
                     .children(strip.map(|rail| {
-                        div()
+                        overlay(div())
                             .absolute()
                             .bottom_0()
                             .w_full()
