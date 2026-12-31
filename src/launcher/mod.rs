@@ -1641,9 +1641,9 @@ impl Launcher {
         match event.keystroke.key.as_str() {
             "w" | "q" if !modifiers.shift => self.quit(cx),
             _ if self.open.is_some() || covered => return,
-            "1" if self.pages.is_empty() => self.show_tab(Tab::Play, cx),
-            "2" if self.pages.is_empty() => self.show_tab(Tab::Screenshots, cx),
-            "3" if self.pages.is_empty() => self.show_tab(Tab::Skins, cx),
+            "1" if self.pages.is_empty() => self.select_tab(0, window, cx),
+            "2" if self.pages.is_empty() => self.select_tab(1, window, cx),
+            "3" if self.pages.is_empty() => self.select_tab(2, window, cx),
             "n" if !modifiers.shift => self.show_dialog(Open::Add, window, cx),
             "," => self.show_settings(window, cx),
             "?" | "/" => self.show_dialog(Open::Shortcuts, window, cx),

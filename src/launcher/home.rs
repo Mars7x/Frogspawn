@@ -509,6 +509,15 @@ impl Launcher {
             .into_any_element()
     }
 
+    /// Transfer keyboard focus before drawing. Otherwise the outgoing page
+    /// can take focus with it and force a second layout to restore it.
+    pub(super) fn select_tab(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&tab) = TABS.get(at) {
+            window.focus(&self.ring.handle(("tab", at).into(), cx));
+            self.show_tab(tab, cx);
+        }
+    }
+
     /// One of the tabs' pages: who plays at the start of its header, the tabs
     /// in the middle, or along the foot of a narrow window.
     pub(super) fn tab_page(

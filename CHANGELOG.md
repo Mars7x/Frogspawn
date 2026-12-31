@@ -14,6 +14,7 @@ What changed in Frogspawn, newest first.
 ### Fixed
 
 - Switching back to Skins reuses drawing textures to avoid a hitch as the model appears.
+- Ctrl+1, Ctrl+2 and Ctrl+3 move keyboard focus directly to the selected tab, avoiding an extra redraw when the old page disappears.
 - Full-window dialogs no longer leave a gap around the edges when the desktop draws the window frame.
 - A single screenshot keeps its original proportions, with its details and actions together underneath. Delete now sits below the viewer. Returning to an unchanged gallery avoids an extra redraw.
 - Toolbar highlights keep the same rounded corners when the window narrows or a button is pressed.

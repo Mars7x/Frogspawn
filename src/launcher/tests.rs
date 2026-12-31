@@ -973,6 +973,17 @@ fn a_game_that_shows_nothing_is_looked_into(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
+fn tab_shortcuts_move_focus_to_the_selected_tab(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.make();
+    for (key, label) in [("ctrl-3", "Skins"), ("ctrl-1", "Play"), ("ctrl-2", "Screenshots")] {
+        tried.press(key);
+        assert_eq!(tried.focused(), label);
+        assert_eq!(tried.window.a11y_focused().unwrap().role(), Role::Tab);
+    }
+}
+
+#[skaera::test]
 fn the_tabs_show_their_pages(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     tried.press("ctrl-2");
