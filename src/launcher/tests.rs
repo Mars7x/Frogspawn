@@ -2734,11 +2734,11 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
         .window
         .simulate_click(before.center(), Default::default());
     tried.window.run_until_parked();
-    let pause = Duration::from_millis(330);
+    let pause = Duration::from_millis(75);
     tried.window.executor().advance_clock(pause);
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_some());
-    tried.window.executor().advance_clock(skaera::platform::touch::DOUBLE_CLICK_INTERVAL - pause);
+    tried.window.executor().advance_clock(skaera::widgets::picture::MEDIA_TAP_DELAY - pause);
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_none());
     assert!(tried.window.debug_bounds("shot-image").unwrap().size.height > before.size.height);

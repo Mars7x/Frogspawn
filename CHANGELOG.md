@@ -13,6 +13,7 @@ What changed in Frogspawn, newest first.
 - Skin previews keep the same pose with parallel edges and sharper pixel detail.
 - Double-tapping a screenshot zooms without switching the controls. Returning to fit after a pinch keeps the image steady.
 - Moving between screenshots in a large collection no longer searches the whole list every frame.
+- Tap to hide picture controls sooner. Moving the mouse brings them back.
 
 ## 2026.12.30
 
