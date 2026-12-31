@@ -2,6 +2,14 @@
 
 What changed in Frogspawn, newest first.
 
+## 2026.12.31
+
+### Changed
+
+- Open screenshots from their thumbnails and return to the gallery with the same motion as worlds and installations. The picture expands against black when you hide the controls.
+- Scrub through previews in a centred filmstrip. The first and last pictures can sit in the middle too.
+- Skin thumbnails render at higher resolution with the same pose and proportions.
+
 ## 2026.12.30
 
 ### Changed

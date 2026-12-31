@@ -43,7 +43,7 @@ pub(super) struct Removal {
 /// A skin or a cape to choose.
 const CHOICE: (f32, f32) = (78., 112.);
 const SKIN_PREVIEW: (u32, u32) = (68, 104);
-const PREVIEW_SCALE: u32 = 3;
+const PREVIEW_SCALE: u32 = 4;
 /// Between the figure and what's beside it.
 const BESIDE: f32 = 28.;
 

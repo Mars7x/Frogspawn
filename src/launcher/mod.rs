@@ -1687,7 +1687,15 @@ impl Render for Launcher {
         let style = cx.global::<Style>().clone();
         let floating = window::floating(window);
         window::set_inset(floating, window);
-        self.dialog.sync(self.open.as_ref(), motion::animate(cx));
+        let picture = matches!(self.open, Some(Open::Screenshot(_)))
+            || (self.open.is_none()
+                && matches!(self.dialog.shown(), Some((Open::Screenshot(_), _))));
+        if picture {
+            self.dialog
+                .sync_page(self.open.as_ref(), motion::animate(cx));
+        } else {
+            self.dialog.sync(self.open.as_ref(), motion::animate(cx));
+        }
         let room = breakpoints::available_width(window);
         // The page left is drawn as long as it's seen.
         let left = self
@@ -1698,7 +1706,7 @@ impl Render for Launcher {
         let phone = room < 550.;
         self.phone = phone;
         // The ring goes at once, and is back once what it's round is in place.
-        let moving = leaving.is_some();
+        let moving = leaving.is_some() || (picture && self.dialog.moving());
         let grows = leaving.as_ref().and_then(|left| {
             // Out of its picture as it opens, and back into that as it closes.
             let shown = self.pages.last();

@@ -2643,7 +2643,7 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 1050., 3);
     tried.press("enter");
     let rail = tried.window.debug_bounds("media-filmstrip").unwrap();
-    let pick = rail.center();
+    let pick = rail.center() + skaera::point(px(56.), px(0.));
     tried.window.simulate_click(pick, Default::default());
     tried.window.run_until_parked();
     assert_eq!(

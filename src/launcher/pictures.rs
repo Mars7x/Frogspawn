@@ -280,7 +280,8 @@ impl Launcher {
                                 // nothing-custom: game, only measures the capture for its keyboard menu.
                                 .child(
                                     canvas(
-                                        move |bounds, _, _| {
+                                        move |mut bounds, _, _| {
+                                            bounds.size.height = px(tall);
                                             record.borrow_mut().insert(at, bounds);
                                         },
                                         |_, _, _, _| {},
@@ -795,13 +796,16 @@ impl Launcher {
         let shown: Vec<_> = self.shown_shots().collect();
         let at = shown.iter().position(|s| s.path == path).unwrap_or(0);
         let count = shown.len();
-        let Some(shot) = shown.get(at).copied() else {
+        let preview = self.film.preview().filter(|&i| i < count && i != at);
+        let Some(shot) = shown.get(preview.unwrap_or(at)).copied() else {
             return Dialog::new("missing-shot")
                 .title("Screenshot unavailable")
                 .close_button(true)
                 .on_close(Self::act(cx, |app, _, _| app.close_dialog()))
                 .into_any_element();
         };
+        let style = &Style::for_scheme(style.font.clone(), false, style.accent_rgb())
+            .with_high_contrast(style.high_contrast);
         let (name, source) = self.caption(shot);
         let detail = subtitle(shot, source.as_deref());
         let zoomed = self.viewer.zoomed();
@@ -857,28 +861,54 @@ impl Launcher {
                     .child(detail),
             );
         let owner = cx.entity().downgrade();
+        let bar = if count > 1 {
+            skaera::widgets::filmstrip::Filmstrip::height(self.phone)
+        } else {
+            0.
+        };
+        let origin = self.shot_bounds.borrow().get(&at).copied();
+        let frame = self
+            .viewer
+            .frame(phase, origin, shot.dimensions, [60., bar], window, cx);
+        let bounds = frame.bounds;
+        let small = shot.small.clone();
+        let radius = frame.radius;
+        let picture = img(if preview.is_some() {
+            small.clone()
+        } else {
+            path.to_owned()
+        })
+        .size_full()
+        .rounded(radius)
+        .object_fit(ObjectFit::Cover)
+        .decode_size(window.viewport_size())
+        .with_loading(move || {
+            img(small.clone())
+                .size_full()
+                .rounded(radius)
+                .object_fit(ObjectFit::Cover)
+                .into_any_element()
+        })
+        .loading_after(std::time::Duration::ZERO);
         let image = self
             .viewer
-            .immersive_surface(
-                img(path.to_owned())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-                move |swipe, w, cx| {
-                    let _ = owner.update(cx, |app, cx| {
-                        match swipe {
-                            Swipe::Next => app.jump(at + 1, w),
-                            Swipe::Previous => app.jump(at.saturating_sub(1), w),
-                            Swipe::Dismiss => app.close_dialog(),
-                        }
-                        cx.notify();
-                    });
-                },
-            )
+            .immersive_surface(picture, move |swipe, w, cx| {
+                let _ = owner.update(cx, |app, cx| {
+                    match swipe {
+                        Swipe::Next => app.jump(at + 1, w),
+                        Swipe::Previous => app.jump(at.saturating_sub(1), w),
+                        Swipe::Dismiss => app.close_dialog(),
+                    }
+                    cx.notify();
+                });
+            })
             .debug_selector(|| "shot-image".into())
-            .flex_1()
-            .min_h_0()
-            .w_full();
-        let chrome = !self.viewer.immersive() || self.shot_trash;
+            .absolute()
+            .left(bounds.left())
+            .top(bounds.top())
+            .w(bounds.size.width)
+            .h(bounds.size.height);
+        let chrome = frame.controls > 0. || !self.viewer.immersive() || self.shot_trash;
         let strip = (chrome && count > 1).then(|| {
             let owner = cx.entity().downgrade();
             self.film.build(
@@ -910,7 +940,8 @@ impl Launcher {
             )
         });
         Dialog::new("screenshot")
-            .full_window()
+            .media_viewer()
+            .palette(style)
             .label("Screenshot viewer")
             .phase(phase)
             .focus_ring(&self.ring)
@@ -920,8 +951,13 @@ impl Launcher {
                     .size_full()
                     .flex()
                     .flex_col()
+                    .child(image)
                     .children(chrome.then(|| {
                         div()
+                            .absolute()
+                            .top_0()
+                            .w_full()
+                            .opacity(frame.controls)
                             .h(px(60.))
                             .px(px(8.))
                             .flex()
@@ -960,8 +996,14 @@ impl Launcher {
                                     .child(trash),
                             )
                     }))
-                    .child(image)
-                    .children(strip),
+                    .children(strip.map(|rail| {
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .w_full()
+                            .opacity(frame.controls)
+                            .child(rail)
+                    })),
             )
             .into_any_element()
     }
