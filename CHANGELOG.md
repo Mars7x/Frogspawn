@@ -13,6 +13,7 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- Full-window dialogs no longer leave a gap around the edges when the desktop draws the window frame.
 - A single screenshot keeps its original proportions, with its details and actions together underneath. Delete now sits below the viewer. Returning to an unchanged gallery avoids an extra redraw.
 - Toolbar highlights keep the same rounded corners when the window narrows or a button is pressed.
 - Settings cards slide between tabs without cutting off controls at their resting edges.
