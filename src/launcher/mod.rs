@@ -219,6 +219,7 @@ pub struct Launcher {
     shot_columns: usize,
     viewer: skaera::widgets::picture::PictureView,
     film: skaera::widgets::filmstrip::Filmstrip,
+    shot_pages: skaera::widgets::PagerState,
     shot_menu: Option<pictures::Target>,
     shot_trash: bool,
     shot_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, skaera::Bounds<skaera::Pixels>>>>,
@@ -467,6 +468,7 @@ impl Launcher {
             shot_columns: 2,
             viewer: Default::default(),
             film: Default::default(),
+            shot_pages: Default::default(),
             shot_menu: None,
             shot_trash: false,
             shot_bounds: Default::default(),
@@ -1198,6 +1200,7 @@ impl Launcher {
         if matches!(open, Open::Screenshot(_)) {
             self.film.reset();
             self.viewer.reset();
+            self.shot_pages.rest();
             self.shot_trash = false;
         }
         self.report_scroll.to_top();
@@ -1277,8 +1280,10 @@ impl Launcher {
 
     /// The keyboard goes back to what opened it.
     fn close_dialog(&mut self) {
-        self.film.reset();
-        self.viewer.reveal();
+        // The last frame stays visible during dismissal. Reset the strip
+        // and immersive state only when opening a new viewer.
+        self.film.cancel();
+        self.shot_pages.rest();
         self.shot_trash = false;
         if matches!(self.open, Some(Open::Microsoft | Open::Again(..))) {
             self.stop_signing();

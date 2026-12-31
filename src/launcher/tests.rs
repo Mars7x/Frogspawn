@@ -2578,13 +2578,17 @@ fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
     assert!(bounds[&0].size.width > bounds[&1].size.width * 1.8);
     assert_eq!(bounds[&1].top(), bounds[&2].top());
     tried.press("enter");
-    let drag = |tried: &mut Tried, x: f32, y: f32| {
+    let drag = |tried: &mut Tried, x: f32, y: f32, ms| {
+        motion::freeze_clock(Some(motion::now()));
         let at = tried.window.debug_bounds("shot-image").unwrap().center();
         for (touch_phase, delta) in [
             (TouchPhase::Started, (0., 0.)),
             (TouchPhase::Moved, (x, y)),
             (TouchPhase::Ended, (0., 0.)),
         ] {
+            if touch_phase == TouchPhase::Ended {
+                motion::advance(Duration::from_millis(ms));
+            }
             tried.window.simulate_event(ScrollWheelEvent {
                 position: at,
                 delta: ScrollDelta::Pixels(point(px(delta.0), px(delta.1))),
@@ -2593,8 +2597,9 @@ fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
             });
             tried.window.run_until_parked();
         }
+        motion::freeze_clock(None);
     };
-    drag(&mut tried, -100., 0.);
+    drag(&mut tried, -100., 0., 75);
     assert_eq!(
         tried.has(|app| app.open.clone()),
         Some(Open::Screenshot(shots[1].path.clone()))
@@ -2602,13 +2607,19 @@ fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
     assert!(tried.window.debug_bounds("media-filmstrip").is_some());
     tried.press("=");
     assert!(tried.has(|app| app.viewer.zoomed()));
-    drag(&mut tried, -120., 0.);
+    drag(&mut tried, -120., 0., 50);
     assert_eq!(
         tried.has(|app| app.open.clone()),
         Some(Open::Screenshot(shots[1].path.clone()))
     );
     tried.press("0");
-    drag(&mut tried, 0., 120.);
+    // A hard swipe can cross several pages. A swipe down still dismisses.
+    drag(&mut tried, -150., 0., 16);
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[5].path.clone()))
+    );
+    drag(&mut tried, 0., 120., 75);
     assert!(tried.has(|app| app.open.is_none()));
     let focus = tried.has(|app| app.shots_focus.clone());
     assert!(tried.window.update(|w, _| focus.is_focused(w)));
@@ -2638,6 +2649,44 @@ fn phone_strip_drag_stays_in_the_viewer(cx: &mut TestAppContext) {
     );
     assert!(tried.window.debug_bounds("trash-shot").is_some());
 }
+#[skaera::test]
+fn film_flick_keeps_moving_and_commits_once_at_rest(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 390., 30);
+    tried.press("enter");
+    let from = tried.window.debug_bounds("media-filmstrip").unwrap().center();
+    cx_animates(&mut tried);
+    motion::freeze_clock(Some(motion::now()));
+    let w = &mut tried.window;
+    w.simulate_window_hover(true);
+    w.simulate_mouse_move(from, None, Modifiers::default());
+    w.run_until_parked();
+    assert_eq!(w.cursor_style(), skaera::CursorStyle::Arrow);
+    w.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    let to = from - point(px(95.), px(64.));
+    motion::advance(Duration::from_millis(40));
+    w.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    w.run_until_parked();
+    w.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    w.run_until_parked();
+    let initial = tried.has(|app| app.film.preview()).unwrap();
+    for tick in 1..=120 {
+        motion::advance(Duration::from_millis(16));
+        tried.window.update(|window, cx| window.run_next_frame(cx));
+        tried.window.run_until_parked();
+        if tick == 5 {
+            assert!(tried.has(|app| app.film.preview()).unwrap() > initial);
+        }
+        if !tried.has(|app| app.film.busy()) {
+            break;
+        }
+        assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[0].path.clone())));
+    }
+    assert!(!tried.has(|app| app.film.busy()));
+    let final_path = tried.has(|app| app.open.clone());
+    assert!(shots.iter().skip(initial + 1).any(|shot| final_path == Some(Open::Screenshot(shot.path.clone()))));
+    motion::freeze_clock(None);
+}
+
 #[skaera::test]
 fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 1050., 3);

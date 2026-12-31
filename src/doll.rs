@@ -11,7 +11,7 @@ use std::path::Path;
 /// Turned a little, so it's seen to be solid.
 pub const FRONT: f32 = -0.45;
 pub const BACK: f32 = PI - 0.5;
-// At rest the camera is near eye level, even though it turns about the waist.
+// At rest the camera looks slightly down on the figure.
 const TILT: f32 = 0.065;
 /// How far it can be looked at from above and from below.
 const TILTS: (f32, f32) = (-0.5, 0.95);
@@ -78,7 +78,9 @@ impl Pose {
             pitch: TILT,
             lift: 0.1,
             roll: 0.,
-            tall: 18.6,
+            // Three logical pixels per texel in the 104-point grid slot.
+            // Keep detail on a regular pixel grid at 1x and 2x.
+            tall: 104. / 6.,
             wide: 10.5,
         }
     }
@@ -254,7 +256,8 @@ impl Solid {
                 (0., way, 0.) if way != 0. => (down - 0.5) * way + 0.5,
                 (_, _, way) => way * 0.5 + 0.5,
             };
-            least + (most - least) * part
+            // Overlap adjacent texels inside a face, never its silhouette.
+            least + (most - least) * part.clamp(0., 1.)
         });
         self.joint.map_or(point, |joint| joint.place(point))
     }
@@ -498,20 +501,20 @@ impl Dressed {
         let legs = if x > 0. { [one, other] } else { [other, one] };
         let mut order: Vec<(&Limb, &View)> = Vec::with_capacity(8);
         let mut add = |now: bool, limb| order.extend(now.then_some((limb, &view)));
-        add(y <= 24., &self.head);
-        add(x >= -4., left);
-        add(x <= 4., right);
-        add(y <= 12., &self.body);
+        add(y <= 0., &self.head);
+        add(x >= 0., left);
+        add(x <= 0., right);
+        add(y <= 0., &self.body);
         for leg in legs {
             add(true, leg);
         }
-        add(y > 12., &self.body);
-        add(x < -4., left);
-        add(x > 4., right);
-        add(y > 24., &self.head);
+        add(y > 0., &self.body);
+        add(x < 0., left);
+        add(x > 0., right);
+        add(y > 0., &self.head);
         if let Some(cape) = &self.cape {
             // Behind all of it, but for the head above it.
-            let at = match (z <= NECK[2], y > 24.) {
+            let at = match (z <= 0., y > 0.) {
                 (false, true) => 0,
                 (false, false) => 1,
                 (true, true) => order.len() - 1,
@@ -558,7 +561,7 @@ impl Limb {
     fn show(&self, view: &View, pieces: &mut Vec<Piece>, piece: &mut impl FnMut(Colour, &[Piece])) {
         let mut sheets = |sheets: &[Sheet], back: bool, piece: &mut dyn FnMut(Colour, &[Piece])| {
             for sheet in sheets {
-                let light = view.light(sheet.pieces[0][0], sheet.out);
+                let light = view.light(sheet.out);
                 if light.is_none() == back {
                     let light = light.unwrap_or_else(|| view.lights(sheet.out));
                     pieces.clear();
@@ -613,16 +616,14 @@ struct View {
     /// The sine and cosine of each.
     yaw: (f32, f32),
     pitch: (f32, f32),
-    /// Where it's looked at from, beside the figure.
+    /// Unit direction from the figure towards the viewer.
     from: Point,
     /// What all of it hangs from, for a cape.
     hangs: Option<Joint>,
 }
 
-/// A longer lens keeps the head and feet close to the same scale as the
-/// waist, while retaining depth when the figure turns.
-const AWAY: f32 = 220.;
-
+// Orthographic projection keeps parallel voxel edges parallel at every
+// angle. Visibility, draw order and the ground shadow use the same rays.
 impl View {
     fn new(pose: Pose, wide: f32, tall: f32) -> View {
         let (yaw, pitch) = (pose.yaw.sin_cos(), pose.pitch.sin_cos());
@@ -631,11 +632,7 @@ impl View {
             middle: [wide / 2., tall / 2.],
             yaw,
             pitch,
-            from: [
-                -AWAY * pitch.1 * yaw.0,
-                16. + AWAY * pitch.0,
-                AWAY * pitch.1 * yaw.1,
-            ],
+            from: [-pitch.1 * yaw.0, pitch.0, pitch.1 * yaw.1],
             hangs: None,
         }
     }
@@ -655,26 +652,17 @@ impl View {
             // drawn over it. It stays under where the two meet.
             [x, y.min(joint.at[1]), z]
         });
-        let [x, y, z] = self.turn([x, y - 16., z]);
-        let near = AWAY / (AWAY - z);
+        let [x, y, _] = self.turn([x, y - 16., z]);
         [
-            self.middle[0] + x * near * self.unit,
-            self.middle[1] - y * near * self.unit,
+            self.middle[0] + x * self.unit,
+            self.middle[1] - y * self.unit,
         ]
     }
 
     /// How much light falls on a side, if it's seen from its front.
-    fn light(&self, at: Point, out: Point) -> Option<f32> {
-        let (at, out) = match self.hangs {
-            Some(joint) => (joint.place(at), joint.turn(out)),
-            None => (at, out),
-        };
-        self.sees(at, out).then(|| self.lights(out))
-    }
-
-    /// Whether what faces this way, there, is seen from its front.
-    fn sees(&self, at: Point, out: Point) -> bool {
-        (0..3).map(|k| out[k] * (self.from[k] - at[k])).sum::<f32>() > 0.
+    fn light(&self, out: Point) -> Option<f32> {
+        let out = self.hangs.map_or(out, |joint| joint.turn(out));
+        (self.turn(out)[2] > 0.).then(|| self.lights(out))
     }
 
     /// How much light falls on what faces this way.
@@ -690,8 +678,7 @@ impl View {
 pub fn shadow(pose: Pose, wide: f32, tall: f32) -> Option<(RgbaImage, [Range<f32>; 2])> {
     let view = View::new(pose, wide, tall);
     // Gone once it's looked at from under the ground.
-    let above = 16.05 + AWAY * pose.pitch.sin();
-    let strength = 0.5 * (above / 12.).min(1.);
+    let strength = 0.5 * (pose.pitch.sin() / TILT.sin()).min(1.);
     if strength <= 0. {
         return None;
     }
@@ -718,20 +705,10 @@ pub fn shadow(pose: Pose, wide: f32, tall: f32) -> Option<(RgbaImage, [Range<f32
 impl View {
     /// How much of the shadow is under a point of the picture, up to 1.
     fn shade(&self, x: f32, y: f32) -> f32 {
-        // Along the look, from the eye down to the ground 16 below the middle.
+        // Invert the orthographic projection on the plane just below the feet.
         let (sin, cos) = self.pitch;
-        let look = [
-            (x - self.middle[0]) / self.unit,
-            (self.middle[1] - y) / self.unit,
-            -AWAY,
-        ];
-        let down = look[1] * cos + look[2] * sin;
-        let along = (-16.05 - AWAY * sin) / down;
-        if down >= 0. || along <= 0. {
-            return 0.;
-        }
-        let across = look[0] * along;
-        let ahead = AWAY * cos + (look[2] * cos - look[1] * sin) * along;
+        let across = (x - self.middle[0]) / self.unit;
+        let ahead = ((y - self.middle[1]) / self.unit - 16.05 * cos) / sin;
         let (sin, cos) = self.yaw;
         let (x, z) = (across * cos - ahead * sin, ahead * cos + across * sin);
         let far = (x / 13.).hypot(z / 10.);
@@ -910,6 +887,21 @@ mod tests {
             assert!((width / height - 1.).abs() < 0.003);
             let waist = view.place([4., 16., 2.])[0] - view.place([-4., 16., 2.])[0];
             assert!((width / waist - 1.).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn tilted_head_keeps_equal_parallel_edges() {
+        for pitch in [-0.45, 0., 0.8] {
+            let view = View::new(Pose { yaw: 0.62, pitch, ..Pose::small() }, 340., 520.);
+            let edge = |y, z| {
+                let [x, y0] = view.place([-4., y, z]);
+                let [u, v] = view.place([4., y, z]);
+                (u - x, v - y0)
+            };
+            let (x, y) = edge(24., 4.);
+            let (u, v) = edge(32., -4.);
+            assert!((u - x).abs() < 0.001 && (v - y).abs() < 0.001);
         }
     }
 

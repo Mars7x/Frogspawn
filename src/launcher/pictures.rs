@@ -402,6 +402,17 @@ impl Launcher {
             self.viewer.change();
         }
     }
+    // Freeze the currently visible capture before asking which file to delete.
+    fn confirm_visible_shot(&mut self, window: &Window) {
+        if let Some(index) = self.film.preview() {
+            self.film.cancel();
+            self.jump(index, window);
+        }
+        self.shot_pages.rest();
+        self.viewer.reveal();
+        self.shot_trash = true;
+    }
+
     fn caption(&self, shot: &Screenshot) -> (String, Option<String>) {
         let name = self
             .one(&shot.of)
@@ -687,8 +698,7 @@ impl Launcher {
             }
             match key {
                 "delete" => {
-                    self.viewer.reveal();
-                    self.shot_trash = true;
+                    self.confirm_visible_shot(window);
                 }
                 "tab" => {
                     self.viewer.reveal();
@@ -830,8 +840,12 @@ impl Launcher {
             .label("Delete screenshot")
             .focus_ring(&self.ring)
             .open(self.shot_trash)
-            .on_toggle(cx.listener(|app, open: &bool, _, cx| {
-                app.shot_trash = *open;
+            .on_toggle(cx.listener(|app, open: &bool, window, cx| {
+                if *open {
+                    app.confirm_visible_shot(window);
+                } else {
+                    app.shot_trash = false;
+                }
                 cx.notify();
             }));
         let trash = if self.phone {
@@ -908,6 +922,43 @@ impl Launcher {
             .top(bounds.top())
             .w(bounds.size.width)
             .h(bounds.size.height);
+        // At fit the same pager used in Quick View owns horizontal touch
+        // motion. Zoom keeps both axes for panning. The strip sits outside
+        // the pager so a filmstrip drag never turns the page as well.
+        let image = if zoomed || self.film.busy() || phase.leaving || count < 2 {
+            self.shot_pages.rest();
+            image.into_any_element()
+        } else {
+            self.shot_pages.ends(Some(at), Some(count - 1 - at));
+            let owner = cx.entity().downgrade();
+            let mut pages = skaera::widgets::Pager::new("shot-pages", &self.shot_pages)
+                .page(0, div().size_full().relative().child(image))
+                .on_turn(move |&by, w, cx| {
+                    let _ = owner.update(cx, |app, cx| {
+                        if matches!(app.open, Some(Open::Screenshot(_))) && !app.viewer.zoomed() {
+                            app.jump(at.saturating_add_signed(by as isize), w);
+                            cx.notify();
+                        }
+                    });
+                });
+            for by in self.shot_pages.in_sight(1).filter(|&by| by != 0) {
+                let Some(item) = at.checked_add_signed(by as isize).and_then(|i| shown.get(i)) else {
+                    continue;
+                };
+                let rect = self.viewer.frame(
+                    phase, None, item.dimensions, [60., bar], window, cx,
+                ).bounds;
+                pages = pages.page(by, img(item.small.clone())
+                    .absolute()
+                    .left(rect.left())
+                    .top(rect.top())
+                    .w(rect.size.width)
+                    .h(rect.size.height)
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Contain));
+            }
+            pages.build(window).into_any_element()
+        };
         let chrome = frame.controls > 0. || !self.viewer.immersive() || self.shot_trash;
         let strip = (chrome && count > 1).then(|| {
             let owner = cx.entity().downgrade();
@@ -991,7 +1042,7 @@ impl Launcher {
                                     .flex_none()
                                     .w(px(if self.phone { 100. } else { 116. }))
                                     .justify_end()
-                                    .child(self.copy_button(path, true, style, cx))
+                                    .child(self.copy_button(&shot.path, true, style, cx))
                                     .when(!self.phone, |bar| bar.child(zoom))
                                     .child(trash),
                             )

@@ -8,7 +8,9 @@ What changed in Frogspawn, newest first.
 
 - Open screenshots from their thumbnails and return to the gallery with the same motion as worlds and installations. The picture expands against black when you hide the controls.
 - Scrub through previews in a centred filmstrip. The first and last pictures can sit in the middle too.
-- Skin thumbnails render at higher resolution with the same pose and proportions.
+- Flick to glide through the filmstrip and press to stop. Closing starts immediately and keeps the thumbnails in place while they fade.
+- Scrolling while returning to Play keeps the world picture below the header.
+- Skin previews keep the same pose with parallel edges and sharper pixel detail.
 
 ## 2026.12.30
 
