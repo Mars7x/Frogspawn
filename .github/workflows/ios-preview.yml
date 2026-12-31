@@ -1,0 +1,60 @@
+name: Rust Edition iPhone preview
+on:
+  push:
+    branches: [ios/rust-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 110
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-C link-arg=-Wl,-headerpad_max_install_names'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Check out the matching Horizon runtime
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: horizon-rust/horizon
+          ref: 4e159faaf5f882b33a205a520631c2f12ee1f5d9
+          path: horizon
+          persist-credentials: false
+      - name: Prepare iPhone toolchain and check the host
+        run: |
+          xcodebuild -version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-apple-ios
+          plutil -lint packaging/ios/Info.plist
+          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -fblocks -fsyntax-only packaging/ios/main.m
+      - name: Build iPhone app and embed Horizon
+        run: packaging/ios/build.sh horizon device
+      - name: Verify device architecture and embedded framework
+        run: |
+          ipa=target/ios/iphoneos/FrogspawnPreview.ipa
+          ditto -x -k "$ipa" "$RUNNER_TEMP/verify"
+          app="$RUNNER_TEMP/verify/Payload/Frogspawn.app"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Frogspawn" -verify_arch arm64
+          lipo "$app/Frameworks/HorizonGame.framework/HorizonGame" -verify_arch arm64
+          otool -L "$app/Frogspawn" | grep -F '@rpath/HorizonGame.framework/HorizonGame'
+          shasum -a 256 "$ipa"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: FrogspawnPreview-iPhone
+          path: target/ios/iphoneos/FrogspawnPreview.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
