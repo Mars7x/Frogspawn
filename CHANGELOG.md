@@ -6,6 +6,7 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
+- Browse screenshots in a filmstrip on desktop and phones. Tap the picture to hide the controls. Copy and Delete sit together at the top.
 - Screenshots are grouped by date. Open a picture to zoom, swipe and copy. New captures show the world when it can be identified. Deleting a screenshot always asks first.
 - Wide, Slim and the Elytra preview now sit below the model. Use + Add beside Skin or Cape. Right-click or hold a custom item to remove it, or press Delete on the keyboard. Undo brings it back.
 - Choose a specific mod, resource pack or shader version before adding it. Install anyway lets you try a file for another Minecraft version without changing the game.

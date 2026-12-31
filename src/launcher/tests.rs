@@ -976,7 +976,11 @@ fn a_game_that_shows_nothing_is_looked_into(cx: &mut TestAppContext) {
 fn tab_shortcuts_move_focus_to_the_selected_tab(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     tried.make();
-    for (key, label) in [("ctrl-3", "Skins"), ("ctrl-1", "Play"), ("ctrl-2", "Screenshots")] {
+    for (key, label) in [
+        ("ctrl-3", "Skins"),
+        ("ctrl-1", "Play"),
+        ("ctrl-2", "Screenshots"),
+    ] {
         tried.press(key);
         assert_eq!(tried.focused(), label);
         assert_eq!(tried.window.a11y_focused().unwrap().role(), Role::Tab);
@@ -2548,7 +2552,8 @@ fn gallery_single_matches_capture_and_aligns_actions(cx: &mut TestAppContext) {
     assert_eq!(footer.right(), preview.right());
     tried.press("enter");
     let image = tried.window.debug_bounds("shot-image").unwrap();
-    assert!(tried.window.debug_bounds("trash-shot").unwrap().top() >= image.bottom());
+    assert!(tried.window.debug_bounds("trash-shot").unwrap().bottom() <= image.top());
+    assert!(tried.window.debug_bounds("media-filmstrip").is_none());
     assert_eq!(
         tried.window.debug_bounds("shot-title").unwrap().center().x,
         image.center().x
@@ -2594,7 +2599,9 @@ fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
         tried.has(|app| app.open.clone()),
         Some(Open::Screenshot(shots[1].path.clone()))
     );
-    tried.choose("Zoom in");
+    assert!(tried.window.debug_bounds("media-filmstrip").is_some());
+    tried.press("=");
+    assert!(tried.has(|app| app.viewer.zoomed()));
     drag(&mut tried, -120., 0.);
     assert_eq!(
         tried.has(|app| app.open.clone()),
@@ -2605,6 +2612,66 @@ fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
     assert!(tried.has(|app| app.open.is_none()));
     let focus = tried.has(|app| app.shots_focus.clone());
     assert!(tried.window.update(|w, _| focus.is_focused(w)));
+}
+
+#[skaera::test]
+fn phone_strip_drag_stays_in_the_viewer(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 390., 14);
+    tried.press("enter");
+    let rail = tried.window.debug_bounds("media-filmstrip").unwrap();
+    let from = rail.center();
+    let to = from - skaera::point(px(138.), px(0.));
+    let w = &mut tried.window;
+    w.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    w.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    w.run_until_parked();
+    assert_eq!(
+        tried.has(|a| a.open.clone()),
+        Some(Open::Screenshot(shots[0].path.clone()))
+    );
+    tried
+        .window
+        .simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    tried.window.run_until_parked();
+    assert!(
+        matches!(tried.has(|a|a.open.clone()),Some(Open::Screenshot(path)) if path!=shots[0].path)
+    );
+    assert!(tried.window.debug_bounds("trash-shot").is_some());
+}
+#[skaera::test]
+fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 1050., 3);
+    tried.press("enter");
+    let rail = tried.window.debug_bounds("media-filmstrip").unwrap();
+    let pick = rail.center();
+    tried.window.simulate_click(pick, Default::default());
+    tried.window.run_until_parked();
+    assert_eq!(
+        tried.has(|a| a.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
+    let before = tried.window.debug_bounds("shot-image").unwrap();
+    tried
+        .window
+        .simulate_click(before.center(), Default::default());
+    tried.window.run_until_parked();
+    tried
+        .window
+        .cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(310));
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("media-filmstrip").is_none());
+    assert!(tried.window.debug_bounds("shot-image").unwrap().size.height > before.size.height);
+    tried.press("right");
+    assert_eq!(
+        tried.has(|a| a.open.clone()),
+        Some(Open::Screenshot(shots[2].path.clone()))
+    );
+    tried.press("delete");
+    assert_eq!(tried.focused(), "Cancel");
+    tried.press("escape");
+    assert!(shots[2].path.exists());
 }
 
 #[skaera::test]

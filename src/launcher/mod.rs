@@ -218,7 +218,7 @@ pub struct Launcher {
     shots_at: usize,
     shot_columns: usize,
     viewer: skaera::widgets::picture::PictureView,
-    film: Scroller,
+    film: skaera::widgets::filmstrip::Filmstrip,
     shot_menu: Option<pictures::Target>,
     shot_trash: bool,
     shot_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, skaera::Bounds<skaera::Pixels>>>>,
@@ -774,8 +774,19 @@ impl Launcher {
                 }
             }
             News::Screenshots(shots) => {
-                let of = self.shots_of.as_ref();
-                if !shots.iter().any(|shot| Some(&shot.of) == of) {
+                if self.shots.as_ref() != Some(&shots) {
+                    self.film.reset();
+                    if let Some(Open::Screenshot(path)) = &self.open
+                        && !shots.iter().any(|shot| &shot.path == path)
+                    {
+                        self.close_dialog();
+                    }
+                }
+                if !self
+                    .all
+                    .iter()
+                    .any(|one| Some(&one.id) == self.shots_of.as_ref())
+                {
                     self.shots_of = None;
                 }
                 self.shots = Some(shots);
@@ -1185,6 +1196,7 @@ impl Launcher {
 
     fn show_dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(open, Open::Screenshot(_)) {
+            self.film.reset();
             self.viewer.reset();
             self.shot_trash = false;
         }
@@ -1265,6 +1277,8 @@ impl Launcher {
 
     /// The keyboard goes back to what opened it.
     fn close_dialog(&mut self) {
+        self.film.reset();
+        self.viewer.reveal();
         self.shot_trash = false;
         if matches!(self.open, Some(Open::Microsoft | Open::Again(..))) {
             self.stop_signing();

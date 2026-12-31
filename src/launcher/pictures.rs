@@ -173,6 +173,16 @@ impl Launcher {
             .items_center()
             .gap(px(space::M))
             .children(self.shot_choices(self.shots.as_deref().unwrap_or_default(), style, cx));
+        if shots.is_empty() {
+            return gallery
+                .child(
+                    StatusPage::new("no-filtered-shots", "No screenshots here")
+                        .icon("camera")
+                        .description("Choose All to see other installations.")
+                        .build(style),
+                )
+                .into_any_element();
+        }
         let single = shots.len() == 1;
         let (content_width, preview_height) = if single {
             let (w, h) = shots[0].dimensions.unwrap_or((16, 9));
@@ -381,22 +391,14 @@ impl Launcher {
             self.heard += 1;
             window.focus(&self.shots_focus);
             self.show_dialog(Open::Screenshot(path), window, cx);
-            self.center_strip(at, window);
             cx.notify();
         }
     }
-    fn center_strip(&self, at: usize, window: &Window) {
-        self.film.0.set_offset(point(
-            px((f32::from(window.viewport_size().width) * 0.5 - 48. - at as f32 * 96.).min(0.)),
-            px(0.),
-        ));
-    }
-    fn jump(&mut self, at: usize, window: &Window) {
+    fn jump(&mut self, at: usize, _window: &Window) {
         let path = self.shown_shots().nth(at).map(|s| s.path.clone());
         if let Some(path) = path {
             self.open = Some(Open::Screenshot(path));
-            self.viewer.reset();
-            self.center_strip(at, window);
+            self.viewer.change();
         }
     }
     fn caption(&self, shot: &Screenshot) -> (String, Option<String>) {
@@ -423,8 +425,12 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let has = |id: &str| all.iter().any(|shot| shot.of == id);
-        let of: Vec<_> = self.all.iter().filter(|one| has(&one.id)).collect();
-        if of.len() < 2 {
+        let of: Vec<_> = self
+            .all
+            .iter()
+            .filter(|one| has(&one.id) || self.shots_of.as_ref() == Some(&one.id))
+            .collect();
+        if of.len() < 2 && self.shots_of.is_none() {
             return None;
         }
         let each = of
@@ -530,9 +536,7 @@ impl Launcher {
                 self.jump(index.min(count - 1), window);
             }
         }
-        if count == 0 {
-            self.shots_of = None;
-        }
+        self.film.reset();
         self.heard += 1;
     }
 
@@ -681,7 +685,14 @@ impl Launcher {
                 return false;
             }
             match key {
-                "delete" => self.shot_trash = true,
+                "delete" => {
+                    self.viewer.reveal();
+                    self.shot_trash = true;
+                }
+                "tab" => {
+                    self.viewer.reveal();
+                    return false;
+                }
                 "left" | "right" if !self.viewer.zoomed() => self.jump(
                     if key == "left" {
                         at.saturating_sub(1)
@@ -848,7 +859,7 @@ impl Launcher {
         let owner = cx.entity().downgrade();
         let image = self
             .viewer
-            .build(
+            .immersive_surface(
                 img(path.to_owned())
                     .size_full()
                     .object_fit(ObjectFit::Contain),
@@ -867,69 +878,35 @@ impl Launcher {
             .flex_1()
             .min_h_0()
             .w_full();
-        let step = |previous: bool| {
-            let (id, icon, label, disabled, to) = if previous {
-                (
-                    "shot-before",
-                    "go-previous",
-                    "Previous",
-                    at == 0,
-                    at.saturating_sub(1),
-                )
-            } else {
-                ("shot-after", "go-next", "Next", at + 1 >= count, at + 1)
-            };
-            self.button(
-                id,
-                Button::new(id)
-                    .flat()
-                    .touch(self.phone)
-                    .size(ButtonSize::Icon)
-                    .icon(icon)
-                    .label(label)
-                    .disabled(disabled),
+        let chrome = !self.viewer.immersive() || self.shot_trash;
+        let strip = (chrome && count > 1).then(|| {
+            let owner = cx.entity().downgrade();
+            self.film.build(
+                at,
+                count,
+                self.phone,
                 style,
+                &self.ring,
+                |i| {
+                    let item = shown[i];
+                    let (name, _) = self.caption(item);
+                    skaera::widgets::filmstrip::Tile {
+                        label: format!("{name}, screenshot {} of {count}", i + 1),
+                        thumbnail: img(item.small.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element(),
+                        duration: None,
+                    }
+                },
+                move |i, w, cx| {
+                    let _ = owner.update(cx, |app, cx| {
+                        app.jump(i, w);
+                        cx.notify();
+                    });
+                },
+                window,
                 cx,
-                move |app, w, _| app.jump(to, w),
-            )
-        };
-        let strip = (self.phone && count > 1).then(|| {
-            let row = div()
-                .flex()
-                .gap(px(8.))
-                .p(px(4.))
-                .w(px(count as f32 * 96.))
-                .children(shown.iter().enumerate().map(|(index, item)| {
-                    let switch = Self::act(cx, move |app, w, _| app.jump(index, w));
-                    let label = format!("Show screenshot {} of {count}", index + 1);
-                    let el = div()
-                        .id(("thumb", index))
-                        .flex_none()
-                        .w(px(88.))
-                        .h(px(52.))
-                        .rounded(px(radius::ROW))
-                        .border_2()
-                        .border_color(if index == at { style.text } else { style.main })
-                        .overflow_hidden()
-                        .role(skaera::Role::Button)
-                        .aria_label(label)
-                        .cursor_pointer()
-                        .on_click(move |_, w, cx| switch(w, cx))
-                        .child(
-                            img(item.small.clone())
-                                .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        );
-                    self.ring
-                        .control(el, ("thumb", index).into(), radius::ROW, cx)
-                }));
-            div().h(px(62.)).flex_none().child(
-                self.film
-                    .area("shot-strip")
-                    .horizontal(true)
-                    .shadows(false, false)
-                    .child(row)
-                    .build(style),
             )
         });
         Dialog::new("screenshot")
@@ -943,7 +920,7 @@ impl Launcher {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(
+                    .children(chrome.then(|| {
                         div()
                             .h(px(60.))
                             .px(px(8.))
@@ -955,7 +932,7 @@ impl Launcher {
                                 div()
                                     .flex()
                                     .flex_none()
-                                    .w(px(if self.phone { 44. } else { 88. }))
+                                    .w(px(if self.phone { 48. } else { 116. }))
                                     .child(
                                         self.button(
                                             "close-shot",
@@ -976,38 +953,15 @@ impl Launcher {
                                 div()
                                     .flex()
                                     .flex_none()
-                                    .w(px(88.))
+                                    .w(px(if self.phone { 100. } else { 116. }))
                                     .justify_end()
                                     .child(self.copy_button(path, true, style, cx))
-                                    .child(zoom),
-                            ),
-                    )
-                    .child(image)
-                    .children(strip)
-                    .child(
-                        div()
-                            .relative()
-                            .h(px(56.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(12.))
-                            .when(count > 1, |d| {
-                                d.child(step(true))
-                                    .child(format!("{} / {count}", at + 1))
-                                    .child(step(false))
-                            })
-                            .child(
-                                div()
-                                    .absolute()
-                                    .right(px(8.))
-                                    .h_full()
-                                    .flex()
-                                    .items_center()
+                                    .when(!self.phone, |bar| bar.child(zoom))
                                     .child(trash),
-                            ),
-                    ),
+                            )
+                    }))
+                    .child(image)
+                    .children(strip),
             )
             .into_any_element()
     }
