@@ -98,6 +98,9 @@ impl Launcher {
                         accounts.len() - 1
                     }
                 };
+                if let Some(id) = self.me().member {
+                    self.cape_result(&id, true, window, cx);
+                }
                 self.dressed_anew(None, cx);
                 let again = match &self.open {
                     Some(Open::Again(id, place)) => Some((id.clone(), place.clone())),

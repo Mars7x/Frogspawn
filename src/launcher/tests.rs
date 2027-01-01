@@ -729,8 +729,50 @@ fn someone_signs_out(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
+fn cape_checks_retry_and_resume_without_opening_skins(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = player().member.unwrap();
+    let activate = |t: &mut Tried| {
+        t.window.update(|window, _| window.activate_window());
+        t.window.run_until_parked();
+    };
+    let advance = |t: &mut Tried, seconds| {
+        t.window
+            .executor()
+            .advance_clock(Duration::from_secs(seconds));
+        t.window.run_until_parked();
+    };
+    let checks = |t: &Tried| {
+        std::iter::from_fn(|| t.asked.try_recv().ok())
+            .filter(|ask| matches!(ask, Ask::RefreshCapes(_)))
+            .count()
+    };
+    activate(&mut tried);
+    assert_eq!(checks(&tried), 1);
+    tried.hear(News::Capes(id.clone(), None));
+    advance(&mut tried, 59);
+    assert_eq!(checks(&tried), 0);
+    advance(&mut tried, 2);
+    assert_eq!(checks(&tried), 1, "retry after a failed startup check");
+    tried.hear(News::Capes(id.clone(), Some(vec![])));
+    tried.window.deactivate_window();
+    activate(&mut tried);
+    assert_eq!(checks(&tried), 0, "ignore quick focus changes");
+    tried.window.deactivate_window();
+    advance(&mut tried, 1801);
+    assert_eq!(checks(&tried), 0, "no background polling");
+    activate(&mut tried);
+    assert_eq!(checks(&tried), 1, "refresh stale data on return");
+    tried.hear(News::Capes(id, Some(vec![])));
+    advance(&mut tried, 1801);
+    assert_eq!(checks(&tried), 1, "check even on Play");
+}
+
+#[skaera::test]
 fn new_capes_arrive_without_signing_in_again(cx: &mut TestAppContext) {
     let mut tried = open(cx);
+    tried.window.update(|window, _| window.activate_window());
+    tried.window.run_until_parked();
     let id = player().member.unwrap();
     let refresh = |tried: &Tried| {
         std::iter::from_fn(|| tried.asked.try_recv().ok())

@@ -300,6 +300,8 @@ pub struct Launcher {
     /// who it is.
     capes_seen: HashMap<String, skins::Seen>,
     cape_watch: Option<skaera::Task<()>>,
+    cape_checked: Option<(String, Instant)>,
+    cape_failures: u8,
     checking_capes: std::collections::HashSet<String>,
     /// Why the last game stopped, and what's played once a change that may
     /// mend it is made.
@@ -474,9 +476,13 @@ impl Launcher {
                     })
                     .unwrap_or(true)
             });
-            cx.observe_window_activation(window, |launcher, window, _| launcher.tell_focus(window))
-                .detach();
         }
+        cx.observe_window_activation(window, |launcher, window, cx| {
+            #[cfg(target_os = "linux")]
+            launcher.tell_focus(window);
+            launcher.cape_focus(window.is_window_active(), cx);
+        })
+        .detach();
         let ring = Ring::default();
         ring.follow_focus(true);
         let surface = cx.focus_handle();
@@ -548,6 +554,8 @@ impl Launcher {
             phone: false,
             capes_seen: HashMap::new(),
             cape_watch: None,
+            cape_checked: None,
+            cape_failures: 0,
             checking_capes: Default::default(),
             dared: HashMap::new(),
             waits: HashMap::new(),
@@ -948,7 +956,10 @@ impl Launcher {
             #[cfg(target_os = "linux")]
             News::SignedOut => self.signed_out(),
             News::Capes(id, capes) => {
-                self.checking_capes.remove(&id);
+                let requested = self.checking_capes.remove(&id);
+                if requested && self.me().member.as_deref() == Some(&id) {
+                    self.cape_result(&id, capes.is_some(), window, cx);
+                }
                 if let Some(capes) = capes {
                     self.received_capes(&id, capes, cx);
                 }
@@ -1285,24 +1296,8 @@ impl Launcher {
         self.shot_menu = None;
         if tab != Tab::Skins {
             self.look_menu = None;
-            self.cape_watch = None;
         } else if self.tab != tab {
             self.refresh_capes();
-            // A cape may arrive, or the service come back, while Skins stays open.
-            // Dropping the task on tab change cancels its timer.
-            self.cape_watch = Some(cx.spawn(async move |launcher, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_secs(300))
-                        .await;
-                    if launcher
-                        .update(cx, |launcher, _| launcher.refresh_capes())
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }));
             self.figure.update(cx, |figure, cx| figure.open(cx));
         }
         if tab == Tab::Screenshots {
@@ -1695,7 +1690,6 @@ impl Launcher {
 
     /// The page to play from, from its top.
     fn show_top(&mut self, window: &mut Window) {
-        self.cape_watch = None;
         self.tab = Tab::Play;
         self.home_scroll.to_top();
         self.go_home(window);

@@ -29,7 +29,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub(super) struct Removal {
@@ -501,10 +501,90 @@ impl Launcher {
     }
 
     pub(super) fn refresh_capes(&mut self) {
-        if let Some(player) = member(&self.me())
-            && self.checking_capes.insert(player.id.clone())
-        {
+        let Some(player) = member(&self.me()) else {
+            self.cape_watch = None;
+            self.cape_checked = None;
+            self.cape_failures = 0;
+            return;
+        };
+        if self.checking_capes.insert(player.id.clone()) {
+            self.cape_watch = None;
+            if self
+                .cape_checked
+                .as_ref()
+                .is_none_or(|(id, _)| *id != player.id)
+            {
+                self.cape_failures = 0;
+            }
             self.ask(Ask::RefreshCapes(player));
+        }
+    }
+
+    pub(super) fn cape_result(
+        &mut self,
+        id: &str,
+        success: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cape_checked = Some((id.to_owned(), cx.background_executor().now()));
+        self.cape_failures = if success {
+            0
+        } else {
+            self.cape_failures.saturating_add(1)
+        };
+        if window.is_window_active() {
+            self.watch_capes(cx);
+        }
+    }
+
+    // Keep one timer per launcher. A short outage deserves a quick retry, but
+    // repeated failures should not keep hammering the profile service.
+    fn watch_capes(&mut self, cx: &mut Context<Self>) {
+        let Some((id, checked)) = &self.cape_checked else {
+            return;
+        };
+        if self.checking_capes.contains(id) || self.me().member.as_ref() != Some(id) {
+            return;
+        }
+        let interval = match self.cape_failures {
+            1 => 60,
+            0 if self.tab != super::Tab::Skins => 1800,
+            _ => 300,
+        };
+        let age = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(*checked);
+        let wait = Duration::from_secs(interval).saturating_sub(age);
+        if wait.is_zero() {
+            self.refresh_capes();
+            return;
+        }
+        self.cape_watch = Some(cx.spawn(async move |launcher, cx| {
+            cx.background_executor().timer(wait).await;
+            // The user may have left Skins while the timer was running.
+            let _ = launcher.update(cx, |launcher, cx| launcher.watch_capes(cx));
+        }));
+    }
+
+    pub(super) fn cape_focus(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.cape_watch = None;
+        if !active {
+            return;
+        }
+        let fresh = self.cape_checked.as_ref().is_some_and(|(id, checked)| {
+            self.me().member.as_ref() == Some(id)
+                && cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(*checked)
+                    < Duration::from_secs(300)
+        });
+        if fresh {
+            self.watch_capes(cx);
+        } else {
+            self.refresh_capes();
         }
     }
 
@@ -655,6 +735,7 @@ impl Launcher {
         let at = self.settings.me.min(self.settings.accounts.len() - 1);
         let gone = self.settings.accounts.remove(at);
         self.settings.me = 0;
+        self.refresh_capes();
         self.dressed_anew(None, cx);
         self.name.update(cx, |name, cx| name.clear(cx));
         let words = if gone.member.is_some() {
@@ -677,6 +758,7 @@ impl Launcher {
             all.insert(at, gone.clone());
             at
         });
+        self.refresh_capes();
         self.dressed_anew(None, cx);
     }
 

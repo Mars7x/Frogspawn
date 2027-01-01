@@ -302,10 +302,16 @@ pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
                     else {
                         continue;
                     };
+                    let id = member.id.clone();
                     let line = looks
-                        .entry(member.id.clone())
+                        .entry(id.clone())
                         .or_insert_with(|| looks_in_line(&store, &tell));
-                    let _ = line.send(ask);
+                    if let Err(mpsc::SendError(failed)) = line.send(ask) {
+                        looks.remove(&id);
+                        if matches!(failed, Ask::RefreshCapes(_)) {
+                            let _ = tell.try_send(News::Capes(id, None));
+                        }
+                    }
                 }
                 ask @ (Ask::Change(..) | Ask::Delete(_) | Ask::Play { .. }) => {
                     let (Ask::Change(one, ..)
@@ -346,6 +352,7 @@ fn try_answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         }
         Ask::GetReady(one, ..) => Some(News::Ready(one.id.clone(), Err(Some(why())))),
         Ask::Crash(one, _) => Some(News::Crash(one.id.clone(), Crash::default())),
+        Ask::RefreshCapes(member) => Some(News::Capes(member.id.clone(), None)),
         _ => None,
     };
     if catch_unwind(AssertUnwindSafe(|| answer(store, ask, tell))).is_err()
@@ -428,7 +435,7 @@ fn looks_in_line(store: &Store, tell: &Sender<News>) -> mpsc::Sender<Ask> {
             match ask {
                 Ask::Kept(done) => drop(done),
                 _ if again => {}
-                ask => answer(&store, ask, &tell),
+                ask => try_answer(&store, ask, &tell),
             }
         }
     });
@@ -602,7 +609,12 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             News::LookAdded(kind, added.map_err(|error| error.to_string()))
         }
         Ask::RefreshCapes(member) => {
-            let capes = Door::open().capes(store, &member).ok();
+            let capes = Door::open()
+                .capes(store, &member)
+                .inspect_err(|reason| {
+                    log::info!("Cape refresh failed: {reason}");
+                })
+                .ok();
             if let Some(owned) = &capes {
                 fetch_capes(store, owned.iter().map(|cape| &cape.picture));
             }
