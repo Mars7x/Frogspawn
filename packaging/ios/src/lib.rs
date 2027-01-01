@@ -8,8 +8,16 @@ use std::{
 };
 
 unsafe extern "C" {
+    fn frogspawn_load_progress() -> f32;
     fn frogspawn_documents() -> *const c_char;
     fn frogspawn_launch(argc: i32, args: *const *const c_char) -> i32;
+}
+
+/// None if UIKit interrupted the launch before the runtime took ownership.
+pub fn progress() -> Option<f32> {
+    // SAFETY: the bridge returns an atomic value without accessing the scene.
+    let value = unsafe { frogspawn_load_progress() };
+    (value >= 0.).then_some(value)
 }
 
 pub fn documents() -> PathBuf {

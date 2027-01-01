@@ -43,6 +43,10 @@ Screenshots, Skins and Settings. New installations use Rust Edition 26.4.1.
 The first start moves the original preview’s `Rust Edition/game` folder
 into the first installation if present. Each installation has separate saves.
 Change the render distance in Settings.
+The launcher supports portrait and landscape. Starting a game requests landscape.
+The embedded client reports startup progress to the launcher until it presents
+the first usable game frame, interactive menu or error. The iOS build applies
+`packaging/ios/launch.patch` to a private copy of the pinned Horizon source.
 
 The embedded Horizon runtime uses its offline single-player developer profile.
 Local skin previews do not change that profile in the game. Microsoft sign-in,

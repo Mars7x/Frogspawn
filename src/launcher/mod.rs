@@ -13,6 +13,7 @@ mod grow;
 mod home;
 #[cfg(target_os = "ios")]
 mod ios;
+mod loading;
 mod looks;
 mod mods;
 mod numbers;
@@ -210,7 +211,7 @@ struct PendingChange {
 
 pub struct Launcher {
     #[cfg(target_os = "ios")]
-    starting: Option<String>,
+    starting: Option<(String, Place)>,
     /// How much news there has been.
     heard: u64,
     store: Store,
@@ -813,7 +814,12 @@ impl Launcher {
             News::Crash(id, crash) => self.explain(&id, crash, window, cx),
             News::Storage(kept, free) => self.kept = Some((kept, free)),
             #[cfg(target_os = "ios")]
-            News::Launch(one, place) => self.launch(one, place, cx),
+            News::Launch(one, place) => {
+                // Draw the launcher cover before transferring the main loop to UIKit.
+                cx.on_next_frame(window, move |launcher, _, cx| {
+                    launcher.launch(one, place, cx)
+                });
+            }
             #[cfg(target_os = "linux")]
             News::Preparing(which, fraction) => {
                 if self.is_open(&which)
@@ -1895,7 +1901,9 @@ impl Render for Launcher {
         #[cfg(target_os = "linux")]
         self.hold(window, cx);
         #[cfg(target_os = "ios")]
-        let (game, covered, unseen) = (None::<AnyElement>, false, false);
+        let game = self.launch_view(&style, window, cx);
+        #[cfg(target_os = "ios")]
+        let (covered, unseen) = (game.is_some(), game.is_some());
         #[cfg(target_os = "linux")]
         let game = self.game_view(floating, &style, window, cx);
         // Nothing under a game is reached.

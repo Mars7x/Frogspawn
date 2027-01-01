@@ -20,13 +20,14 @@ out="$here/../../target/ios/$sdk"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 runtime="$out/$target/release/libhorizon_ios.dylib"
-if [[ -n ${HORIZON_PREBUILT:-} ]]; then
-    runtime="$HORIZON_PREBUILT"
-else
-    (cd "$src" && cargo build --locked --release --target "$target" --target-dir "$out" -p horizon-ios)
-fi
+# Apply the launch observer only to an isolated copy of the pinned source.
+# An older framework cannot signal that a world has been presented.
 stage=$(mktemp -d "$out/stage.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
+mkdir "$stage/runtime"
+git -C "$src" archive "$pin" | tar -xf - -C "$stage/runtime"
+(cd "$stage/runtime" && patch -p1 < "$here/launch.patch" &&
+    cargo build --locked --release --target "$target" --target-dir "$out" -p horizon-ios)
 app="$stage/Payload/Frogspawn.app"
 framework="$app/Frameworks/HorizonGame.framework"
 mkdir -p "$framework"
@@ -37,9 +38,7 @@ if [[ $sdk == iphonesimulator ]]; then
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 fi
 cp "$runtime" "$framework/HorizonGame"
-if [[ -z ${HORIZON_PREBUILT:-} ]]; then
-    install_name_tool -id @rpath/HorizonGame.framework/HorizonGame "$framework/HorizonGame"
-fi
+install_name_tool -id @rpath/HorizonGame.framework/HorizonGame "$framework/HorizonGame"
 info="$framework/Info.plist"
 plutil -create xml1 "$info"
 plutil -insert CFBundleIdentifier -string io.github.Mars7x.FrogspawnPreview.HorizonGame "$info"

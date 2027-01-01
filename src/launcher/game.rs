@@ -20,12 +20,12 @@ use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::progress::FINISH;
-use skaera::widgets::style::{size, space};
-use skaera::widgets::{Button, ButtonSize, ProgressBar, Style, Toast};
+use skaera::widgets::style::size;
+use skaera::widgets::{Button, ButtonSize, Style, Toast};
 use skaera::{
     AnyElement, Bounds, ClipboardItem, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla,
     KeyDownEvent, KeyUpEvent, ModifierMasks, ModifiersChangedEvent, MouseButton, Pixels, Point,
-    PointerLockEvent, ScrollDelta, Window, black, canvas, div, prelude::*, px, rgb, white,
+    PointerLockEvent, ScrollDelta, Window, black, canvas, div, prelude::*, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1048,50 +1048,15 @@ impl Launcher {
                 },
             )
         });
-        div()
-            .id("starting")
-            .when(game.is_starting(), |view| view.track_focus(&game.focus))
-            .absolute()
-            .inset_0()
-            .child(behind)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(24.))
-                    .right(px(24.))
-                    .bottom(px(24.))
-                    .opacity(motion::stage(come, 0.5, 1.).clamp(0., 1.))
-                    .flex()
-                    .items_end()
-                    .gap(px(space::XL))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(space::S))
-                            .text_color(white())
-                            .child(
-                                div()
-                                    .id("step")
-                                    .role(skaera::Role::Status)
-                                    .aria_label(step)
-                                    .child(step),
-                            )
-                            .child(
-                                ProgressBar::new(fraction)
-                                    .id("start-progress")
-                                    .label("Opening Minecraft")
-                                    .height(6.)
-                                    .track(white().opacity(0.3))
-                                    .fill(white())
-                                    .glide("start-glide")
-                                    .build(style),
-                            ),
-                    )
-                    .children(cancel),
-            )
-            .into_any_element()
+        super::loading::view(
+            behind,
+            step,
+            fraction,
+            come,
+            game.is_starting().then_some(&game.focus),
+            cancel.map(|b| b.into_any_element()),
+            style,
+        )
     }
 
     /// Its own picture, with the keyboard and the mouse going to it.

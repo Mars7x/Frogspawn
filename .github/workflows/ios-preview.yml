@@ -1,7 +1,8 @@
 name: Rust Edition iPhone preview
 on:
   push:
-    branches: [ios/rust-preview]
+    branches: [main]
+    paths: ["packaging/ios/**", ".github/workflows/ios-preview.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,19 +42,7 @@ jobs:
           plutil -lint packaging/ios/Info.plist
           xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -fblocks -fsyntax-only packaging/ios/main.m
       - name: Build iPhone app and embed Horizon
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Reuse only the verified arm64 framework built from this exact Horizon pin.
-          previous="$RUNNER_TEMP/previous"
-          if [[ $(git -C horizon rev-parse HEAD) == 4e159faaf5f882b33a205a520631c2f12ee1f5d9 ]] &&
-             gh run download 53056106690 -n FrogspawnPreview-iPhone -D "$previous" &&
-             echo "328666ddcd051291afd1775486cfa06d46b5462bdc2ff7e74c861485892c09c3  $previous/FrogspawnPreview.ipa" | shasum -a 256 -c -; then
-            ditto -x -k "$previous/FrogspawnPreview.ipa" "$previous"
-            export HORIZON_PREBUILT="$previous/Payload/Frogspawn.app/Frameworks/HorizonGame.framework/HorizonGame"
-          fi
-          unset GH_TOKEN
-          packaging/ios/build.sh horizon device
+        run: packaging/ios/build.sh horizon device
       - name: Verify device architecture and embedded framework
         run: |
           ipa=target/ios/iphoneos/FrogspawnPreview.ipa
@@ -63,6 +52,8 @@ jobs:
           lipo "$app/Frogspawn" -verify_arch arm64
           lipo "$app/Frameworks/HorizonGame.framework/HorizonGame" -verify_arch arm64
           otool -L "$app/Frogspawn" | grep -F '@rpath/HorizonGame.framework/HorizonGame'
+          nm -gU "$app/Frameworks/HorizonGame.framework/HorizonGame" | grep -F ' _horizon_ios_launch_observer'
+          plutil -extract UISupportedInterfaceOrientations json -o - "$app/Info.plist" | grep -F '"UIInterfaceOrientationPortrait"'
           shasum -a 256 "$ipa"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

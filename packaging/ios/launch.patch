@@ -1,0 +1,100 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -29,4 +29,22 @@
+ static NOTICE: std::sync::OnceLock<Notice> = std::sync::OnceLock::new();
+
++// One embedded runtime per process. Only the main thread draws the launch frames.
++#[cfg(target_os = "ios")]
++thread_local! {
++    pub static LAUNCH: std::cell::Cell<Option<extern "C" fn(f32)>> = const { std::cell::Cell::new(None) };
++}
++
++#[cfg(target_os = "ios")]
++pub(crate) fn launch_frame(progress: f32, ready: bool) {
++    if let Some(report) = LAUNCH.get() {
++        if ready {
++            LAUNCH.set(None);
++            report(1.0);
++        } else {
++            report(progress.clamp(0.0, 0.99));
++        }
++    }
++}
++
+ /// ios: how the host shows why loading failed. Set once, before [`prepare`].
+ #[cfg(target_os = "ios")]
+@@ -38,4 +56,5 @@
+ #[cfg(target_os = "ios")]
+ pub(crate) fn failure_shown(error: &str) -> bool {
++    launch_frame(1.0, true);
+     NOTICE.get().is_some_and(|notice| {
+         notice(
+--- a/crates/horizon-client/src/game/loop_split/game_window_events.rs
++++ b/crates/horizon-client/src/game/loop_split/game_window_events.rs
+@@ -866,4 +866,14 @@
+                 || self.pack_reload.is_some(),
+         );
++        #[cfg(target_os = "ios")]
++        if rendered && crate::entry::LAUNCH.get().is_some() {
++            let waiting = self.pending_entry.is_some() || self.integrated_starting.is_some()
++                || self.rest_loader.is_some() || self.remote_screen_up()
++                || self.pack_reload.is_some() || self.shader_overlay_frame;
++            // Reveal prompts and errors too, including a failed quick play returning to title.
++            let ready = self.error.is_some() || self.prompt_open() || self.graphics_api_shown()
++                || (!waiting && (self.title.is_some() || self.player.is_some()));
++            crate::entry::launch_frame(0.6 + 0.39 * self.loading_progress, ready);
++        }
+         let refresh = self.renderer.as_ref().filter(|_| playing).and_then(|r| {
+             frame_autotune::synced_refresh(r.config.present_mode, || self.debug_refresh_rate())
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -189,4 +189,8 @@
+     let attributes =
+         horizon_client::window::with_icon(Window::default_attributes().with_title("Horizon"));
++    #[cfg(target_os = "ios")]
++    let attributes = winit::platform::ios::WindowAttributesExtIOS::with_valid_orientations(
++        attributes, winit::platform::ios::ValidOrientations::Landscape,
++    );
+     // Wayland names the window by its app id, which the horizon.desktop entry matches.
+     #[cfg(target_os = "linux")]
+@@ -756,4 +760,6 @@
+         };
+         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
++        #[cfg(target_os = "ios")]
++        crate::entry::launch_frame(self.progress.fraction() * 0.6, false);
+         self.draw_menu(&mut batch);
+         self.menu.frame_drawn((batch.width, batch.height));
+@@ -767,4 +773,6 @@
+                 Ok(true) if self.gui.is_some() && self.menu.pending.is_none() => {
+                     self.title_drawn = true;
++                    #[cfg(target_os = "ios")]
++                    crate::entry::launch_frame(1.0, true);
+                 }
+                 Ok(_) => {}
+--- a/crates/horizon-client/src/game/runtime/no_resources.rs
++++ b/crates/horizon-client/src/game/runtime/no_resources.rs
+@@ -76,5 +76,9 @@
+         };
+         match renderer.render(&loading_frame(&batch)) {
+-            Ok(true) => return,
++            Ok(true) => {
++                #[cfg(target_os = "ios")]
++                crate::entry::launch_frame(1.0, true);
++                return;
++            }
+             Ok(false) => {}
+             Err(e) => log::warn!("Horizon: frame failed: {e}"),
+--- a/ios/rust/horizon-ios/src/lib.rs
++++ b/ios/rust/horizon-ios/src/lib.rs
+@@ -18,4 +18,11 @@
+ static GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
+     horizon_mod_package::game_identity::MARK;
++
++/// Called by the launcher immediately before entering the game on the same thread.
++#[cfg(target_os = "ios")]
++#[unsafe(no_mangle)]
++pub extern "C" fn horizon_ios_launch_observer(report: extern "C" fn(f32)) {
++    horizon_client::entry::LAUNCH.set(Some(report));
++}
+
+ /// Starts the game with `argc` arguments (no program name), on the main thread. Never returns.
