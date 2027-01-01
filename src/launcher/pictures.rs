@@ -22,6 +22,12 @@ use skaera::{Bounds, KeyDownEvent, Pixels, canvas, point, size};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ViewerPopup {
+    Info,
+    Delete,
+}
+
 #[derive(Clone)]
 pub(super) struct Target {
     shot: Screenshot,
@@ -412,7 +418,7 @@ impl Launcher {
         }
         self.shot_pages.rest();
         self.viewer.reveal();
-        self.shot_trash = true;
+        self.shot_popup = Some(ViewerPopup::Delete);
     }
 
     fn caption(&self, shot: &Screenshot) -> (String, Option<String>) {
@@ -430,7 +436,8 @@ impl Launcher {
         let shots = self.shots.as_deref().unwrap_or_default();
         let of = self.shots_of.as_ref();
         self.shot_order.clear();
-        self.shot_order.extend((0..shots.len()).filter(|&i| of.is_none_or(|id| *id == shots[i].of)));
+        self.shot_order
+            .extend((0..shots.len()).filter(|&i| of.is_none_or(|id| *id == shots[i].of)));
         if let Some(Open::Screenshot(path)) = &self.open {
             self.viewer_at = self.shot_index(path);
         }
@@ -539,7 +546,7 @@ impl Launcher {
     }
 
     fn cancel_delete(&mut self) {
-        self.shot_trash = false;
+        self.shot_popup = None;
         if let Some(target) = &mut self.shot_menu {
             target.open = false;
         }
@@ -704,7 +711,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.tab != super::Tab::Screenshots
-            || self.shot_trash
+            || self.shot_popup.is_some()
             || self.shot_menu.as_ref().is_some_and(|m| m.open)
         {
             return false;
@@ -861,12 +868,12 @@ impl Launcher {
             .icon("trash")
             .label("Delete screenshot")
             .focus_ring(&self.ring)
-            .open(self.shot_trash)
+            .open(self.shot_popup == Some(ViewerPopup::Delete))
             .on_toggle(cx.listener(|app, open: &bool, window, cx| {
                 if *open {
                     app.confirm_visible_shot(window);
                 } else {
-                    app.shot_trash = false;
+                    app.shot_popup = None;
                 }
                 cx.notify();
             }));
@@ -880,22 +887,44 @@ impl Launcher {
         let trash = trash.build(style, window, cx);
         let title = div()
             .debug_selector(|| "shot-title".into())
-            .when(!self.phone, |d| d.text_center())
-            .flex_1()
             .min_w_0()
+            .when(self.phone, |d| d.flex_1())
             .child(
                 div()
-                    .truncate()
+                    .when(self.phone, |d| d.truncate())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
             .child(
                 div()
-                    .truncate()
+                    .when(self.phone, |d| d.truncate())
                     .text_size(text::SECONDARY.px())
                     .text_color(style.muted)
                     .child(detail),
             );
+        let (middle, info) = if self.phone {
+            (title, None)
+        } else {
+            let info = MenuButton::new("info-shot")
+                .icon("help-about")
+                .label("Screenshot information")
+                .focus_ring(&self.ring)
+                .open(self.shot_popup == Some(ViewerPopup::Info))
+                .on_toggle(cx.listener(|app, open: &bool, _, cx| {
+                    app.viewer.reveal();
+                    app.shot_popup = open.then_some(ViewerPopup::Info);
+                    cx.notify();
+                }))
+                .popover(
+                    Popover::new("shot-info")
+                        .glass(true)
+                        .width(260.)
+                        .label("Screenshot information")
+                        .child(title),
+                )
+                .build(style, window, cx);
+            (div().flex_1(), Some(info))
+        };
         let owner = cx.entity().downgrade();
         let origin = self.shot_bounds.borrow().get(&at).copied();
         let frame = self
@@ -959,32 +988,39 @@ impl Launcher {
                     });
                 });
             for by in self.shot_pages.in_sight(1).filter(|&by| by != 0) {
-                let Some(item) = at.checked_add_signed(by as isize).and_then(|i| self.shot_at(i)) else {
+                let Some(item) = at
+                    .checked_add_signed(by as isize)
+                    .and_then(|i| self.shot_at(i))
+                else {
                     continue;
                 };
-                let rect = self.viewer.frame(
-                    phase, None, item.dimensions, [0., 0.], window, cx,
-                ).bounds;
-                pages = pages.page(by, img(item.small.clone())
-                    .absolute()
-                    .left(rect.left())
-                    .top(rect.top())
-                    .w(rect.size.width)
-                    .h(rect.size.height)
-                    .rounded(radius)
-                    .object_fit(ObjectFit::Contain));
+                let rect = self
+                    .viewer
+                    .frame(phase, None, item.dimensions, [0., 0.], window, cx)
+                    .bounds;
+                pages = pages.page(
+                    by,
+                    img(item.small.clone())
+                        .absolute()
+                        .left(rect.left())
+                        .top(rect.top())
+                        .w(rect.size.width)
+                        .h(rect.size.height)
+                        .rounded(radius)
+                        .object_fit(ObjectFit::Contain),
+                );
             }
             pages.build(window).into_any_element()
         };
         // The controls overlay the image. High contrast keeps a solid surface.
-        let overlay = |bar: skaera::Div| {
+        let phone_overlay = |bar: skaera::Div| {
             if style.high_contrast {
                 bar.bg(style.main)
             } else {
                 skaera::widgets::style::frost(bar.bg(style.main.opacity(0.78)), frame.controls)
             }
         };
-        let chrome = frame.controls > 0. || !self.viewer.immersive() || self.shot_trash;
+        let chrome = frame.controls > 0. || !self.viewer.immersive() || self.shot_popup.is_some();
         let strip = (chrome && count > 1).then(|| {
             let owner = cx.entity().downgrade();
             self.film.build(
@@ -1029,8 +1065,12 @@ impl Launcher {
                     .flex_col()
                     .child(image)
                     .children(chrome.then(|| {
-                        overlay(div())
-                            .absolute()
+                        let bar = if self.phone {
+                            phone_overlay(div())
+                        } else {
+                            skaera::widgets::picture::toolbar(style)
+                        };
+                        bar.absolute()
                             .top_0()
                             .w_full()
                             .opacity(frame.controls)
@@ -1041,44 +1081,41 @@ impl Launcher {
                             .flex_none()
                             .gap(px(4.))
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .w(px(if self.phone { 48. } else { 116. }))
-                                    .child(
-                                        self.button(
-                                            "close-shot",
-                                            Button::new("close-shot")
-                                                .flat()
-                                                .size(ButtonSize::Icon)
-                                                .icon("window-close")
-                                                .touch(self.phone)
-                                                .label("Close viewer"),
-                                            style,
-                                            cx,
-                                            |app, _, _| app.close_dialog(),
-                                        ),
+                                div().flex().flex_none().w(px(48.)).child(
+                                    self.button(
+                                        "close-shot",
+                                        Button::new("close-shot")
+                                            .flat()
+                                            .size(ButtonSize::Icon)
+                                            .icon("window-close")
+                                            .touch(self.phone)
+                                            .label("Close viewer"),
+                                        style,
+                                        cx,
+                                        |app, _, _| app.close_dialog(),
                                     ),
+                                ),
                             )
-                            .child(title)
+                            .child(middle)
                             .child(
                                 div()
                                     .flex()
                                     .flex_none()
-                                    .w(px(if self.phone { 100. } else { 116. }))
+                                    .when(self.phone, |d| d.w(px(100.)))
                                     .justify_end()
+                                    .children(info)
                                     .child(self.copy_button(&shot.path, true, style, cx))
                                     .when(!self.phone, |bar| bar.child(zoom))
                                     .child(trash),
                             )
                     }))
                     .children(strip.map(|rail| {
-                        overlay(div())
-                            .absolute()
-                            .bottom_0()
-                            .w_full()
-                            .opacity(frame.controls)
-                            .child(rail)
+                        let bar = if self.phone {
+                            phone_overlay(div()).bottom_0()
+                        } else {
+                            div().bottom(px(space::L)).px(px(space::M))
+                        };
+                        bar.absolute().w_full().opacity(frame.controls).child(rail)
                     })),
             )
             .into_any_element()

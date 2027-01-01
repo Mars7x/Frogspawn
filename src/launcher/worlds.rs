@@ -3,7 +3,7 @@
 
 use super::grow::{Looks, Within};
 use super::home::{bold_title, clock, day_of};
-use super::{Launcher, Open, Page, Pane, column, page_room};
+use super::{Launcher, Open, Page, Pane, PendingChange, Transfer, column, page_room};
 use crate::blocks::{self, block};
 use crate::enlarged;
 use crate::holds::{self, Change, Drawn, HeldServer, HeldWorld, View};
@@ -524,18 +524,27 @@ impl Launcher {
             .child(list);
         let link = |id: &'static str, title: &'static str| ActionRow::new(title).id(id);
         let mut group = PreferencesGroup::new();
+        let mut parts = Vec::new();
         if self.all.len() > 1 && free {
-            let (of, world) = (one.id.clone(), world.clone());
-            let ask = Self::act(cx, move |launcher, window, cx| {
-                if launcher.can_change(&of, cx) {
-                    launcher.show_dialog(Open::MoveWorld(of.clone(), world.clone()), window, cx);
-                }
-            });
-            group = group.row(
-                link("move-world", "Move to another installation")
-                    .on_click(move |_, window, cx| ask(window, cx))
-                    .build(style),
-            );
+            let mut actions = PreferencesGroup::new();
+            for (id, title, action) in [
+                ("copy-world", "Copy to another installation", Transfer::Copy),
+                ("move-world", "Move to another installation", Transfer::Move),
+            ] {
+                let (of, world) = (one.id.clone(), world.clone());
+                let ask = Self::act(cx, move |launcher, window, cx| {
+                    if launcher.can_change(&of, cx) {
+                        let open = Open::TransferWorld(action, of.clone(), world.clone());
+                        launcher.show_dialog(open, window, cx);
+                    }
+                });
+                actions = actions.row(
+                    link(id, title)
+                        .on_click(move |_, window, cx| ask(window, cx))
+                        .build(style),
+                );
+            }
+            parts.push(actions.build(style).into_any_element());
         }
         let save = {
             let (of, world, name) = (one.clone(), world.clone(), held.world.name.clone());
@@ -561,7 +570,7 @@ impl Launcher {
                 launcher.alter(&of, Change::DeleteWorld(world.clone()));
             }
         });
-        let mut parts = vec![backups.into_any_element()];
+        parts.push(backups.into_any_element());
         if free {
             parts.extend([group.build(style).into_any_element(), delete]);
         }
@@ -637,21 +646,25 @@ impl Launcher {
 
     /// Asks for a change to what `one` holds.
     pub(super) fn alter(&mut self, one: &Installation, change: Change) {
-        let copies = matches!(change, Change::Copy(..));
-        self.asked_of(&one.id, change.called(), copies);
+        let pending = PendingChange {
+            called: change.called(),
+            copies_installation: matches!(change, Change::Copy(..)),
+            destination: match &change {
+                Change::Transfer(_, _, to) => Some(to.id.clone()),
+                _ => None,
+            },
+        };
+        self.changes
+            .entry(one.id.clone())
+            .or_default()
+            .push_back(pending);
         self.ask(Ask::Change(one.clone(), change, self.settings.keep));
-    }
-
-    /// Something is to be done to `id`, till the worker says it's over.
-    pub(super) fn asked_of(&mut self, id: &str, called: Option<&'static str>, copies: bool) {
-        let going = self.changes.entry(id.to_owned()).or_default();
-        going.push_back((called, copies));
     }
 
     /// What's being done to `id`, if that can take long.
     pub(super) fn doing(&self, id: &str) -> Option<&'static str> {
         let mut going = self.changes.get(id)?.iter();
-        going.find_map(|(called, _)| *called)
+        going.find_map(|change| change.called)
     }
 
     pub(super) fn say(&self, words: impl Into<skaera::SharedString>, cx: &mut Context<Self>) {

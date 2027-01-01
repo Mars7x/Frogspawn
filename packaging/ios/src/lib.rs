@@ -1,3 +1,5 @@
+#![cfg(target_os = "ios")]
+#![allow(unsafe_code)]
 //! The framework needs the UIKit main thread after the current event has returned.
 use std::{
     ffi::{CStr, CString, c_char},
@@ -14,9 +16,13 @@ pub fn documents() -> PathBuf {
     // SAFETY: the bridge keeps the NSString alive for the entire app lifetime.
     unsafe {
         PathBuf::from(
-            CStr::from_ptr(frogspawn_documents())
-                .to_string_lossy()
-                .into_owned(),
+            CStr::from_ptr({
+                let ptr = frogspawn_documents();
+                assert!(!ptr.is_null(), "No Documents directory");
+                ptr
+            })
+            .to_string_lossy()
+            .into_owned(),
         )
     }
 }
@@ -32,14 +38,18 @@ fn ready(root: &Path) -> bool {
         && root.join("items.json").is_file()
 }
 
-pub fn launch(game: &Path, distance: u8, world: Option<(&str, String)>) -> Result<(), String> {
+pub fn resources() -> Result<PathBuf, String> {
     let bundled = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("GameData");
-    let data = [bundled, documents().join("resources")]
+    [bundled, documents().join("resources")]
         .into_iter()
         .find(|dir| ready(dir))
-        .ok_or("Game data is missing. Install the personal Frogspawn preview.")?;
+        .ok_or_else(|| "Game data is missing. Install the personal Frogspawn preview.".into())
+}
+
+pub fn launch(game: &Path, world: Option<String>, distance: u8) -> Result<(), String> {
+    let data = resources()?;
     let home = game.join(".horizon");
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let mut args = vec![
@@ -51,10 +61,10 @@ pub fn launch(game: &Path, distance: u8, world: Option<(&str, String)>) -> Resul
         home.display().to_string(),
         "--developer-single-player".into(),
         "--render-distance".into(),
-        distance.to_string(),
+        distance.clamp(2, 128).to_string(),
     ];
-    if let Some((flag, name)) = world {
-        args.extend([flag.into(), name]);
+    if let Some(name) = world {
+        args.extend(["--quickPlaySingleplayer".into(), name]);
     }
     let strings = args
         .into_iter()

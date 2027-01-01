@@ -186,7 +186,11 @@ impl Launcher {
                         });
                     buttons.push(button.into_any_element());
                 }
-                let reason = if me.member.is_none() {
+                let rust = matches!(&self.open, Some(Open::Again(id, _)) if self.one(id).is_some_and(|one| one.horizon));
+                let reason = if rust && me.member.is_none() {
+                    "Rust Edition needs a Microsoft account that owns Minecraft: Java Edition."
+                        .to_owned()
+                } else if me.member.is_none() {
                     format!(
                         "{} is a local profile. Sign in with the Microsoft account you use for Minecraft: Java Edition.",
                         me.name
@@ -197,7 +201,9 @@ impl Launcher {
                         me.name
                     )
                 };
-                let next = if buttons.is_empty() {
+                let next = if rust && buttons.is_empty() {
+                    "Your offline profile is still available for Java Edition."
+                } else if buttons.is_empty() {
                     "After signing in and downloading the game, you can play local worlds offline."
                 } else {
                     "Or choose a saved account to keep playing."
@@ -437,6 +443,7 @@ impl Launcher {
     }
 
     /// Microsoft wants to know again who they are, before `place` opens.
+    #[cfg(target_os = "linux")]
     pub(super) fn signed_out(&mut self) {
         let game = self.game.as_mut().and_then(|game| {
             let new = game.wont_begin();

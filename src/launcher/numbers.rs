@@ -662,6 +662,7 @@ mod tests {
             name: "Mine".into(),
             block: "grass".into(),
             version: "26.4.1".into(),
+            horizon: false,
             loader: kind.map(|kind| Loader {
                 kind,
                 version: "0.17.2".into(),

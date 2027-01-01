@@ -32,23 +32,7 @@ modules:
       # Two at a time, to be kind to a laptop's memory.
       - cargo build --release --locked --offline -j 2 -p frogspawn -p frogspawn-box -p frogspawn-glfw -p frogspawn-lwjgl
         -p frogspawn-alsa -p frogspawn-camera
-      - install -Dm755 -t /app/bin target/release/frogspawn
-      - install -Dm755 -t /app/libexec target/release/frogspawn-box
-      # What a game opens links with.
-      - install -d /app/libexec/game
-      - ln -s ../frogspawn-box /app/libexec/game/xdg-open
-      - install -Dm755 -t /app/lib/frogspawn target/release/liblwjgl.so
-      - install -Dm755 target/release/libfrogspawn_glfw.so /app/lib/frogspawn/libglfw-frogspawn.so
-      - install -Dm755 target/release/libfrogspawn_alsa.so /app/lib/frogspawn/libasound-frogspawn.so
-      - install -Dm644 -t /app/lib/frogspawn crates/frogspawn-alsa/sound.conf
-      - install -Dm755 target/release/libfrogspawn_camera.so /app/lib/frogspawn/libcamera-frogspawn.so
-      - install -Dm644 -t /app/share/frogspawn/blocks data/blocks/*
-      - install -Dm644 -t /app/share/applications data/io.github.Mars7x.Frogspawn.desktop
-      - install -Dm644 -t /app/share/metainfo data/io.github.Mars7x.Frogspawn.metainfo.xml
-      - |
-        for size in scalable 16x16 24x24 32x32; do
-          install -Dm644 -t /app/share/icons/hicolor/$size/apps data/icons/hicolor/$size/apps/io.github.Mars7x.Frogspawn.svg
-        done
+      - packaging/flatpak/install-payload.sh target/release /app
     sources:
       # The working tree: it isn't published on Flathub, so it's always
       # built from it.

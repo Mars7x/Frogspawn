@@ -7,9 +7,12 @@
 mod crash;
 mod dialogs;
 mod downloads;
+#[cfg(target_os = "linux")]
 mod game;
 mod grow;
 mod home;
+#[cfg(target_os = "ios")]
+mod ios;
 mod looks;
 mod mods;
 mod numbers;
@@ -28,7 +31,7 @@ mod worlds;
 
 use crate::blocks::free;
 use crate::finds::{About, Newer, Reach, Sent, Task};
-use crate::holds::{AllHolds, Change, Done, Undo, View};
+use crate::holds::{AllHolds, Change, Done, Transfer, Undo, View};
 use crate::screenshots::Screenshot;
 use crate::settings::Settings;
 use crate::work::{Ask, News, Wanted};
@@ -45,7 +48,9 @@ use frogspawn_core::storage::Storage;
 use frogspawn_core::store::Store;
 use frogspawn_core::version::is_snapshot;
 use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
+#[cfg(target_os = "linux")]
 use frogspawn_sound::Sense;
+#[cfg(target_os = "linux")]
 use game::Game;
 use grow::Places;
 use mods::{Arrived, Finds, Job};
@@ -120,6 +125,7 @@ enum Open {
     /// The kinds of new installation there are.
     Add,
     NewInstallation,
+    NewHorizon,
     /// Another version, or another mod loader, for an installation.
     Version(String),
     Loader(String),
@@ -138,20 +144,23 @@ enum Open {
     AddServer,
     /// A world, by its installation and folder, back to one of its backups.
     GoBack(String, String, Backup),
-    MoveWorld(String, String),
+    TransferWorld(Transfer, String, String),
     Microsoft,
     OfflineAccount,
     /// Microsoft signed them out: this is played once they're back.
     Again(String, Place),
     /// The window was closed with a game open.
+    #[cfg(target_os = "linux")]
     Leave,
     /// The game that was open stopped by itself.
     Crashed,
     /// What it said as it did.
     Report,
     /// The game doesn't answer.
+    #[cfg(target_os = "linux")]
     Frozen,
     /// Whether the open game may use this.
+    #[cfg(target_os = "linux")]
     Uses(Sense),
     /// An installation to send, by its id.
     Send(String),
@@ -192,10 +201,20 @@ struct LeftOut {
 /// How many deletions whose messages wait to be shown can be taken back.
 const UNDOS: usize = 50;
 
+#[derive(Default)]
+struct PendingChange {
+    called: Option<&'static str>,
+    copies_installation: bool,
+    destination: Option<String>,
+}
+
 pub struct Launcher {
+    #[cfg(target_os = "ios")]
+    starting: Option<String>,
     /// How much news there has been.
     heard: u64,
     store: Store,
+    horizon_available: bool,
     settings: Settings,
     asks: Sender<Ask>,
     /// The installations, the last played first.
@@ -223,7 +242,7 @@ pub struct Launcher {
     film: skaera::widgets::filmstrip::Filmstrip,
     shot_pages: skaera::widgets::PagerState,
     shot_menu: Option<pictures::Target>,
-    shot_trash: bool,
+    shot_popup: Option<pictures::ViewerPopup>,
     shot_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, skaera::Bounds<skaera::Pixels>>>>,
     /// The pages open over the one to play from, the one shown last.
     pages: Vec<Page>,
@@ -300,9 +319,8 @@ pub struct Launcher {
     on_copy: bool,
     /// Those a copy is being made of, and what's to be changed in the copy.
     copying: HashMap<String, Option<(String, Task)>>,
-    /// The changes to each installation that are still to be made, in order:
-    /// what each is called, and whether it's a copy.
-    changes: HashMap<String, VecDeque<(Option<&'static str>, bool)>>,
+    /// The changes to each installation that are still to be made, in order.
+    changes: HashMap<String, VecDeque<PendingChange>>,
     /// How many of its choices each installation is still to keep.
     choosing: HashMap<String, usize>,
     /// The page of the settings that's shown, and how large everything is.
@@ -311,8 +329,10 @@ pub struct Launcher {
     /// Closing as soon as what was played is backed up.
     quitting: bool,
     swipe: SwipeState,
+    #[cfg(target_os = "linux")]
     game: Option<Game>,
     /// The one that's closed, on its way back into the page.
+    #[cfg(target_os = "linux")]
     gone: Option<Game>,
     /// What was played last since the launcher opened, and when it closed.
     played: Option<(String, Place, u64)>,
@@ -425,7 +445,11 @@ impl Launcher {
                     {
                         return;
                     }
-                    if let Some(news) = launcher.next_picture(news, window) {
+                    #[cfg(target_os = "linux")]
+                    let Some(news) = launcher.next_picture(news, window) else {
+                        return;
+                    };
+                    {
                         launcher.hear(news, window, cx);
                         cx.notify();
                     }
@@ -436,22 +460,27 @@ impl Launcher {
             }
         })
         .detach();
-        let launcher = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            launcher
-                .update(cx, |launcher, cx| {
-                    cx.notify();
-                    launcher.may_close(cx)
-                })
-                .unwrap_or(true)
-        });
-        cx.observe_window_activation(window, |launcher, window, _| launcher.tell_focus(window))
-            .detach();
+        #[cfg(target_os = "linux")]
+        {
+            let launcher = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                launcher
+                    .update(cx, |launcher, cx| {
+                        cx.notify();
+                        launcher.may_close(cx)
+                    })
+                    .unwrap_or(true)
+            });
+            cx.observe_window_activation(window, |launcher, window, _| launcher.tell_focus(window))
+                .detach();
+        }
         let ring = Ring::default();
         ring.follow_focus(true);
         let surface = cx.focus_handle();
         window.focus(&surface);
         let mut launcher = Launcher {
+            #[cfg(target_os = "ios")]
+            starting: None,
             settings: Settings::read(&store),
             all: Vec::new(),
             versions: Versions::Asked,
@@ -474,7 +503,7 @@ impl Launcher {
             film: Default::default(),
             shot_pages: Default::default(),
             shot_menu: None,
-            shot_trash: false,
+            shot_popup: None,
             shot_bounds: Default::default(),
             pages: Vec::new(),
             pane: Pane::Holds,
@@ -527,7 +556,9 @@ impl Launcher {
             kept: None,
             quitting: false,
             swipe: SwipeState::default(),
+            #[cfg(target_os = "linux")]
             game: None,
+            #[cfg(target_os = "linux")]
             gone: None,
             played: None,
             open: None,
@@ -561,9 +592,18 @@ impl Launcher {
             skins_grid: skins::Choices::new(cx),
             capes_grid: skins::Choices::new(cx),
             blocks_focus: cx.focus_handle().tab_stop(true),
+            horizon_available: crate::horizon::available(),
             store,
         };
-        match installation::list(&launcher.store) {
+        #[cfg(target_os = "ios")]
+        if launcher.settings.accounts.is_empty() {
+            launcher
+                .settings
+                .accounts
+                .push(crate::settings::Account::default());
+            launcher.settings.me = 0;
+        }
+        match crate::installations(&launcher.store) {
             Ok(all) => launcher.all = all,
             Err(error) => launcher.fail("Your installations can’t be read", error, cx),
         }
@@ -572,6 +612,7 @@ impl Launcher {
         cx.observe_window_appearance(window, |_, window, cx| Style::follow_window(window, cx))
             .detach();
         cx.observe_global::<Style>(|_, cx| cx.notify()).detach();
+        #[cfg(target_os = "linux")]
         launcher.ask(Ask::Versions);
         if let Some(holds) = holds {
             launcher.hear(News::Holds(holds), window, cx);
@@ -615,17 +656,19 @@ impl Launcher {
 
     /// The game that's open, once it shows itself: until then the page it was
     /// opened from stays as it was, for Cancel to go back to.
+    #[cfg(target_os = "linux")]
     fn open_game(&self) -> Option<&Game> {
         self.game.as_ref().filter(|game| !game.is_starting())
     }
 
     /// Whether `id` is the game that's open.
+    #[cfg(target_os = "linux")]
     fn plays(&self, id: &str) -> bool {
         self.game.as_ref().is_some_and(|game| game.id == id)
     }
 
     /// The oldest of the changes to `id` is over: which it was.
-    fn changed(&mut self, id: &str) -> Option<(Option<&'static str>, bool)> {
+    fn changed(&mut self, id: &str) -> Option<PendingChange> {
         let going = self.changes.get_mut(id)?;
         let done = going.pop_front();
         if going.is_empty() {
@@ -669,7 +712,11 @@ impl Launcher {
         }
         // What the game asks for is asked while it's played, and the rest
         // once it isn't.
+        #[cfg(target_os = "linux")]
         let plays = self.game.is_some();
+        #[cfg(target_os = "ios")]
+        let next = Some(0);
+        #[cfg(target_os = "linux")]
         let next = self
             .waiting
             .iter()
@@ -765,14 +812,30 @@ impl Launcher {
             News::Sent(Err(why)) => self.fail("It couldn’t be opened", why, cx),
             News::Crash(id, crash) => self.explain(&id, crash, window, cx),
             News::Storage(kept, free) => self.kept = Some((kept, free)),
+            #[cfg(target_os = "ios")]
+            News::Launch(one, place) => self.launch(one, place, cx),
+            #[cfg(target_os = "linux")]
+            News::Preparing(which, fraction) => {
+                if self.is_open(&which)
+                    && let Some(game) = self.game.as_mut()
+                {
+                    game.preparing = Some(fraction);
+                }
+            }
+            #[cfg(target_os = "linux")]
             News::Opened(which, stage) if self.is_open(&which) => self.opened(stage, window),
+            #[cfg(target_os = "linux")]
             News::Wants(which, sense) if self.is_open(&which) => self.wants(sense),
+            #[cfg(target_os = "linux")]
             News::Link(which, link) if self.is_open(&which) => self.follow_link(&link, cx),
+            #[cfg(target_os = "linux")]
             News::Game(which, event) if self.is_open(&which) => {
                 self.game_says(event, window, cx);
             }
             // Of a game that's over: another may be open by now.
+            #[cfg(target_os = "linux")]
             News::Opened(..) | News::Wants(..) | News::Link(..) | News::Game(..) => {}
+            #[cfg(target_os = "linux")]
             News::Ended(which, ended) => {
                 // One that was cancelled before it began is gone already.
                 if self.is_open(&which) {
@@ -855,6 +918,7 @@ impl Launcher {
                 }
             }
             News::SignIn(of, step) => self.signing_says(&of, step, window, cx),
+            #[cfg(target_os = "linux")]
             News::SignedOut => self.signed_out(),
             News::Capes(id, capes) => {
                 self.checking_capes.remove(&id);
@@ -909,6 +973,19 @@ impl Launcher {
                         }
                     }
                     Done::Say(words) => self.say(words, cx),
+                    Done::Moved {
+                        original,
+                        installation,
+                        folder,
+                        words,
+                    } => {
+                        let page = Page::World(of.clone(), original);
+                        if self.pages.last() == Some(&page) {
+                            self.back_for_good(&page, window);
+                            self.go(Page::World(installation, folder), window, cx);
+                        }
+                        self.say(words, cx);
+                    }
                     Done::Added(words) => {
                         self.say(words, cx);
                         // Modrinth may know it.
@@ -927,7 +1004,10 @@ impl Launcher {
                 }
             }
             News::Changed(of, Err(why)) => {
-                if matches!(self.changed(&of), Some((_, true))) {
+                if self
+                    .changed(&of)
+                    .is_some_and(|change| change.copies_installation)
+                {
                     self.copying.remove(&of);
                 }
                 // What’s shown may not be so.
@@ -953,6 +1033,9 @@ impl Launcher {
         let Some(one) = self.one(id).cloned() else {
             return;
         };
+        if one.horizon {
+            return;
+        }
         self.stopped.remove(id);
         // Still being made from a pack: that goes on.
         if one.coming.is_some() {
@@ -981,8 +1064,9 @@ impl Launcher {
                     cx.notify();
                     let going = !launcher.getting.is_empty()
                         || !launcher.arrived.is_empty()
-                        || launcher.jobs.iter().any(|job| job.failed.is_none())
-                        || launcher.game.as_ref().is_some_and(Game::is_starting);
+                        || launcher.jobs.iter().any(|job| job.failed.is_none());
+                    #[cfg(target_os = "linux")]
+                    let going = going || launcher.game.as_ref().is_some_and(Game::is_starting);
                     launcher.watching.set(going);
                     going
                 });
@@ -1202,14 +1286,20 @@ impl Launcher {
     }
 
     fn show_dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "ios")]
+        let open = match open {
+            Open::Add | Open::NewInstallation => Open::NewHorizon,
+            other => other,
+        };
         if matches!(open, Open::Screenshot(_)) {
             self.film.reset();
             self.viewer.reset();
             self.shot_pages.rest();
-            self.shot_trash = false;
+            self.shot_popup = None;
         }
         self.report_scroll.to_top();
         let typed = match &open {
+            Open::NewHorizon => Some(free_name("Rust Edition", &self.all)),
             Open::NewInstallation => {
                 if matches!(self.versions, Versions::Unknown(_)) {
                     self.versions = Versions::Asked;
@@ -1245,9 +1335,9 @@ impl Launcher {
                 self.with = first;
                 Some(String::new())
             }
-            Open::MoveWorld(from, world) => {
+            Open::TransferWorld(_, from, world) => {
                 let made = self.world_version(from, world);
-                let others = || self.ready().filter(|one| one.id != *from);
+                let others = || self.destinations(from);
                 let fits = others().find(|one| !self.older(&one.version, &made));
                 let other = fits.or_else(|| others().next());
                 self.with = other.map(|one| one.id.clone());
@@ -1289,7 +1379,7 @@ impl Launcher {
         // and immersive state only when opening a new viewer.
         self.film.cancel();
         self.shot_pages.rest();
-        self.shot_trash = false;
+        self.shot_popup = None;
         if matches!(self.open, Some(Open::Microsoft | Open::Again(..))) {
             self.stop_signing();
         }
@@ -1307,16 +1397,29 @@ impl Launcher {
     fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.name.read(cx).text().trim().to_owned();
         match self.open.clone() {
-            Some(Open::NewInstallation) => {
+            Some(Open::NewInstallation | Open::NewHorizon) => {
+                let horizon = matches!(self.open, Some(Open::NewHorizon));
                 if typed.is_empty() {
                     return self.nameless(window, cx);
                 }
-                let Some(version) = self.version.clone() else {
+                let version = if horizon {
+                    if !self.horizon_available {
+                        return;
+                    }
+                    crate::horizon::VERSION.to_owned()
+                } else if let Some(version) = self.version.clone() {
+                    version
+                } else {
                     return;
                 };
-                let block = free(&self.all);
+                let block = if horizon {
+                    crate::blocks::for_rust(&self.all)
+                } else {
+                    free(&self.all)
+                };
                 match installation::make(&self.store, &typed, block, &version) {
-                    Ok(one) => {
+                    Ok(mut one) => {
+                        one.horizon = horizon;
                         self.keep(&one, cx);
                         let id = one.id.clone();
                         self.all.insert(0, one);
@@ -1441,19 +1544,18 @@ impl Launcher {
                 );
                 self.show_top(window);
             }
-            Some(Open::MoveWorld(from, world)) => {
+            Some(Open::TransferWorld(action, from, world)) => {
+                let Some(to) = self.with.as_deref() else {
+                    return;
+                };
+                let Some(other) = self.destinations(&from).find(|one| one.id == to).cloned() else {
+                    return;
+                };
                 if !self.can_change(&from, cx) {
                     return;
                 }
-                let to = self.with.as_deref().and_then(|id| self.one(id)).cloned();
-                if let (Some(from), Some(to)) = (self.one(&from).cloned(), to) {
-                    self.alter(&from, Change::Move(world.clone(), to.clone()));
-                    // Its page goes with it.
-                    let page = Page::World(from.id, world);
-                    if self.pages.last() == Some(&page) {
-                        self.back_for_good(&page, window);
-                    }
-                    self.go(Page::Installation(to.id), window, cx);
+                if let Some(one) = self.one(&from).cloned() {
+                    self.alter(&one, Change::Transfer(action, world, other));
                 }
             }
             _ => return,
@@ -1509,6 +1611,11 @@ impl Launcher {
         self.all.iter().filter(move |one| ready(&one.id))
     }
 
+    fn destinations<'a>(&'a self, from: &'a str) -> impl Iterator<Item = &'a Installation> {
+        self.ready()
+            .filter(move |one| one.id != from && self.free(&one.id))
+    }
+
     /// Those that can open a world as they start.
     fn can_hold_worlds(&self) -> impl Iterator<Item = &Installation> {
         self.ready()
@@ -1520,25 +1627,41 @@ impl Launcher {
         if let Some(one) = self.with.as_deref().and_then(|id| self.one(id)) {
             return Some(one.clone());
         }
-        let newest = match &self.versions {
-            Versions::Known(versions) => newest(versions),
-            _ => None,
-        };
-        let Some(newest) = newest else {
-            self.fail("It couldn’t be made", "The versions aren’t known yet.", cx);
-            return None;
-        };
-        let name = installation::free_name("Minecraft", &self.all);
-        match installation::make(&self.store, &name, free(&self.all), &newest) {
-            Ok(one) => {
-                self.keep(&one, cx);
-                self.all.insert(0, one.clone());
-                self.get_ready(&one.id, cx);
-                Some(one)
+        #[cfg(target_os = "ios")]
+        {
+            match crate::horizon::make(&self.store, &self.all) {
+                Ok(one) => {
+                    self.all.insert(0, one.clone());
+                    Some(one)
+                }
+                Err(error) => {
+                    self.fail("It couldn’t be made", error, cx);
+                    None
+                }
             }
-            Err(error) => {
-                self.fail("It couldn’t be made", error, cx);
-                None
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let newest = match &self.versions {
+                Versions::Known(versions) => newest(versions),
+                _ => None,
+            };
+            let Some(newest) = newest else {
+                self.fail("It couldn’t be made", "The versions aren’t known yet.", cx);
+                return None;
+            };
+            let name = installation::free_name("Minecraft", &self.all);
+            match installation::make(&self.store, &name, free(&self.all), &newest) {
+                Ok(one) => {
+                    self.keep(&one, cx);
+                    self.all.insert(0, one.clone());
+                    self.get_ready(&one.id, cx);
+                    Some(one)
+                }
+                Err(error) => {
+                    self.fail("It couldn’t be made", error, cx);
+                    None
+                }
             }
         }
     }
@@ -1567,7 +1690,10 @@ impl Launcher {
             self.newer.remove(id);
             self.waits.remove(id);
             self.dared.remove(id);
-            self.asked_of(id, None, false);
+            self.changes
+                .entry(id.to_owned())
+                .or_default()
+                .push_back(PendingChange::default());
             self.ask(Ask::Delete(one));
         }
         self.go_home(window);
@@ -1575,6 +1701,11 @@ impl Launcher {
 
     /// Whether the window may close now. With a game open it asks first, and
     /// what's still being done is done first. Asked again, it may.
+    #[cfg(target_os = "ios")]
+    fn may_close(&mut self, _: &mut Context<Self>) -> bool {
+        true
+    }
+    #[cfg(target_os = "linux")]
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.game.is_none() {
             if self.quitting || !self.keeps_open() {
@@ -1636,6 +1767,7 @@ impl Launcher {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        #[cfg(target_os = "linux")]
         if game::fills(event) {
             window.toggle_fullscreen();
             cx.stop_propagation();
@@ -1647,6 +1779,9 @@ impl Launcher {
             "left" => modifiers.alt && !modifiers.control && !modifiers.shift,
             _ => false,
         };
+        #[cfg(target_os = "ios")]
+        let covered = false;
+        #[cfg(target_os = "linux")]
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
         if back && self.open.is_none() && !covered && !self.pages.is_empty() {
             self.back(window);
@@ -1692,6 +1827,7 @@ impl Render for Launcher {
             Some(Next::Back(place)) => self.ring.give_back(&place, window, cx),
             None => {}
         }
+        #[cfg(target_os = "linux")]
         self.follow_origin();
         self.show_waiting(window, cx);
         let style = cx.global::<Style>().clone();
@@ -1713,7 +1849,10 @@ impl Render for Launcher {
             .take_if(|left| !motion::page_progress(left.since).1);
         drop(left);
         let leaving = self.left.clone().filter(|_| motion::animate(cx));
-        let phone = room < 550.;
+        let phone = cfg!(target_os = "ios") || room < 550.;
+        if phone && self.shot_popup == Some(pictures::ViewerPopup::Info) {
+            self.shot_popup = None;
+        }
         self.phone = phone;
         // The ring goes at once, and is back once what it's round is in place.
         let moving = leaving.is_some() || (picture && self.dialog.moving());
@@ -1751,13 +1890,20 @@ impl Render for Launcher {
             }));
         let raised = skaera::widgets::dialog::content_palette(&style);
         // Heard again once a dialog over the game has closed.
+        #[cfg(target_os = "linux")]
         self.tell_focus(window);
+        #[cfg(target_os = "linux")]
         self.hold(window, cx);
+        #[cfg(target_os = "ios")]
+        let (game, covered, unseen) = (None::<AnyElement>, false, false);
+        #[cfg(target_os = "linux")]
         let game = self.game_view(floating, &style, window, cx);
         // Nothing under a game is reached.
+        #[cfg(target_os = "linux")]
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
         // Nor drawn, once none of it is seen: it would be with every picture of
         // the game's.
+        #[cfg(target_os = "linux")]
         let unseen = self.game.as_ref().is_some_and(Game::covers_all);
         let under = div().absolute().inset_0().when(unseen, Div::invisible);
         let shown = self

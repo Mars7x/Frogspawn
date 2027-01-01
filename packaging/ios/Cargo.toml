@@ -5,11 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.2.35", default-features = false }
-serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 
-# The UIKit handoff has two audited foreign calls, isolated in device.rs.
 [lints.rust]
 unsafe_code = "deny"

@@ -72,6 +72,8 @@ flatpak uninstall io.github.Mars7x.Frogspawn
 
 ## Developing
 
+See [Rust Edition](docs/rust-edition.md) for desktop Horizon builds and the iPhone preview. The same launcher runs on iPhone with Rust Edition only.
+
 [docs/design.md](docs/design.md) says how it's put together and why.
 
 ```sh

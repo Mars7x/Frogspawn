@@ -4,11 +4,12 @@ use super::home::{clock, day_of, small_picture};
 use super::worlds::mode_words;
 use super::{Launcher, MODES, Open, Page, Versions};
 use crate::blocks::{self, Block};
-use crate::holds::Change;
+use crate::holds::{Change, Transfer};
 use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use frogspawn_core::version::is_snapshot;
+#[cfg(target_os = "linux")]
 use frogspawn_sound::Sense;
 use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_details};
 use skaera::widgets::dialog::{self, is_sheet};
@@ -63,6 +64,14 @@ impl Launcher {
                     .on_close(shut)
             };
         match open {
+            Open::NewHorizon => form("new-horizon", "Rust Edition", "Create", true)
+                .child(
+                    div().flex().flex_col().gap(px(space::L))
+                        .child(self.name_field(style, cx))
+                        .child(ActionRow::new("Minecraft").value(crate::horizon::VERSION).build(style))
+                        .child(if cfg!(target_os="ios") {"Play local worlds on this iPhone with Horizon."} else {"Horizon requires a Microsoft account that owns Java Edition. The first launch prepares game files. Worlds are separate and Java mods won’t load."}),
+                )
+                .into_any_element(),
             Open::NewInstallation => form(
                 "new-installation-form",
                 "New installation",
@@ -94,12 +103,22 @@ impl Launcher {
                     launcher.close_dialog();
                     launcher.pick_sent(window, cx);
                 });
+                let horizon = self.horizon_available.then(|| {
+                    let new = Self::act(cx, |launcher, window, cx| {
+                        launcher.show_dialog(Open::NewHorizon, window, cx);
+                    });
+                    row("add-horizon", "cube", "Rust Edition")
+                        .subtitle(format!("Horizon · {}", crate::horizon::VERSION))
+                        .on_click(move |_, window, cx| new(window, cx))
+                        .build(style)
+                });
                 let rows = PreferencesGroup::new()
                     .row(
-                        row("add-plain", "cube", "Minecraft")
+                        row("add-plain", "cube", "Java Edition")
                             .on_click(move |_, window, cx| plain(window, cx))
                             .build(style),
                     )
+                    .rows(horizon)
                     .row(
                         row("add-pack", "package", "Mod pack")
                             .on_click(move |_, window, cx| packs(window, cx))
@@ -245,14 +264,23 @@ impl Launcher {
                         .child(self.play_with(false, style, window, cx)),
                 )
                 .into_any_element(),
-            Open::MoveWorld(from, world) => {
+            Open::TransferWorld(action, from, world) => {
+                let (title, verb, detail) = match action {
+                    Transfer::Copy => ("Copy world", "Copy", "The original and its backups stay here."),
+                    Transfer::Move => ("Move world", "Move", "The world and its backups will move together."),
+                };
                 let made = self.world_version(&from, &world);
                 let page = Page::World(from.clone(), world);
                 let name = self.spot(&page).map(|(_, spot)| spot.name().to_owned());
-                let others: Vec<_> = self.ready().filter(|one| one.id != from).cloned().collect();
+                let others: Vec<_> = self.destinations(&from).cloned().collect();
                 let count = others.len();
                 let rows = others.into_iter().enumerate().map(|(at, one)| {
                     let on = self.with.as_ref() == Some(&one.id);
+                    let edition = if one.horizon { "Rust Edition" } else { "Java Edition" };
+                    let mut info = format!("{edition} · {}", one.version);
+                    if self.older(&one.version, &made) {
+                        info.push_str(" · Too old for this world");
+                    }
                     RadioRow::new(
                         format!("to-{}", one.id),
                         one.name.clone(),
@@ -260,10 +288,7 @@ impl Launcher {
                         at + 1,
                         count,
                     )
-                    .subtitle(match self.older(&one.version, &made) {
-                        true => format!("{}, too old for this world", one.version),
-                        false => one.version.clone(),
-                    })
+                    .subtitle(info)
                     .focus_ring(&self.ring)
                     .on_activate(cx.listener(move |launcher, _, _, cx| {
                         launcher.with = Some(one.id.clone());
@@ -272,14 +297,17 @@ impl Launcher {
                     .build(style, cx)
                 });
                 let rows: Vec<_> = rows.collect();
-                form("move-form", "Move world", "Move", self.with.is_some())
+                let enabled = self.destinations(&from).any(|one| Some(&one.id) == self.with.as_ref());
+                let detail = if count == 0 { "No other installation is available right now." } else { detail };
+                form("transfer-world", title, verb, enabled)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(space::S))
-                            .child(label(format!("Move “{}” to", name.unwrap_or_default())))
-                            .child(PreferencesGroup::new().rows(rows).build(style)),
+                            .child(label(format!("{verb} “{}” to", name.unwrap_or_default())))
+                            .child(PreferencesGroup::new().rows(rows).build(style))
+                            .child(label(detail.to_owned())),
                     )
                     .into_any_element()
             }
@@ -310,6 +338,7 @@ impl Launcher {
             }
             Open::Crashed => self.crashed_dialog(phase, style, cx),
             Open::Report => self.report_dialog(phase, style, cx),
+#[cfg(target_os = "linux")]
             Open::Frozen => self.question(
                 "frozen",
                 "Minecraft isn’t answering".to_owned(),
@@ -319,6 +348,7 @@ impl Launcher {
                 cx,
                 |launcher, _, _| launcher.kill_game(),
             ),
+#[cfg(target_os = "linux")]
             Open::Uses(sense) => {
                 let (what, body) = match sense {
                     Sense::Microphone => ("microphone", "One of its mods wants to listen."),
@@ -351,6 +381,7 @@ impl Launcher {
                     .on_close(close)
                     .into_any_element()
             }
+#[cfg(target_os = "linux")]
             Open::Leave => self.question(
                 "leave",
                 "Close the game too?".to_owned(),

@@ -893,7 +893,15 @@ mod tests {
     #[test]
     fn tilted_head_keeps_equal_parallel_edges() {
         for pitch in [-0.45, 0., 0.8] {
-            let view = View::new(Pose { yaw: 0.62, pitch, ..Pose::small() }, 340., 520.);
+            let view = View::new(
+                Pose {
+                    yaw: 0.62,
+                    pitch,
+                    ..Pose::small()
+                },
+                340.,
+                520.,
+            );
             let edge = |y, z| {
                 let [x, y0] = view.place([-4., y, z]);
                 let [u, v] = view.place([4., y, z]);

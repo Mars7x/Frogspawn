@@ -15,7 +15,7 @@ use frogspawn_core::installation::{self, now};
 use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
-use frogspawn_stage::{Buffer, Event, Input, Picture, Stage};
+use frogspawn_stage::{Buffer, Event, Input, Mode, Picture, Stage};
 use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
@@ -54,6 +54,7 @@ pub(super) struct Game {
     /// When it was played the time before.
     last: u64,
     progress: Arc<Progress>,
+    pub(super) preparing: Option<f32>,
     /// What it may use.
     may: May,
     stage: Option<Rc<Stage>>,
@@ -86,6 +87,7 @@ pub(super) struct Game {
     focus: FocusHandle,
     /// Where it's drawn.
     area: Rc<Cell<Bounds<Pixels>>>,
+    mode: Rc<Cell<Mode>>,
     /// Whether the window filled the screen for it.
     filled: bool,
     /// When whoever plays last did something that copies.
@@ -140,6 +142,13 @@ fn pastes(event: &KeyDownEvent) -> bool {
 pub(super) fn fills(event: &KeyDownEvent) -> bool {
     let stroke = &event.keystroke;
     stroke.key == "f11" && !stroke.modifiers.modified() && !event.is_held
+}
+
+fn update_mode(stage: &Stage, previous: &Cell<Mode>, size: (i32, i32), window: &Window) {
+    let mode = Mode::new(size.0, size.1, window.refresh_rate());
+    if previous.replace(mode) != mode {
+        stage.send(Input::Mode(mode));
+    }
 }
 
 impl Game {
@@ -280,7 +289,7 @@ impl Launcher {
                 skin: None,
                 capes: Vec::new(),
             })
-        } else if self.can_add_offline_account() {
+        } else if !one.horizon && self.can_add_offline_account() {
             Profile::Offline {
                 name: me.name,
                 skin: me.skin,
@@ -303,12 +312,17 @@ impl Launcher {
         let scale = window.scale_factor();
         let pixels = |length: Pixels| (f32::from(length) * scale).round().max(1.) as i32;
         let last = one.played.unwrap_or(0);
+        let mode = Mode::new(
+            pixels(room.width),
+            pixels(room.height),
+            window.refresh_rate(),
+        );
         self.ask(Ask::Play {
             installation: one,
             carry: self.settings.carry,
             profile,
             place: place.clone(),
-            size: (pixels(room.width), pixels(room.height)),
+            mode,
             may: may.clone(),
             progress: progress.clone(),
         });
@@ -335,6 +349,7 @@ impl Launcher {
             began: now(),
             last,
             progress,
+            preparing: None,
             may,
             stage: None,
             since: None,
@@ -354,6 +369,7 @@ impl Launcher {
             down: Track::new(BAR_IN, BAR_OUT, 0.),
             focus: cx.focus_handle(),
             area: Rc::default(),
+            mode: Rc::new(Cell::new(mode)),
             then: Then::Nothing,
         };
         window.focus(&game.focus);
@@ -514,10 +530,13 @@ impl Launcher {
                 if self.is_open(&which) =>
             {
                 let old = shown.replace(picture).number;
-                if let Some(stage) = &game.stage
-                    && old > game.drawn.get()
-                {
-                    stage.send(Input::Unseen(old));
+                if let Some(stage) = &game.stage {
+                    // Moving to a different display needn't resize or repaint
+                    // the window. Live frames can be all that runs here.
+                    update_mode(stage, &game.mode, game.mode.get().pixels(), window);
+                    if old > game.drawn.get() {
+                        stage.send(Input::Unseen(old));
+                    }
                 }
                 window.live_on();
                 None
@@ -991,9 +1010,22 @@ impl Launcher {
         style: &Style,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let step = game.step(self.doing(&game.id));
+        let rust = self.one(&game.id).is_some_and(|one| one.horizon);
+        let step = if rust && game.then == Then::Nothing {
+            match (game.since, game.preparing) {
+                (Some(_), _) => "Starting Horizon",
+                (_, Some(_)) => "Preparing Rust Edition",
+                _ => game.step(self.doing(&game.id)),
+            }
+        } else {
+            game.step(self.doing(&game.id))
+        };
         let fraction = match game.since {
             _ if !game.is_starting() => 1.,
+            None if rust => game.preparing.map_or_else(
+                || game.progress.fraction() * 0.3,
+                |fraction| 0.3 + fraction * 0.3,
+            ),
             None => game.progress.fraction() * 0.6,
             Some(since) => {
                 let waited = since.elapsed().as_secs_f32();
@@ -1077,6 +1109,7 @@ impl Launcher {
         let scale = window.scale_factor();
         let area = game.area.clone();
         let newest = game.drawn.clone();
+        let last_mode = game.mode.clone();
         let at = {
             let area = area.clone();
             move |point: Point<Pixels>| {
@@ -1097,16 +1130,18 @@ impl Launcher {
                     // Not the sizes it goes through on its way.
                     if settled {
                         let pixels = |length: Pixels| (f32::from(length) * scale).round() as i32;
-                        stage.send(Input::Size(
-                            pixels(bounds.size.width).max(1),
-                            pixels(bounds.size.height).max(1),
-                        ));
+                        let size = (pixels(bounds.size.width), pixels(bounds.size.height));
+                        update_mode(&stage, &last_mode, size, window);
                     }
                     window.paint_live(move |shapes| {
                         let shown = shown.borrow();
                         let buffer = &shown.buffer;
                         // A game can leave anything in the fourth byte.
-                        shapes.paint_dma_buf(bounds, frame(buffer), true);
+                        shapes.paint_presentable_dma_buf(
+                            bounds,
+                            frame(buffer),
+                            shown.presentation.clone(),
+                        );
                         newest.set(shown.number);
                         stage.send(Input::Drawn(shown.number));
                     });

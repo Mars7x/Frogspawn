@@ -31,6 +31,8 @@ app="$stage/Payload/Frogspawn.app"
 framework="$app/Frameworks/HorizonGame.framework"
 mkdir -p "$framework"
 cp "$here/Info.plist" "$app/"
+mkdir -p "$app/data"
+cp -R "$here/../../data/blocks" "$app/data/"
 if [[ $sdk == iphonesimulator ]]; then
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 fi
@@ -49,12 +51,12 @@ plutil -insert CFBundleShortVersionString -string 0.1.0 "$info"
 plutil -insert MinimumOSVersion -string "$IPHONEOS_DEPLOYMENT_TARGET" "$info"
 xcrun --sdk "$sdk" clang -target "$arch" -isysroot "$SDKROOT" -O2 -fobjc-arc -fblocks \
     -c "$here/main.m" -o "$stage/bridge.o"
-cargo rustc --manifest-path "$here/Cargo.toml" --locked --release --target "$target" \
-    --target-dir "$out" --bin frogspawn-ios -- \
+cargo rustc --manifest-path "$here/../../Cargo.toml" -p frogspawn --locked --release --target "$target" \
+    --target-dir "$out" --bin frogspawn -- \
     -C "link-arg=$stage/bridge.o" -C "link-arg=-F$app/Frameworks" \
     -C link-arg=-framework -C link-arg=HorizonGame \
     -C link-arg=-Wl,-rpath,@executable_path/Frameworks -C link-arg=-Wl,-stack_size,0x4000000
-cp "$out/$target/release/frogspawn-ios" "$app/Frogspawn"
+cp "$out/$target/release/frogspawn" "$app/Frogspawn"
 cp "$src/LICENSE" "$src/THIRD_PARTY_NOTICES.md" "$app/"
 cp "$src/ios/THIRD_PARTY_NOTICES.md" "$app/iOS-NOTICES.md"
 codesign --force --sign - "$framework"

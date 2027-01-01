@@ -81,11 +81,6 @@ pub fn run(
     file.write_all(&game.hidden.words)?;
     drop(file);
 
-    let path = |option: &str, path: &Path| {
-        let mut words = std::ffi::OsString::from(option);
-        words.push(path);
-        words
-    };
     let mut boxed = Command::new("flatpak-spawn");
     boxed
         .args(["--sandbox", "--watch-bus"])
@@ -108,27 +103,123 @@ pub fn run(
     }
     boxed.arg(BOX).arg(&game.program);
     boxed.args(&game.args).arg(path(game.hidden.mark, &args));
+    let _owners = frogspawn_core::worlds::owner::prepare(store, one, place, &player.id)?;
+    let ended = supervise(store, one, boxed, display, log, progress);
+    let _ = std::fs::remove_file(&args);
+    Ok(ended? || progress.check().is_err())
+}
+
+fn path(option: &str, path: &Path) -> std::ffi::OsString {
+    let mut words = std::ffi::OsString::from(option);
+    words.push(path);
+    words
+}
+
+/// Horizon uses the same private display and child supervisor as Java.
+/// Its prepared resources are read-only and its own game folder is writable.
+pub fn horizon(
+    store: &Store,
+    one: &Installation,
+    display: OwnedFd,
+    args: Vec<std::ffi::OsString>,
+    player: &Player,
+    progress: &Progress,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let folder = one.game_folder(store);
+    std::fs::create_dir_all(&folder)?;
+    // The display already occupies stdin. Use Horizon's single-use file
+    // protocol outside the writable game directory. The temporary directory
+    // also cleans up if the client exits before reading its session.
+    let session = tempfile::tempdir_in(one.folder(store))?;
+    let credentials = session.path().join("session.json");
+    write_session(&credentials, player)?;
+    // Only the playback path is used. Keep the desktop audio server outside
+    // the game's sandbox, just as for Java.
+    let line = Line::open(
+        session.path(),
+        SOUND,
+        &one.name,
+        May::default(),
+        |_| {},
+        camera,
+    );
+    if let Err(error) = &line {
+        log::warn!("Rust Edition audio is unavailable: {error}");
+    }
+    let log = one.folder(store).join("log.txt");
+    let _ = std::fs::remove_file(&log);
+    let log = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(log)?;
+    let mut boxed = Command::new("flatpak-spawn");
+    boxed
+        .args(["--sandbox", "--watch-bus"])
+        .args(left_out())
+        .arg("--sandbox-flag=share-gpu")
+        .arg(path("--sandbox-expose-path=", &folder))
+        .arg(path("--sandbox-expose-path=", session.path()))
+        .arg(path(
+            "--sandbox-expose-path-ro=",
+            &crate::horizon::resources(store),
+        ))
+        .arg(path("--directory=", &folder))
+        .arg("--env=XDG_SESSION_TYPE=wayland")
+        .arg(path("--env=FROGSPAWN_SOUND=", &session.path().join(SOUND)))
+        .arg(format!("--env=ALSA_CONFIG_PATH={SOUND_DEVICES}"))
+        .arg(BOX)
+        .arg(crate::horizon::CLIENT)
+        .args(args)
+        .arg("--session-file")
+        .arg(&credentials);
+    Ok(supervise(store, one, boxed, display, log, progress)? || progress.check().is_err())
+}
+
+fn write_session(path: &Path, player: &Player) -> std::io::Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    serde_json::to_writer(
+        file,
+        &serde_json::json!({
+            "name": player.name,
+            "uuid": player.id,
+            "access_token": player.token,
+            "user_type": "msa"
+        }),
+    )?;
+    Ok(())
+}
+
+fn supervise(
+    store: &Store,
+    one: &Installation,
+    mut boxed: Command,
+    display: OwnedFd,
+    log: std::fs::File,
+    progress: &Progress,
+) -> std::io::Result<bool> {
     // The portal forwards standard descriptors into the nested sandbox.
     // Keep our end out of every subprocess (UnixStream::pair is CLOEXEC).
-    // The box redirects Java's stdout to the same log as stderr.
+    // The box redirects the game's stdout to the same log as stderr.
     let (control, remote) = UnixStream::pair()?;
     boxed
         // It goes to the game, and to nothing else that starts meanwhile.
         .stdin(display)
         .stdout(OwnedFd::from(remote))
         .stderr(log);
-    let _owners = frogspawn_core::worlds::owner::prepare(store, one, place, &player.id)?;
     let mut captures = crate::screenshots::watch(store, one);
     let child = boxed.spawn()?;
     // Only the game has the connection from here on.
     drop(boxed);
-    let ended = watch(child, progress, Some(control), || {
+    watch(child, progress, Some(control), || {
         if let Some(watch) = &mut captures {
             watch();
         }
-    });
-    let _ = std::fs::remove_file(&args);
-    Ok(ended? || progress.check().is_err())
+    })
 }
 
 /// Has a sandbox start without what a game may not see. What the desktop has
@@ -206,5 +297,33 @@ fn watch(
             }
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod horizon_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_session_is_private_and_never_replaces_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.json");
+        let player = Player {
+            name: "Alex".into(),
+            id: "0123456789abcdef0123456789abcdef".into(),
+            token: "test-only".into(),
+        };
+        write_session(&file, &player).unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(write_session(&file, &player).is_err());
+        let data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(data["uuid"], player.id);
+        assert_eq!(data["name"], player.name);
+        assert_eq!(data["access_token"], "test-only");
+        assert_eq!(data["user_type"], "msa");
+        drop(dir);
+        assert!(!file.exists());
     }
 }

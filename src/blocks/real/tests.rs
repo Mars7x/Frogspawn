@@ -14,6 +14,7 @@ fn jar(folder: &Path) -> PathBuf {
     let words = r#"{"block.minecraft.red_wool":"Gray Wool","block.minecraft.tnt":"TNT",
         "block.minecraft.odd_door":"Odd Door","block.minecraft.gone":"Gone",
         "block.minecraft.round":"Round","block.minecraft.waxed_tnt":"Waxed TNT",
+        "block.minecraft.copper_torch":"Copper Torch","item.minecraft.copper_ingot":"Copper Ingot",
         "block.minecraft.odd_door.locked":"Locked","item.minecraft.stick":"Stick"}"#;
     let files: Vec<(&str, Vec<u8>)> = vec![
         ("lang/en_us.json", words.into()),
@@ -35,6 +36,9 @@ fn jar(folder: &Path) -> PathBuf {
         ("items/waxed_tnt.json", shown("block/cube").into()),
         ("items/tnt.json", shown("block/cube").into()),
         ("items/odd_door.json", shown("item/door").into()),
+        ("items/copper_torch.json", shown("item/door").into()),
+        ("items/copper_ingot.json", shown("item/door").into()),
+        ("items/stick.json", shown("item/door").into()),
         ("items/round.json", shown("block/round").into()),
     ];
     let path = folder.join("a.jar");
@@ -58,7 +62,15 @@ fn blocks_are_read_and_drawn() {
     // there are drawings of come first, and keep their names here.
     assert_eq!(names.pop(), Some(("odd_door", "Odd door")));
     names.sort_unstable();
-    assert_eq!(names, [("red-wool", "Grey wool"), ("tnt", "TNT")]);
+    assert_eq!(
+        names,
+        [
+            ("copper_ingot", "Copper ingot"),
+            ("copper_torch", "Copper torch"),
+            ("red-wool", "Grey wool"),
+            ("tnt", "TNT"),
+        ]
+    );
 
     let draw = |id: &str| {
         let bytes = real.draw(id, 100).unwrap();

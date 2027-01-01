@@ -79,13 +79,19 @@ pub struct Holds {
 /// By the installation's id.
 pub type AllHolds = HashMap<String, Holds>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Copy,
+    Move,
+}
+
 pub enum Change {
     NewWorld(String, Mode),
     AddWorld(PathBuf),
     DeleteWorld(String),
     BackUp(String),
     GoBack(String, Backup),
-    Move(String, Installation),
+    Transfer(Transfer, String, Installation),
     SaveAs(String, PathBuf),
     /// Another just like it, with this name and block.
     Copy(String, &'static str),
@@ -112,7 +118,8 @@ impl Change {
         match self {
             Change::Copy(..) => Some("Copying"),
             Change::SaveAs(..) | Change::Send(..) => Some("Saving"),
-            Change::Move(..) => Some("Moving"),
+            Change::Transfer(Transfer::Move, ..) => Some("Moving"),
+            Change::Transfer(Transfer::Copy, ..) => Some("Copying"),
             Change::BackUp(..) | Change::Played(_) => Some("Backing up"),
             Change::GoBack(..) => Some("Going back"),
             Change::AddWorld(..) | Change::AddFile(..) => Some("Adding"),
@@ -149,6 +156,12 @@ pub enum Done {
     /// What was chosen for this installation, and shown already.
     Chosen(String),
     Say(String),
+    Moved {
+        original: String,
+        installation: String,
+        folder: String,
+        words: String,
+    },
     /// A file of a mod, a resource pack or a shader is in.
     Added(String),
     /// Another installation is there.
@@ -179,7 +192,7 @@ pub fn alone<T>(ids: &[&str], work: impl FnOnce() -> T) -> T {
 
 pub fn change(store: &Store, one: &Installation, change: Change, keep: usize) -> Result<Done> {
     let other = match &change {
-        Change::Move(_, other)
+        Change::Transfer(_, _, other)
         | Change::Undo(
             Undo::Installation(other, _)
             | Undo::World(other, ..)
@@ -212,10 +225,21 @@ fn changed(store: &Store, one: &Installation, change: Change, keep: usize) -> Re
         Change::GoBack(world, backup) => {
             worlds::go_back(store, one, &world, &backup, keep)?;
         }
-        Change::Move(world, other) => {
+        Change::Transfer(Transfer::Copy, world, other) => {
             let name = name_of(store, one, &world);
-            worlds::move_to(store, one, &world, &other, keep)?;
-            return Ok(Done::Say(format!("“{name}” moved to “{}”", other.name)));
+            worlds::copy_to(store, one, &world, &other)?;
+            return Ok(Done::Say(format!("“{name}” copied to “{}”", other.name)));
+        }
+        Change::Transfer(Transfer::Move, world, other) => {
+            let name = name_of(store, one, &world);
+            let folder = worlds::move_to(store, one, &world, &other, keep)?;
+            let words = format!("“{name}” moved to “{}”", other.name);
+            return Ok(Done::Moved {
+                original: world,
+                installation: other.id,
+                folder,
+                words,
+            });
         }
         Change::SaveAs(world, file) => {
             worlds::save_as(store, one, &world, &file)?;
@@ -353,7 +377,7 @@ fn look_for(store: &Store, one: &Installation, player: Option<&str>) -> Holds {
     });
     Holds {
         player: player.map(str::to_owned),
-        opens: opens_worlds(store, &one.version),
+        opens: one.horizon || opens_worlds(store, &one.version),
         worlds,
         servers: servers.collect(),
         mods: mods::list(store, one),
@@ -508,6 +532,25 @@ mod tests {
             }
         });
         assert_eq!(most.into_inner(), 1);
+    }
+
+    #[test]
+    fn rust_edition_can_open_a_world_before_the_first_download() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let mut one =
+            installation::create(&store, "Rust", "hill", crate::horizon::VERSION).unwrap();
+        one.horizon = true;
+        change(
+            &store,
+            &one,
+            Change::NewWorld("Lake".into(), Mode::Survival),
+            5,
+        )
+        .unwrap();
+        let held = look(&store, &one);
+        assert!(held.opens);
+        assert_eq!(held.worlds.len(), 1);
     }
 
     #[test]

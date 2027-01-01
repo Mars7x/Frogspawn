@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "packaging/ios", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
+members = ["packaging/ios", ".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
 default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
 resolver = "3"
 
@@ -39,28 +39,33 @@ build = "build.rs"
 [lints]
 workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "ios")'.dependencies]
+frogspawn-ios = { path = "packaging/ios" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 frogspawn-box = { path = "crates/frogspawn-box" }
-frogspawn-core = { path = "crates/frogspawn-core" }
 frogspawn-stage = { path = "crates/frogspawn-stage" }
 frogspawn-sound = { path = "crates/frogspawn-sound" }
+[dependencies]
+frogspawn-core = { path = "crates/frogspawn-core" }
 # Skaera, the UI toolkit. After changing its release, here and below, run
 # `cargo run -p frogspawn-tasks sources`. Without JPEG XL, which nothing here is in.
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.2.35", default-features = false }
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.2.36", default-features = false }
 async-channel.workspace = true
+fastrand = "2"
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Small copies of screenshots, for the page of them.
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
 log.workspace = true
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "process"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 # Making a jar to read blocks from.
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.2.35", default-features = false, features = ["test-support"] }
-tempfile.workspace = true
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.2.36", default-features = false, features = ["test-support"] }
 
 # Optimised across crates, the lighter way: as one program ("fat") it needs
 # more than 4 GB of memory to build.

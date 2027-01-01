@@ -25,6 +25,9 @@ pub struct Installation {
     /// The block it's shown as.
     pub block: String,
     pub version: String,
+    /// Rust Edition uses Horizon in its own game directory. Older installations use Java.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub horizon: bool,
     /// What runs its mods.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader: Option<Loader>,
@@ -139,6 +142,7 @@ pub fn make(store: &Store, name: &str, block: &str, version: &str) -> Result<Ins
         name: name.to_owned(),
         block: block.to_owned(),
         version: version.to_owned(),
+        horizon: false,
         loader: None,
         pack: None,
         shared: None,
@@ -224,7 +228,7 @@ pub fn copy(store: &Store, one: &Installation, name: &str, block: &str) -> Resul
 
 /// Links are left out, as the game could have made them to anywhere, and so
 /// is the lock it holds on a world.
-fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_folder(from: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(to)?;
     if !std::fs::symlink_metadata(from).is_ok_and(|found| found.is_dir()) {
         return Ok(());

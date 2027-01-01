@@ -558,19 +558,18 @@ pub fn add_file(store: &Store, one: &Installation, file: &Path) -> Result<String
     Ok(free)
 }
 
-/// Moves a world and its backups to another installation, backing it up
-/// first. Its folder's name there.
-pub fn move_to(
+/// Reserve a distinct name even when only the backups of a world remain.
+fn destination(
     store: &Store,
     one: &Installation,
     world: &str,
     other: &Installation,
-    keep: usize,
-) -> Result<String> {
-    let from = home(store, one, world)?;
+) -> Result<(PathBuf, String)> {
+    if one.id == other.id {
+        return Err(Error::Damaged("Choose another installation".into()));
+    }
     // It may have been deleted since it was chosen.
     crate::installation::read(store, &other.id)?;
-    back_up(store, one, world, "Before moving", keep)?;
     let to = saves(store, other);
     std::fs::create_dir_all(&to)?;
     if !folder(&to) {
@@ -587,6 +586,37 @@ pub fn move_to(
         })
         .find(|name| !taken(name))
         .unwrap_or_else(|| world.to_owned());
+    Ok((to, free))
+}
+
+/// Publish only a complete copy. The original and its backup history stay put.
+pub fn copy_to(
+    store: &Store,
+    one: &Installation,
+    world: &str,
+    other: &Installation,
+) -> Result<String> {
+    let from = home(store, one, world)?;
+    let (to, free) = destination(store, one, world, other)?;
+    let staging = tempfile::tempdir_in(&to)?;
+    crate::installation::copy_folder(&from, staging.path())?;
+    description(staging.path())?;
+    std::fs::rename(staging.path(), to.join(&free))?;
+    Ok(free)
+}
+
+/// Moves a world and its backups to another installation, backing it up
+/// first. Its folder's name there.
+pub fn move_to(
+    store: &Store,
+    one: &Installation,
+    world: &str,
+    other: &Installation,
+    keep: usize,
+) -> Result<String> {
+    let from = home(store, one, world)?;
+    let (to, free) = destination(store, one, world, other)?;
+    back_up(store, one, world, "Before moving", keep)?;
     let (old, backups) = (kept(store, one, world)?, kept(store, other, &free)?);
     std::fs::rename(&from, to.join(&free))?;
     if let Err(error) = move_if_there(&old, &backups) {
@@ -766,7 +796,13 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
         }
     }
     // All of it's on the disk before it takes the place of anything.
-    Ok(rustix::fs::syncfs(File::open(to)?).map_err(std::io::Error::from)?)
+    #[cfg(target_os = "linux")]
+    {
+        rustix::fs::syncfs(File::open(to)?).map_err(std::io::Error::from)?;
+    }
+    #[cfg(target_os = "ios")]
+    File::open(to)?.sync_all()?;
+    Ok(())
 }
 
 // ---- servers
@@ -1104,6 +1140,32 @@ mod tests {
         go_back(&store, &one, "Lake", &all[2], 3).unwrap();
         assert_eq!(backups(&store, &one, "Lake").len(), 3);
         assert_eq!(chunk(&store, &one, "Lake"), "first");
+    }
+
+    #[test]
+    fn copies_are_independent_and_leave_backups_and_locks_behind() {
+        let (_folder, store, one) = some();
+        let mut two = install(&store, "Rust", "lake", "26.4.1").unwrap();
+        two.horizon = true;
+        crate::installation::save(&store, &two).unwrap();
+        let source = world(&store, &one, "Lake", 100);
+        world(&store, &two, "Lake", 50);
+        back_up(&store, &one, "Lake", "Original", 5).unwrap();
+        std::fs::write(source.join("session.lock"), "lock").unwrap();
+        assert!(copy_to(&store, &one, "Lake", &one).is_err());
+        let name = copy_to(&store, &one, "Lake", &two).unwrap();
+        assert_eq!(name, "Lake (2)");
+        let copied = home(&store, &two, &name).unwrap();
+        assert!(!copied.join("session.lock").exists());
+        assert_eq!(backups(&store, &one, "Lake").len(), 1);
+        assert!(backups(&store, &two, &name).is_empty());
+        assert_eq!(chunk(&store, &two, &name), "first");
+        std::fs::write(copied.join("region/r.0.0.mca"), "second").unwrap();
+        assert_eq!(chunk(&store, &one, "Lake"), "first");
+        assert_eq!(chunk(&store, &two, "Lake"), "first");
+        std::fs::remove_file(source.join("level.dat")).unwrap();
+        assert!(copy_to(&store, &one, "Lake", &two).is_err());
+        assert_eq!(std::fs::read_dir(saves(&store, &two)).unwrap().count(), 2);
     }
 
     #[test]

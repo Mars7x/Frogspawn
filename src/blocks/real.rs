@@ -77,7 +77,7 @@ type One = (String, String, String, u32, Option<usize>);
 /// Another number has every list made and every block drawn anew: for when
 /// that changes. So does another list of our own.
 fn form() -> u64 {
-    const FORM: u64 = 2;
+    const FORM: u64 = 3;
     let mut hasher = DefaultHasher::new();
     (FORM, LIST).hash(&mut hasher);
     hasher.finish()
@@ -158,7 +158,11 @@ fn list(jar: &Path) -> Result<Listed> {
         .into_iter()
         .flatten()
         .filter_map(|(key, name)| {
-            let id = key.strip_prefix("block.minecraft.")?;
+            // Rust Edition also uses copper items that have no placed block.
+            let id = key.strip_prefix("block.minecraft.").or_else(|| {
+                key.strip_prefix("item.minecraft.")
+                    .filter(|id| super::is_copper(id))
+            })?;
             let twin = TWINS.iter().any(|twin| id.starts_with(twin));
             let block = !id.contains('.') && !twin && !UNSEEN.contains(&id);
             block.then_some((plain(name.as_str()?), id))

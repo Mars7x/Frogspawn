@@ -169,6 +169,14 @@ impl Launcher {
     pub(super) fn busy(&self, id: &str) -> bool {
         let mut jobs = self.jobs.iter();
         self.copying.contains_key(id)
+            || self.changes.iter().any(|(source, changes)| {
+                changes.iter().any(|change| {
+                    change
+                        .destination
+                        .as_ref()
+                        .is_some_and(|to| source == id || to == id)
+                })
+            })
             || jobs.any(|job| job.of.as_deref() == Some(id) && job.failed.is_none())
     }
 

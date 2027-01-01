@@ -157,10 +157,54 @@ impl Tried<'_> {
     fn make(&mut self) -> String {
         self.hear(News::Versions(Ok(vec!["26.4.1".into(), "1.20.1".into()])));
         self.press("ctrl-n");
-        self.choose("Minecraft");
+        self.choose("Java Edition");
         self.press("enter");
         self.has(|launcher| launcher.all[0].id.clone())
     }
+}
+
+#[skaera::test]
+fn horizon_is_optional_and_never_queues_java_preparation(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.press("ctrl-n");
+    assert!(!tried.offers("Rust Edition"));
+    tried.press("escape");
+    tried.launcher.update_in(tried.window, |launcher, _, _| {
+        launcher.horizon_available = true;
+    });
+    tried.press("ctrl-n");
+    tried.choose("Rust Edition");
+    tried.press("enter");
+    assert!(tried.has(|launcher| launcher.all.len() == 1 && launcher.all[0].horizon));
+    assert!(tried.has(|launcher| launcher.all[0].block.contains("copper")));
+    assert!(tried.has(|launcher| launcher.getting.is_empty()));
+    while let Ok(ask) = tried.asked.try_recv() {
+        assert!(!matches!(ask, Ask::GetReady(..)));
+    }
+    tried.choose("Launch");
+    assert!(
+        std::iter::from_fn(|| tried.asked.try_recv().ok())
+            .any(|ask| matches!(ask, Ask::Play { installation, .. } if installation.horizon))
+    );
+}
+
+#[skaera::test]
+fn rust_edition_offers_an_existing_microsoft_account_for_a_local_player(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.launcher.update_in(tried.window, |launcher, _, _| {
+        launcher.horizon_available = true;
+        launcher.settings.accounts[0].name = "Alex".into();
+        launcher.settings.accounts.push(Account::default());
+        launcher.settings.me = 1;
+    });
+    tried.press("ctrl-n");
+    tried.choose("Rust Edition");
+    tried.press("enter");
+    tried.choose("Launch");
+    assert!(tried.has(|launcher| launcher.game.is_none()));
+    tried.choose("Play as Alex");
+    assert!(std::iter::from_fn(|| tried.asked.try_recv().ok())
+        .any(|ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Microsoft(_), .. } if installation.horizon)));
 }
 
 #[skaera::test]
@@ -200,7 +244,7 @@ fn a_long_list_of_versions_is_drawn_in_part(cx: &mut TestAppContext) {
     let all = (0..900).map(|at| format!("1.{at}"));
     tried.hear(News::Versions(Ok(all.collect())));
     tried.press("ctrl-n");
-    tried.choose("Minecraft");
+    tried.choose("Java Edition");
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("version-1.0").is_some());
     assert!(tried.window.debug_bounds("version-1.899").is_none());
@@ -221,7 +265,7 @@ fn a_name_is_needed(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     tried.hear(News::Versions(Ok(vec!["26.4.1".into()])));
     tried.press("ctrl-n");
-    tried.choose("Minecraft");
+    tried.choose("Java Edition");
     tried.press("backspace enter");
     assert_eq!(
         tried.has(|launcher| launcher.refused),
@@ -1225,7 +1269,11 @@ fn game_picture() -> Event {
         offset: 0,
         modifier: 0,
     };
-    Event::Picture(Picture { number: 1, buffer })
+    Event::Picture(Picture {
+        number: 1,
+        buffer,
+        presentation: std::sync::Weak::<()>::new(),
+    })
 }
 
 /// The page under a game isn't drawn again with every picture of the game's,
@@ -2150,6 +2198,50 @@ fn a_game_that_never_closes_can_be_stopped(cx: &mut TestAppContext) {
 
 /// Files aren't put back in an installation while it's played.
 #[skaera::test]
+fn a_world_can_be_copied_or_moved_from_its_page(cx: &mut TestAppContext) {
+    let (mut tried, id) = filled(cx);
+    let world = tried.has(|l| l.holds_of(&id).worlds[0].world.folder.clone());
+    let page = Page::World(id.clone(), world.clone());
+    tried
+        .launcher
+        .update_in(tried.window, |launcher, window, cx| {
+            launcher.go(page.clone(), window, cx);
+        });
+    tried.window.run_until_parked();
+    tried.choose("Move to another installation");
+    tried.press("escape");
+    assert!(tried.has(|l| l.free(&id)));
+    for (verb, action) in [("Copy", Transfer::Copy), ("Move", Transfer::Move)] {
+        tried.choose(&format!("{verb} to another installation"));
+        tried.choose(verb);
+        let (from, change, keep) = std::iter::from_fn(|| tried.asked.try_recv().ok())
+            .find_map(|ask| match ask {
+                Ask::Change(from, change, keep) => Some((from, change, keep)),
+                _ => None,
+            })
+            .unwrap();
+        let Change::Transfer(kind, folder, to) = &change else {
+            panic!("expected transfer")
+        };
+        assert_eq!(*kind, action);
+        assert_eq!(folder, &world);
+        let target = to.id.clone();
+        assert_ne!(id, target);
+        assert!(tried.has(|l| l.busy(&id) && l.busy(&target)));
+        let done = crate::holds::change(&tried.store, &from, change, keep).unwrap();
+        tried.hear(News::Changed(id.clone(), Ok(done)));
+        assert!(tried.has(|l| l.free(&id) && l.free(&target)));
+        if action == Transfer::Copy {
+            assert!(tried.has(|l| l.pages.last() == Some(&page)));
+        } else {
+            assert!(
+                tried.has(|l| matches!(l.pages.last(), Some(Page::World(of, _)) if of == &target))
+            );
+        }
+    }
+}
+
+#[skaera::test]
 fn a_world_stays_as_it_is_while_its_played(cx: &mut TestAppContext) {
     let (mut tried, id) = filled(cx);
     let launcher = tried.launcher.clone();
@@ -2555,10 +2647,25 @@ fn gallery_single_matches_capture_and_aligns_actions(cx: &mut TestAppContext) {
     assert!(tried.window.debug_bounds("trash-shot").is_some());
     assert!((image.center().y - px(370.)).abs() < px(1.));
     assert!(tried.window.debug_bounds("media-filmstrip").is_none());
-    assert_eq!(
-        tried.window.debug_bounds("shot-title").unwrap().center().x,
-        image.center().x
-    );
+    assert!(tried.window.debug_bounds("shot-title").is_none());
+    let info = tried.window.debug_bounds("info-shot").unwrap();
+    tried
+        .window
+        .simulate_click(info.center(), Default::default());
+    tried.window.run_until_parked();
+    assert!(tried.window.debug_bounds("shot-title").is_some());
+    assert_eq!(tried.window.debug_bounds("shot-image"), Some(image));
+    tried.press("escape");
+    assert!(tried.window.debug_bounds("shot-title").is_none());
+    assert_eq!(tried.window.debug_bounds("shot-image"), Some(image));
+}
+
+#[skaera::test]
+fn phone_keeps_inline_capture_details(cx: &mut TestAppContext) {
+    let (mut tried, _) = gallery(cx, 390., 2);
+    tried.press("enter");
+    assert!(tried.window.debug_bounds("shot-title").is_some());
+    assert!(tried.window.debug_bounds("info-shot").is_none());
 }
 
 #[skaera::test]
@@ -2584,9 +2691,15 @@ fn gallery_filter_keeps_viewer_indices_relative_to_the_installation(cx: &mut Tes
     tried.hear(News::Screenshots(shots.clone()));
     assert_eq!(tried.has(|app| app.shot_order.clone()), vec![1, 3]);
     tried.press("enter");
-    assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[1].path.clone())));
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
     tried.press("right");
-    assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[3].path.clone())));
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[3].path.clone()))
+    );
 }
 
 #[skaera::test]
@@ -2599,7 +2712,10 @@ fn viewer_tracks_the_same_path_after_a_gallery_refresh(cx: &mut TestAppContext) 
     tried.hear(News::Screenshots(shots.clone()));
     assert_eq!(tried.has(|app| app.viewer_at), 0);
     tried.press("right");
-    assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[1].path.clone())));
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
 }
 
 #[skaera::test]
@@ -2684,7 +2800,11 @@ fn phone_strip_drag_stays_in_the_viewer(cx: &mut TestAppContext) {
 fn film_flick_keeps_moving_and_commits_once_at_rest(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 390., 30);
     tried.press("enter");
-    let from = tried.window.debug_bounds("media-filmstrip").unwrap().center();
+    let from = tried
+        .window
+        .debug_bounds("media-filmstrip")
+        .unwrap()
+        .center();
     cx_animates(&mut tried);
     motion::freeze_clock(Some(motion::now()));
     let w = &mut tried.window;
@@ -2710,11 +2830,19 @@ fn film_flick_keeps_moving_and_commits_once_at_rest(cx: &mut TestAppContext) {
         if !tried.has(|app| app.film.busy()) {
             break;
         }
-        assert_eq!(tried.has(|app| app.open.clone()), Some(Open::Screenshot(shots[0].path.clone())));
+        assert_eq!(
+            tried.has(|app| app.open.clone()),
+            Some(Open::Screenshot(shots[0].path.clone()))
+        );
     }
     assert!(!tried.has(|app| app.film.busy()));
     let final_path = tried.has(|app| app.open.clone());
-    assert!(shots.iter().skip(initial + 1).any(|shot| final_path == Some(Open::Screenshot(shot.path.clone()))));
+    assert!(
+        shots
+            .iter()
+            .skip(initial + 1)
+            .any(|shot| final_path == Some(Open::Screenshot(shot.path.clone())))
+    );
     motion::freeze_clock(None);
 }
 
@@ -2723,7 +2851,8 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 1050., 3);
     tried.press("enter");
     let rail = tried.window.debug_bounds("media-filmstrip").unwrap();
-    let pick = rail.center() + skaera::point(px(56.), px(0.));
+    assert!(rail.size.width < px(300.));
+    let pick = rail.center();
     tried.window.simulate_click(pick, Default::default());
     tried.window.run_until_parked();
     assert_eq!(
@@ -2739,11 +2868,18 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
     tried.window.executor().advance_clock(pause);
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_some());
-    tried.window.executor().advance_clock(skaera::widgets::picture::MEDIA_TAP_DELAY - pause);
+    tried
+        .window
+        .executor()
+        .advance_clock(skaera::widgets::picture::MEDIA_TAP_DELAY - pause);
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_none());
     assert_eq!(tried.window.debug_bounds("shot-image"), Some(before));
-    tried.window.simulate_mouse_move(before.center() + point(px(16.), px(0.)), None, Modifiers::default());
+    tried.window.simulate_mouse_move(
+        before.center() + point(px(16.), px(0.)),
+        None,
+        Modifiers::default(),
+    );
     tried.window.run_until_parked();
     assert!(tried.window.debug_bounds("media-filmstrip").is_some());
     assert_eq!(tried.window.debug_bounds("shot-image"), Some(before));
