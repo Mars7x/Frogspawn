@@ -694,14 +694,7 @@ impl Launcher {
                     app.cancel_delete();
                 }
             }));
-        Some(
-            if self.phone {
-                popup.expanding_context()
-            } else {
-                popup
-            }
-            .into_any_element(),
-        )
+        Some(popup.into_any_element())
     }
 
     pub(super) fn shot_keys(

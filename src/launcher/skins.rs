@@ -1186,7 +1186,6 @@ impl Launcher {
             PopoverMenu::new("look-menu", Menu::new().item(remove))
                 .anchor(Bounds::new(position - half, skaera::size(px(44.), px(44.))))
                 .align(skaera::widgets::menu::Align::Start)
-                .expanding_context()
                 .label(label)
                 .keyboard(keyboard)
                 .glass(true)
