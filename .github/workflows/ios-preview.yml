@@ -53,9 +53,10 @@ jobs:
           lipo "$app/Frameworks/HorizonGame.framework/HorizonGame" -verify_arch arm64
           otool -L "$app/Frogspawn" | grep -F '@rpath/HorizonGame.framework/HorizonGame'
           nm -gU "$app/Frameworks/HorizonGame.framework/HorizonGame" > "$RUNNER_TEMP/game-symbols"
-          for symbol in launch_observer profile resume run; do
+          for symbol in launch_observer profile resume cancel_launch run; do
             grep -F " _horizon_ios_$symbol" "$RUNNER_TEMP/game-symbols"
           done
+          python3 -c 'import plistlib, sys; assert plistlib.load(open(sys.argv[1], "rb"))["CADisableMinimumFrameDurationOnPhone"] is True' "$app/Info.plist"
           plutil -extract UISupportedInterfaceOrientations json -o - "$app/Info.plist" | grep -F '"UIInterfaceOrientationPortrait"'
           shasum -a 256 "$ipa"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

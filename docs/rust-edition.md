@@ -43,7 +43,11 @@ Screenshots, Skins and Settings. New installations use Rust Edition 26.4.1.
 The first start moves the original preview’s `Rust Edition/game` folder
 into the first installation if present. Each installation has separate saves.
 Change the render distance in Settings.
-The launcher supports portrait and landscape. Starting a game requests landscape.
+The launcher supports portrait and landscape. The selected card expands
+using the desktop loading animation before the game requests landscape.
+Cancel reverses the animation during preparation. If the game already owns
+the world, Frogspawn waits for Save and Quit before returning. Reduced
+motion skips the expansion and its reverse.
 The embedded client reports startup progress to the launcher until it presents
 the first usable game frame, interactive menu or error. The iOS build applies
 `packaging/ios/launch.patch` to a private copy of the pinned Horizon source.

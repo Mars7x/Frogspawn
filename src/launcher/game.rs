@@ -2,11 +2,7 @@
 //! as it starts, and its own picture takes over from there. At the top edge a
 //! bar comes down to close it, which goes back to the launcher.
 
-use super::grow::Origin;
-use super::stands::{in_middle, lit};
-use super::worlds::full_picture;
-use super::{HERO_RADIUS, Launcher, Open, Page, Tab};
-use crate::blocks::{self, Block, block};
+use super::{Launcher, Open, Tab, grow::Origin, loading};
 use crate::holds::Change;
 use crate::links::{self, Leads};
 use crate::work::{Ask, News, Profile};
@@ -16,16 +12,15 @@ use frogspawn_core::launch::Place;
 use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Buffer, Event, Input, Mode, Picture, Stage};
-use skaera::widgets::collections::picture_shade;
 use skaera::widgets::motion::{self, Track, ease_in_out};
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::progress::FINISH;
 use skaera::widgets::style::size;
 use skaera::widgets::{Button, ButtonSize, Style, Toast};
 use skaera::{
-    AnyElement, Bounds, ClipboardItem, Context, CursorStyle, Div, DmaBufFrame, FocusHandle, Hsla,
+    AnyElement, Bounds, ClipboardItem, Context, CursorStyle, Div, DmaBufFrame, FocusHandle,
     KeyDownEvent, KeyUpEvent, ModifierMasks, ModifiersChangedEvent, MouseButton, Pixels, Point,
-    PointerLockEvent, ScrollDelta, Window, black, canvas, div, prelude::*, px, rgb,
+    PointerLockEvent, ScrollDelta, Window, black, canvas, div, prelude::*, px,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -36,8 +31,6 @@ use std::time::{Duration, Instant};
 /// How near the top edge brings the bar, and how far away keeps it.
 const NEAR: f32 = 46.;
 const AWAY: f32 = 70.;
-/// How long the block takes to fill the window.
-const GROW: f32 = 0.45;
 /// How long the bar takes to come down, and to go back up.
 const BAR_IN: f32 = 0.24;
 const BAR_OUT: f32 = 0.18;
@@ -223,25 +216,6 @@ impl Game {
     }
 }
 
-/// Behind an installation's block while its game opens.
-const GROUND: u32 = 0x0f0f0f;
-
-/// A block so much of the way from its place on a card to the middle of the
-/// window.
-fn block_on_way(
-    block: &'static Block,
-    (size, style): (u32, &Style),
-    (from, to): (Bounds<Pixels>, Bounds<Pixels>),
-    part: f32,
-) -> Div {
-    let between = |from: Pixels, to: Pixels| from + (to - from) * part;
-    let there = lit(block, size, style)
-        .left(between(from.left(), to.left()))
-        .top(between(from.top(), to.top()))
-        .size(between(from.size.width, to.size.width));
-    div().absolute().inset_0().overflow_hidden().child(there)
-}
-
 impl Launcher {
     /// Opens `id` at its own first screen.
     pub(super) fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -334,8 +308,7 @@ impl Launcher {
         }
         let phone = breakpoints::available_width(window) < 550.;
         let origin = self.origin(id, &place, phone);
-        let mut grown = Track::new(GROW, GROW, 0.);
-        grown.set(true, animate);
+        let grown = loading::entrance(animate);
         let filled = self.settings.full && !window.is_fullscreen();
         if filled {
             window.toggle_fullscreen();
@@ -837,72 +810,16 @@ impl Launcher {
         }
         let one = self.one(&game.id)?;
         let name = one.name.clone();
-        let eased = ease_in_out(come);
-        let from = game.origin.as_ref();
-        let small = from.map_or(HERO_RADIUS, |origin| origin.corners());
-        let large = if floating { HERO_RADIUS } else { 0. };
-        let corners = small + (large - small) * eased;
-        // Gone once the block has taken over, and back as it goes back.
-        let left = (1. - motion::stage(eased, 0., 0.5)).clamp(0., 1.);
+        let frame = loading::Frame::new(game.origin.as_ref(), game.was, come, floating);
+        let corners = frame.corners;
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
             let playing = self.playing(game, shown, corners, window, cx);
             div().absolute().inset_0().opacity(first).child(playing)
         });
-        let room = window.viewport_size();
-        let across = f32::from(room.width.min(room.height)) * window.scale_factor();
-        let size = blocks::size_for(across);
-        let block_there = || {
-            let room = self.room().map_or(room, |room| room.size);
-            let from = from.and_then(|origin| Some(origin.stand()?.at(game.was?.size)));
-            let from = from.unwrap_or_else(|| in_middle(room));
-            // As lit as its card is.
-            let light = game.origin.as_ref().map(Self::origin_light);
-            let lit = light.map_or(style.inset, |light| style.inset.blend(light));
-            // nothing-custom: block, what's behind it as it fills the window.
-            block_on_way(
-                block(&one.block),
-                (size, style),
-                (from, in_middle(room)),
-                eased,
-            )
-            .rounded(px(corners))
-            .bg(lit.blend(Hsla::from(rgb(GROUND)).opacity(eased)))
-        };
         let starts = game.is_starting() || first < 1.;
-        let left = from.filter(|_| left > 0.).and_then(|origin| {
-            let looks = self.origin_looks(origin, corners, style)?;
-            // The block is there already on the way in. On the way back it
-            // takes over from the game's picture.
-            let back = !starts && origin.is_block();
-            let block = back.then(|| div().absolute().inset_0().child(block_there()));
-            let whole = div().absolute().inset_0().opacity(left);
-            Some(whole.children(block).child(looks))
-        });
-        let starting = starts.then(|| {
-            // The picture that was pressed, all the way.
-            let id = game.id.clone();
-            let page = match game.place.clone() {
-                Place::Title => None,
-                Place::World(folder) => Some(Page::World(id, folder)),
-                Place::Server(address) => Some(Page::Server(id, address)),
-            };
-            let spot = page.is_some();
-            let behind = match page.and_then(|page| self.spot(&page)) {
-                Some((_, spot)) => div()
-                    .size_full()
-                    .debug_selector(|| "starting-picture".into())
-                    .child(full_picture(&spot, corners)),
-                None => block_there(),
-            };
-            let shade = div().absolute().inset_0().opacity(match spot {
-                true => 1.,
-                false => eased,
-            });
-            let shade = shade.child(picture_shade(corners, 0.35, 0.62));
-            let behind = div().absolute().inset_0().child(behind).child(shade);
-            self.starting(game, behind, come, style, cx)
-        });
+        let (behind, left) = frame.art(self, one, &game.place, starts, style, window);
+        let starting = behind.map(|behind| self.starting(game, behind, come, style, cx));
         let bar = (down > 0.).then(|| {
             // As it was until it's gone.
             let closing = game.then != Then::Nothing;
@@ -956,28 +873,6 @@ impl Launcher {
                         .end(screen),
                 )
         });
-        let view = div().id("game").absolute();
-        let view = match (game.was, self.room()) {
-            // Out of the picture that opened it, which it lies on exactly.
-            (Some(was), Some(room)) => {
-                // By its edges: once it's open it fills the window, even one
-                // that has just become another size.
-                let near = |edge: Pixels| edge * (1. - eased);
-                view.left(near(was.left()))
-                    .top(near(was.top()))
-                    .right(near(room.size.width - was.right()))
-                    .bottom(near(room.size.height - was.bottom()))
-            }
-            // From nothing that's seen: a little in from the window's edges.
-            _ => {
-                let edge = |whole: f32| px(whole * (1. - eased));
-                view.top(edge(56.))
-                    .left(edge(28.))
-                    .right(edge(28.))
-                    .bottom(edge(220.))
-                    .opacity(motion::stage(come, 0., 0.3))
-            }
-        };
         let content = div()
             .absolute()
             .inset_0()
@@ -989,16 +884,7 @@ impl Launcher {
                 let top = div().absolute().inset_0().overflow_hidden();
                 top.rounded(px(corners)).child(bar)
             }));
-        let content = match from {
-            Some(origin) if game.was.is_some() => origin.spot.reveal(eased, content),
-            _ => content.into_any_element(),
-        };
-        Some(
-            view.rounded(px(corners))
-                .occlude()
-                .child(content)
-                .into_any_element(),
-        )
+        Some(frame.wrap(self, content))
     }
 
     /// Its block, how far it's got, and Cancel.
@@ -1034,19 +920,10 @@ impl Launcher {
         };
         // It stays as it was on its way back.
         let cancel = (game.then == Then::Nothing || !game.shown).then(|| {
-            self.button(
-                "cancel-start",
-                Button::new("cancel-start")
-                    .white()
-                    .size(ButtonSize::Large)
-                    .label("Cancel"),
-                style,
-                cx,
-                |launcher, window, cx| {
-                    launcher.close_game(Then::Stay, window, cx);
-                    launcher.show_launcher(window, cx);
-                },
-            )
+            self.cancel_start(style, cx, false, |launcher, window, cx| {
+                launcher.close_game(Then::Stay, window, cx);
+                launcher.show_launcher(window, cx);
+            })
         });
         super::loading::view(
             behind,
@@ -1054,7 +931,7 @@ impl Launcher {
             fraction,
             come,
             game.is_starting().then_some(&game.focus),
-            cancel.map(|b| b.into_any_element()),
+            cancel,
             style,
         )
     }

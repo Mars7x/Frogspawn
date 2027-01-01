@@ -211,7 +211,7 @@ struct PendingChange {
 
 pub struct Launcher {
     #[cfg(target_os = "ios")]
-    starting: Option<(String, Place)>,
+    starting: Option<ios::Launch>,
     #[cfg(target_os = "ios")]
     runtime: Option<crate::horizon::Runtime>,
     /// How much news there has been.
@@ -831,18 +831,15 @@ impl Launcher {
                         .detail(format!("Thermal state at exit: {state}"));
                     self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
                 }
-                if let Some((id, _)) = self.starting.take() {
+                if let Some(id) = self.returned(window, cx) {
                     self.look_at(&id);
                     self.ask(Ask::Screenshots);
                 }
                 cx.notify();
             }
             #[cfg(target_os = "ios")]
-            News::Launch(one, place, account, profile) => {
-                // Draw the launcher cover before transferring the main loop to UIKit.
-                cx.on_next_frame(window, move |launcher, _, cx| {
-                    launcher.launch(one, place, account, profile, cx)
-                });
+            News::Launch(ticket, one, account, profile) => {
+                self.prepared(ticket, one, account, profile, cx);
             }
             #[cfg(target_os = "linux")]
             News::Preparing(which, fraction) => {
@@ -1791,6 +1788,14 @@ impl Launcher {
     }
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "ios")]
+        if self.starting.is_some() {
+            if event.keystroke.key == "escape" {
+                self.cancel_launch(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.shot_keys(event, window, cx) {
             cx.stop_propagation();
             cx.notify();
@@ -1925,9 +1930,12 @@ impl Render for Launcher {
         #[cfg(target_os = "linux")]
         self.hold(window, cx);
         #[cfg(target_os = "ios")]
-        let game = self.launch_view(&style, window, cx);
+        let game = self.launch_view(floating, &style, window, cx);
         #[cfg(target_os = "ios")]
-        let (covered, unseen) = (game.is_some(), game.is_some());
+        let (covered, unseen) = (
+            game.is_some(),
+            self.starting.as_ref().is_some_and(ios::Launch::covers_all),
+        );
         #[cfg(target_os = "linux")]
         let game = self.game_view(floating, &style, window, cx);
         // Nothing under a game is reached.

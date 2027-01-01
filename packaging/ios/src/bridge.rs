@@ -177,3 +177,12 @@ pub fn save_accounts(data: &[u8]) -> Result<(), String> {
         code => Err(format!("Couldn’t update Keychain ({code})")),
     }
 }
+
+/// Only accepted while the launch cover still owns interaction.
+pub fn cancel() -> bool {
+    unsafe extern "C" {
+        fn frogspawn_cancel_launch() -> i32;
+    }
+    // SAFETY: called synchronously from a UIKit input event on the main thread.
+    unsafe { frogspawn_cancel_launch() != 0 }
+}

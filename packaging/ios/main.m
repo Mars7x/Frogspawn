@@ -16,6 +16,17 @@ extern void horizon_ios_resume(const char *);
 static _Atomic(float) progress;
 static UIWindow *home, *game;
 static BOOL launching;
+static BOOL queued;
+extern int horizon_ios_cancel_launch(void);
+
+int frogspawn_cancel_launch(void) {
+    if (!launching) return 0;
+    if (queued) {
+        queued = NO;
+        return 1;
+    }
+    return horizon_ios_cancel_launch();
+}
 // Count successful gameplay render intervals only. Pauses and time spent
 // in the background must not contribute to the average.
 static uint64_t lastFrame, intervals, elapsed;
@@ -64,6 +75,7 @@ static void present_frame(float fraction) {
     if (fraction > atomic_load(&progress)) atomic_store(&progress, fraction);
     if (fraction < 1 || !launching) return;
     UIWindow *launcher = home;
+    launcher.userInteractionEnabled = NO;
     UIWindow *active = launcher.windowScene.keyWindow;
     if (active && active != launcher) game = active;
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.18
@@ -105,7 +117,14 @@ int frogspawn_launch(int argc, const char *const *argv, const char *folder,
     NSString *texture = [NSString stringWithUTF8String:skin];
     NSString *wings = [NSString stringWithUTF8String:cape];
     launching = YES;
+    queued = YES;
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+        if (!queued) {
+            launching = NO;
+            done(0, 0);
+            return;
+        }
+        queued = NO;
         if (app.applicationState != UIApplicationStateActive) {
             launching = NO;
             atomic_store(&progress, -1);
@@ -119,7 +138,6 @@ int frogspawn_launch(int argc, const char *const *argv, const char *folder,
         player = nil;
         home = launcher;
         returned = done;
-        launcher.userInteractionEnabled = NO;
         if (game) [game makeKeyAndVisible];
         launcher.windowLevel = UIWindowLevelNormal + 1;
         UIWindowSceneGeometryPreferencesIOS *landscape =

@@ -14,6 +14,7 @@ use frogspawn_core::controls;
 use frogspawn_core::crash::{self, Crash};
 use frogspawn_core::fetch::{Fetcher, Progress};
 use frogspawn_core::installation::{self, Installation};
+#[cfg(target_os = "linux")]
 use frogspawn_core::launch::Place;
 use frogspawn_core::loader::{Loader, Offered};
 #[cfg(target_os = "linux")]
@@ -77,8 +78,8 @@ pub enum Ask {
     #[cfg(target_os = "ios")]
     Play {
         installation: Installation,
+        ticket: Arc<Progress>,
         account: Account,
-        place: Place,
     },
     #[cfg(target_os = "linux")]
     Play {
@@ -162,8 +163,8 @@ pub enum News {
     /// Export of Minecraft resources for this launch.
     #[cfg(target_os = "ios")]
     Launch(
+        Arc<Progress>,
         Installation,
-        Place,
         Account,
         Result<frogspawn_ios::Profile, String>,
     ),
@@ -523,11 +524,14 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         #[cfg(target_os = "ios")]
         Ask::Play {
             installation,
-            place,
+            ticket,
             account,
         } => {
+            if ticket.check().is_err() {
+                return;
+            }
             let profile = crate::horizon::prepare_game(store, &account);
-            News::Launch(installation, place, account, profile)
+            News::Launch(ticket, installation, account, profile)
         }
         #[cfg(target_os = "linux")]
         Ask::Play {
