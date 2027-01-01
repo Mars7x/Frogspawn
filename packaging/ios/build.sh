@@ -24,14 +24,22 @@ runtime="$out/$target/release/libhorizon_ios.dylib"
 # An older framework cannot signal that a world has been presented.
 stage=$(mktemp -d "$out/stage.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-mkdir "$stage/runtime"
-git -C "$src" archive "$pin" | tar -xf - -C "$stage/runtime"
-(cd "$stage/runtime" && patch -p1 < "$here/launch.patch" &&
-    cargo build --locked --release --target "$target" --target-dir "$out" -p horizon-ios)
 app="$stage/Payload/Frogspawn.app"
 framework="$app/Frameworks/HorizonGame.framework"
 mkdir -p "$framework"
 cp "$here/Info.plist" "$app/"
+xcrun --sdk "$sdk" actool "$here/Assets.xcassets" --compile "$app" \
+    --platform "$sdk" --target-device iphone --app-icon AppIcon \
+    --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \
+    --output-partial-info-plist "$stage/icons.plist"
+(cd "$stage" && /usr/libexec/PlistBuddy -c "Merge icons.plist" "$app/Info.plist")
+# Fail early on an incomplete icon catalog, before compiling the runtime.
+test -s "$app/Assets.car"
+plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$app/Info.plist" | grep -Fx AppIcon
+mkdir "$stage/runtime"
+git -C "$src" archive "$pin" | tar -xf - -C "$stage/runtime"
+(cd "$stage/runtime" && patch -p1 < "$here/launch.patch" &&
+    cargo build --locked --release --target "$target" --target-dir "$out" -p horizon-ios)
 mkdir -p "$app/data"
 cp -R "$here/../../data/blocks" "$app/data/"
 if [[ $sdk == iphonesimulator ]]; then
