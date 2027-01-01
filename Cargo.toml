@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
+members = [".", "packaging/ios", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
 default-members = [".", "crates/frogspawn-core", "crates/frogspawn-stage", "crates/frogspawn-box", "crates/frogspawn-glfw", "crates/frogspawn-lwjgl", "crates/frogspawn-line", "crates/frogspawn-alsa", "crates/frogspawn-camera", "crates/frogspawn-sound", "crates/frogspawn-tasks"]
 resolver = "3"
 

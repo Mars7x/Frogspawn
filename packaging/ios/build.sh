@@ -48,9 +48,13 @@ plutil -insert CFBundleVersion -string 1 "$info"
 plutil -insert CFBundleShortVersionString -string 0.1.0 "$info"
 plutil -insert MinimumOSVersion -string "$IPHONEOS_DEPLOYMENT_TARGET" "$info"
 xcrun --sdk "$sdk" clang -target "$arch" -isysroot "$SDKROOT" -O2 -fobjc-arc -fblocks \
-    "$here/main.m" -framework UIKit -framework Foundation -framework CoreFoundation \
-    -F "$app/Frameworks" -framework HorizonGame -Wl,-rpath,@executable_path/Frameworks \
-    -Wl,-stack_size,0x4000000 -o "$app/Frogspawn"
+    -c "$here/main.m" -o "$stage/bridge.o"
+cargo rustc --manifest-path "$here/Cargo.toml" --locked --release --target "$target" \
+    --target-dir "$out" --bin frogspawn-ios -- \
+    -C "link-arg=$stage/bridge.o" -C "link-arg=-F$app/Frameworks" \
+    -C link-arg=-framework -C link-arg=HorizonGame \
+    -C link-arg=-Wl,-rpath,@executable_path/Frameworks -C link-arg=-Wl,-stack_size,0x4000000
+cp "$out/$target/release/frogspawn-ios" "$app/Frogspawn"
 cp "$src/LICENSE" "$src/THIRD_PARTY_NOTICES.md" "$app/"
 cp "$src/ios/THIRD_PARTY_NOTICES.md" "$app/iOS-NOTICES.md"
 codesign --force --sign - "$framework"
