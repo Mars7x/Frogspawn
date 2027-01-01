@@ -48,6 +48,28 @@
 +    launch_frame(1.0, true);
      NOTICE.get().is_some_and(|notice| {
          notice(
+--- a/crates/horizon-client/src/game/interface/music.rs
++++ b/crates/horizon-client/src/game/interface/music.rs
+@@ -28,4 +28,19 @@
+         // Splitscreen: one music, P1's.
+         if self.options.split_guest {
++            return;
++        }
++        // The embedded title screen can tick behind Frogspawn. Gate the
++        // scheduler before it can start a track or resolve a mod layer.
++        #[cfg(target_os = "ios")]
++        if crate::entry::LAUNCH.get().is_some()
++            || crate::entry::CANCEL_LAUNCH.get()
++            || crate::entry::PARKED.get()
++            || (crate::entry::ON_RETURN.get().is_some()
++                && (self.pending_entry.is_some() || self.integrated_starting.is_some()))
++        {
++            if self.music.current_instance().is_some() {
++                self.music.stop_playing(None, &mut self.audio);
++            }
++            self.music_layers.tick(&[], &mut self.audio);
+             return;
+         }
 --- a/crates/horizon-client/src/game/loop_split/game_window_events.rs
 +++ b/crates/horizon-client/src/game/loop_split/game_window_events.rs
 @@ -691,4 +691,29 @@
@@ -225,6 +247,36 @@
 +        #[cfg(not(target_os = "ios"))]
          let model = std::env::var("HORIZON_OFFLINE_SKIN_MODEL").unwrap_or_default();
          read_offline_skin(std::path::Path::new(&path), &model)
+--- a/crates/horizon-client-ui/src/touch/aim.rs
++++ b/crates/horizon-client-ui/src/touch/aim.rs
+@@ -65,10 +65,11 @@
+ /// The camera turn in degrees (yaw, pitch) for a drag of `delta`, normalized to
+ /// a `width` x `height` surface. Equal physical drags turn equally on either
+-/// axis, in landscape and in portrait; a drag across the long side is 180°.
++/// axis, in landscape and in portrait; on iPhone, half the long side turns 180°.
+ pub fn camera_delta(delta: [f32; 2], width: u32, height: u32, s: &Settings) -> [f32; 2] {
++    let degrees = if cfg!(target_os = "ios") { 360.0 } else { 180.0 };
+     let scale = width.max(height).max(1) as f32;
+     [
+-        delta[0] * width as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_horizontal,
+-        delta[1] * height as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_vertical,
++        delta[0] * width as f32 / scale * degrees * s.sensitivity * s.sensitivity_horizontal,
++        delta[1] * height as f32 / scale * degrees * s.sensitivity * s.sensitivity_vertical,
+     ]
+ }
+@@ -134,9 +135,10 @@
+             settings.sensitivity_vertical = 1.0;
+         }
++        let expected = if cfg!(target_os = "ios") { 360.0 } else { 180.0 };
+         let full = camera_delta([1.0, 0.0], 2400, 1080, &settings);
+-        assert!((full[0] - 180.0).abs() < 0.0001);
++        assert!((full[0] - expected).abs() < 0.0001);
+         settings.sensitivity = 2.0;
+         let fast = camera_delta([0.5, 0.0], 2400, 1080, &settings);
+-        assert!((fast[0] - 180.0).abs() < 0.0001);
++        assert!((fast[0] - expected).abs() < 0.0001);
+         // A zero-sized surface turns nothing instead of dividing by zero.
+         assert_eq!(camera_delta([0.5, 0.5], 0, 0, &settings), [0.0, 0.0]);
 --- a/ios/rust/horizon-ios/src/lib.rs
 +++ b/ios/rust/horizon-ios/src/lib.rs
 @@ -18,4 +18,13 @@
