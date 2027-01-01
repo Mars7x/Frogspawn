@@ -1,0 +1,11 @@
+[package]
+name = "frogspawn-ios"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"

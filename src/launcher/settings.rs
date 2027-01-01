@@ -15,6 +15,13 @@ use skaera::widgets::{
 };
 use skaera::{AnyElement, Context, Window, div, prelude::*, px};
 
+#[cfg(target_os = "ios")]
+const PAGES: [(&str, &str, &str); 3] = [
+    ("set-general", "General", "settings"),
+    ("set-backups", "Backups", "history"),
+    ("set-storage", "Storage", "drive"),
+];
+#[cfg(target_os = "linux")]
 const PAGES: [(&str, &str, &str); 4] = [
     ("set-general", "General", "settings"),
     ("set-backups", "Backups", "history"),
@@ -46,7 +53,7 @@ impl Launcher {
 
     /// Settings, open where room is made on the disk.
     pub(super) fn show_storage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = 3;
+        self.settings_page = PAGES.len() - 1;
         self.show_dialog(Open::Settings, window, cx);
         self.measure(false);
     }
@@ -65,7 +72,7 @@ impl Launcher {
         let page = match self.settings_page {
             0 => self.general(style, cx),
             1 => self.backups_kept(style, cx),
-            2 => self.speed(style, cx),
+            2 if cfg!(target_os = "linux") => self.speed(style, cx),
             _ => self.storage(style, cx),
         };
         let page = div().flex().flex_col().gap(px(space::L)).children(page);
@@ -149,6 +156,25 @@ impl Launcher {
             .into_any_element()
     }
 
+    #[cfg(target_os = "ios")]
+    fn general(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
+        let distance = self.one_of(
+            "distance",
+            "Render distance",
+            &[(6, "6"), (12, "12"), (18, "18")],
+            self.settings.distance,
+            style,
+            cx,
+            |s, value| s.distance = value,
+        );
+        vec![
+            PreferencesGroup::new()
+                .row(distance)
+                .build(style)
+                .into_any_element(),
+        ]
+    }
+    #[cfg(target_os = "linux")]
     fn general(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = &self.settings;
         let full = "Play in full screen";
@@ -171,7 +197,9 @@ impl Launcher {
         let keep = self.one_of("keep", title, &KEEPS, now.keep, style, cx, |all, keep| {
             all.keep = keep;
         });
-        let group = PreferencesGroup::new().rows([after, keep]);
+        let group = PreferencesGroup::new()
+            .rows(cfg!(target_os = "linux").then_some(after))
+            .row(keep);
         vec![group.build(style).into_any_element()]
     }
 

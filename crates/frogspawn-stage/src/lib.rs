@@ -10,7 +10,7 @@ mod desktop;
 mod server;
 
 pub use desktop::Desktop;
-pub use server::Stage;
+pub use server::{Mode, Stage};
 
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// What the window tells the game.
 #[derive(Debug)]
 pub enum Input {
-    /// The room there is, in pixels.
-    Size(i32, i32),
+    /// The available room or display refresh rate changed.
+    Mode(Mode),
     /// Whether the keyboard is the game's.
     Focus(bool),
     /// A key by its Linux number.
@@ -78,6 +78,9 @@ pub struct Picture {
     /// Counts up, for [`Input::Drawn`].
     pub number: u64,
     pub buffer: Buffer,
+    /// Upgrade while the desktop compositor has the picture. A weak handle
+    /// alone never stops the game from recycling an unseen buffer.
+    pub presentation: std::sync::Weak<dyn Send + Sync>,
 }
 
 #[derive(Clone, Debug)]

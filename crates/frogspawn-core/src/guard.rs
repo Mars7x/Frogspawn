@@ -7,7 +7,9 @@ use rustix::fs::{CWD, Dir, FileType, Mode, OFlags, fstat, mkdirat, openat};
 use rustix::io::Errno;
 use std::fs::File;
 use std::io::Read;
-use std::os::fd::{AsRawFd, OwnedFd};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
@@ -68,13 +70,25 @@ fn within<'a>(root: &Path, path: &'a Path) -> Result<&'a Path> {
     path.strip_prefix(root).map_err(|_| no_place(path))
 }
 
+#[cfg(target_os = "linux")]
+fn folder_path(folder: &OwnedFd) -> Result<PathBuf> {
+    Ok(Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string()))
+}
+
+// Darwin has no procfs. Resolve only after the directory walk with NOFOLLOW.
+#[cfg(target_os = "ios")]
+fn folder_path(folder: &OwnedFd) -> Result<PathBuf> {
+    let path = rustix::fs::getpath(folder).map_err(std::io::Error::from)?;
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(path.as_bytes())))
+}
+
 fn place(root: &Path, path: &Path, make: bool) -> Result<Place> {
     let inner = within(root, path)?;
     let (Some(over), Some(name)) = (inner.parent(), inner.file_name()) else {
         return Err(no_place(path));
     };
     let folder = folder(root, over, make)?;
-    let path = Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string());
+    let path = folder_path(&folder)?;
     Ok(Place {
         path: path.join(name),
         _folder: folder,
@@ -96,7 +110,7 @@ pub fn to_be(root: &Path, path: &Path) -> Result<Place> {
 pub fn hold(root: &Path, path: &Path) -> Result<Place> {
     let folder = folder(root, within(root, path)?, false)?;
     Ok(Place {
-        path: Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string()),
+        path: folder_path(&folder)?,
         _folder: folder,
     })
 }

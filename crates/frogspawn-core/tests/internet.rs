@@ -45,7 +45,10 @@ fn a_mod_and_a_shader_go_in() {
         let mut all = was.clone();
         let want = wanted(&fetcher, &offered, &one, &all, &id, sort).unwrap();
         for new in &want.new {
-            println!("  {} ({}), helper {}", new.added.name, new.added.file, new.added.helper);
+            println!(
+                "  {} ({}), helper {}",
+                new.added.name, new.added.file, new.added.helper
+            );
         }
         all.extend(want.new.iter().map(|new| new.added.clone()));
         let next = Next {

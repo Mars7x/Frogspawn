@@ -11,6 +11,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
+use wayland_protocols::wp::cursor_shape::v1::server::{
+    wp_cursor_shape_device_v1 as cursor, wp_cursor_shape_manager_v1 as cursors,
+};
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1 as params, zwp_linux_dmabuf_feedback_v1 as feedback,
     zwp_linux_dmabuf_v1 as dmabuf,
@@ -69,6 +72,40 @@ const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"
 /// How often a game may go in and out of filling the screen.
 const TURNS: Duration = Duration::from_millis(250);
 
+/// The game sees one output, filling the available pixels on the current display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mode {
+    pixels: (i32, i32),
+    millihertz: i32,
+}
+
+impl Mode {
+    pub fn new(width: i32, height: i32, hz: Option<f32>) -> Self {
+        let millihertz = hz
+            .map(|hz| (hz * 1000.).round())
+            .filter(|rate| (1.0..i32::MAX as f32).contains(rate))
+            .unwrap_or(60_000.) as i32;
+        Self {
+            pixels: (width.clamp(1, LARGEST), height.clamp(1, LARGEST)),
+            millihertz,
+        }
+    }
+
+    pub fn pixels(self) -> (i32, i32) {
+        self.pixels
+    }
+
+    fn advertise(self, output: &wl_output::WlOutput) {
+        let current = wl_output::Mode::Current | wl_output::Mode::Preferred;
+        output.mode(current, self.pixels.0, self.pixels.1, self.millihertz);
+        if output.version() >= 2 {
+            output.done();
+        }
+    }
+}
+
+type Events = Arc<dyn Fn(Event) + Send + Sync>;
+
 /// A running server, to tell what the keyboard, the mouse and the window do.
 /// It closes when the last copy is dropped.
 #[derive(Clone)]
@@ -80,29 +117,33 @@ pub struct Stage {
 
 impl Stage {
     /// Starts a server, and returns it with the one connection to it, for the
-    /// game to be given.
+    /// game to be given. The callback runs on the display thread and must
+    /// enqueue events without blocking.
     pub fn open(
         desktop: Desktop,
-        size: (i32, i32),
-        events: async_channel::Sender<Event>,
+        mode: Mode,
+        events: impl Fn(Event) + Send + Sync + 'static,
     ) -> std::io::Result<(Stage, OwnedFd)> {
         let (ours, games) = UnixStream::pair()?;
         let (wake, woken) = UnixStream::pair()?;
         wake.set_nonblocking(true)?;
+        let wake = Arc::new(wake);
+        let notify = Arc::downgrade(&wake);
         woken.set_nonblocking(true)?;
         let (send, inputs) = mpsc::channel();
         let display = Display::new().map_err(std::io::Error::other)?;
         std::thread::Builder::new()
             .name("stage".to_owned())
             .spawn(move || {
-                let state = State::new(desktop, size, events);
+                let mut state = State::new(desktop, mode, Arc::new(events));
+                state.notify = notify;
                 if let Err(error) = run(display, state, ours, &inputs, woken) {
                     log::error!("The game’s display stopped: {error}");
                 }
             })?;
         let stage = Stage {
             send,
-            wake: Arc::new(wake),
+            wake,
         };
         Ok((stage, games.into()))
     }
@@ -115,14 +156,14 @@ impl Stage {
     }
 }
 
-struct Connected(async_channel::Sender<Event>);
+struct Connected(Events);
 
 impl ClientData for Connected {
     fn initialized(&self, _: ClientId) {}
 
     fn disconnected(&self, _: ClientId, reason: DisconnectReason) {
         log::info!("The game let go of its display: {reason:?}");
-        let _ = self.0.try_send(Event::Gone);
+        (self.0)(Event::Gone);
     }
 }
 
@@ -138,6 +179,7 @@ fn run(
     handle.create_global::<State, wl_subcompositor::WlSubcompositor, _>(1, ());
     handle.create_global::<State, wl_shm::WlShm, _>(1, ());
     handle.create_global::<State, wl_seat::WlSeat, _>(8, ());
+    handle.create_global::<State, cursors::WpCursorShapeManagerV1, _>(1, ());
     handle.create_global::<State, wl_output::WlOutput, _>(4, ());
     handle.create_global::<State, xdg_wm_base::XdgWmBase, _>(3, ());
     handle.create_global::<State, dmabuf::ZwpLinuxDmabufV1, _>(4, ());
@@ -209,6 +251,27 @@ struct Waiting {
     buffer: wl_buffer::WlBuffer,
 }
 
+/// The stage and, for direct presentation, the desktop compositor
+/// must both be finished before the client gets wl_buffer.release.
+struct Passed {
+    picture: Waiting,
+    owner: std::thread::ThreadId,
+    notify: Weak<UnixStream>,
+}
+
+impl Drop for Passed {
+    fn drop(&mut self) {
+        self.picture.buffer.release();
+        // A release on the compositor thread must also flush the server,
+        // even when the game is waiting for a free buffer.
+        if std::thread::current().id() != self.owner
+            && let Some(wake) = self.notify.upgrade()
+        {
+            let _ = (&*wake).write(&[0]);
+        }
+    }
+}
+
 impl Waiting {
     fn fd(&self) -> Option<Arc<OwnedFd>> {
         let picture = self.buffer.data::<Option<Buffer>>()?.as_ref()?;
@@ -225,9 +288,10 @@ struct Opened {
 
 struct State {
     desktop: Desktop,
-    events: async_channel::Sender<Event>,
+    events: Events,
     start: Instant,
-    size: (i32, i32),
+    mode: Mode,
+    outputs: Vec<wl_output::WlOutput>,
     /// Whether the game asked to fill the screen.
     fills: bool,
     serial: u32,
@@ -286,18 +350,20 @@ struct State {
     /// Pictures the graphics card is still drawing.
     finishing: VecDeque<Waiting>,
     /// Those the window has, the one on screen and the one before among them.
-    passed: VecDeque<Waiting>,
+    passed: VecDeque<Arc<Passed>>,
+    notify: Weak<UnixStream>,
     callbacks: Vec<wl_callback::WlCallback>,
     drawn: Instant,
 }
 
 impl State {
-    fn new(desktop: Desktop, size: (i32, i32), events: async_channel::Sender<Event>) -> State {
+    fn new(desktop: Desktop, mode: Mode, events: Events) -> State {
         State {
             desktop,
             events,
             start: Instant::now(),
-            size: (size.0.max(1), size.1.max(1)),
+            mode,
+            outputs: Vec::new(),
             fills: false,
             serial: 0,
             number: 0,
@@ -331,6 +397,7 @@ impl State {
             text: None,
             finishing: VecDeque::new(),
             passed: VecDeque::new(),
+            notify: Weak::new(),
             callbacks: Vec::new(),
             drawn: Instant::now(),
         }
@@ -346,7 +413,7 @@ impl State {
     }
 
     fn tell(&self, event: Event) {
-        let _ = self.events.try_send(event);
+        (self.events)(event);
     }
 
     /// Tells the game its size: always all of the room there is.
@@ -365,7 +432,7 @@ impl State {
                 .iter()
                 .flat_map(|state| u32::from(*state).to_ne_bytes())
                 .collect();
-            toplevel.configure(self.size.0, self.size.1, states);
+            toplevel.configure(self.mode.pixels.0, self.mode.pixels.1, states);
             surface.configure(serial);
         }
     }
@@ -524,11 +591,19 @@ impl State {
                 continue;
             }
             if let Some(Some(buffer)) = waiting.buffer.data::<Option<Buffer>>() {
+                let buffer = buffer.clone();
+                let passed = Arc::new(Passed {
+                    picture: waiting,
+                    owner: std::thread::current().id(),
+                    notify: self.notify.clone(),
+                });
+                let presentation = Arc::downgrade(&passed);
                 self.tell(Event::Picture(Picture {
-                    number: waiting.number,
-                    buffer: buffer.clone(),
+                    number: passed.picture.number,
+                    buffer,
+                    presentation,
                 }));
-                self.passed.push_back(waiting);
+                self.passed.push_back(passed);
             }
         }
     }
@@ -536,11 +611,9 @@ impl State {
     /// Picture `number` is on screen: older ones go back to the game, but for
     /// the one before, which the graphics card may still be reading.
     fn drawn(&mut self, number: u64) {
-        let third = |passed: &VecDeque<Waiting>| passed.get(2).map(|waiting| waiting.number);
+        let third = |passed: &VecDeque<Arc<Passed>>| passed.get(2).map(|entry| entry.picture.number);
         while third(&self.passed).is_some_and(|third| third <= number) {
-            if let Some(old) = self.passed.pop_front() {
-                old.buffer.release();
-            }
+            self.passed.pop_front();
         }
         self.go_on();
     }
@@ -548,10 +621,8 @@ impl State {
     /// Picture `number` goes back to the game at once. One that doesn't wait for
     /// the display would soon have none left to draw into.
     fn unseen(&mut self, number: u64) {
-        if let Some(at) = self.passed.iter().position(|one| one.number == number)
-            && let Some(old) = self.passed.remove(at)
-        {
-            old.buffer.release();
+        if let Some(at) = self.passed.iter().position(|one| one.picture.number == number) {
+            self.passed.remove(at);
         }
     }
 
@@ -569,9 +640,7 @@ impl State {
             return;
         }
         while self.passed.len() > 2 {
-            if let Some(old) = self.passed.pop_front() {
-                old.buffer.release();
-            }
+            self.passed.pop_front();
         }
         self.go_on();
     }
@@ -612,11 +681,16 @@ impl State {
             // Keys and buttons still are.
             Input::Motion(x, y) if self.is_busy() => self.missed = Some((x, y)),
             Input::Turn { .. } | Input::Scroll { .. } if self.is_busy() => {}
-            Input::Size(width, height) => {
-                let size = (width.clamp(1, LARGEST), height.clamp(1, LARGEST));
-                if self.size != size {
-                    self.size = size;
-                    self.configure();
+            Input::Mode(mode) => {
+                if self.mode != mode {
+                    let resized = self.mode.pixels != mode.pixels;
+                    self.mode = mode;
+                    for output in &self.outputs {
+                        mode.advertise(output);
+                    }
+                    if resized {
+                        self.configure();
+                    }
                 }
             }
             Input::Drawn(number) => self.drawn(number),
@@ -861,7 +935,8 @@ impl State {
         self.fills = false;
         // All of it goes back, or a window that's under this one would wait
         // for it once it's in front again.
-        for waiting in self.finishing.drain(..).chain(self.passed.drain(..)) {
+        self.passed.clear();
+        for waiting in self.finishing.drain(..) {
             waiting.buffer.release();
         }
         self.go_on();
@@ -1003,6 +1078,7 @@ macro_rules! no_requests {
 }
 
 quiet_global!(
+    cursors::WpCursorShapeManagerV1,
     wl_compositor::WlCompositor,
     wl_subcompositor::WlSubcompositor,
     xdg_wm_base::XdgWmBase,
@@ -1017,7 +1093,6 @@ quiet_global!(
 no_requests!(
     wl_region::WlRegion: (),
     wl_callback::WlCallback: (),
-    wl_output::WlOutput: (),
     wl_buffer::WlBuffer: Option<Buffer>,
     wl_subsurface::WlSubsurface: (),
     wl_touch::WlTouch: (),
@@ -1081,17 +1156,23 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for State {
             "Game".to_owned(),
             wl_output::Transform::Normal,
         );
-        let current = wl_output::Mode::Current | wl_output::Mode::Preferred;
-        output.mode(current, state.size.0, state.size.1, 60_000);
         if output.version() >= 4 {
             output.name("GAME-1".to_owned());
         }
         if output.version() >= 2 {
             output.scale(1);
-            output.done();
+        }
+        state.mode.advertise(&output);
+        if state.outputs.len() < DEVICES {
+            state.outputs.push(output);
         }
     }
 }
+
+requests!(wl_output::WlOutput, (), |state, output, _, _, _| {
+    // Release is the only request on wl_output.
+    state.outputs.retain(|bound| bound != output);
+});
 
 requests!(wl_compositor::WlCompositor, (), |_, _, request, _, init| {
     match request {
@@ -1189,6 +1270,29 @@ requests!(
     |state, keyboard, request, _, _| {
         if matches!(request, wl_keyboard::Request::Release) {
             state.keyboards.retain(|other| other != keyboard);
+        }
+    }
+);
+
+requests!(
+    cursors::WpCursorShapeManagerV1,
+    (),
+    |_, _, request, _, init| {
+        if let cursors::Request::GetPointer { cursor_shape_device, pointer } = request {
+            init.init(cursor_shape_device, pointer);
+        }
+    }
+);
+
+// The game hides its pointer with a null surface. To show it again winit
+// can request a named cursor, even without a cursor theme in the sandbox.
+// As with cursor surfaces, the launcher supplies the actual arrow.
+requests!(
+    cursor::WpCursorShapeDeviceV1,
+    wl_pointer::WlPointer,
+    |state, _, request, pointer, _| {
+        if matches!(request, cursor::Request::SetShape { .. }) && state.pointers.contains(pointer) {
+            state.hidden = false;
         }
     }
 );
@@ -1576,8 +1680,7 @@ mod tests {
 
     #[test]
     fn only_so_many_files_are_held() {
-        let (tell, _told) = async_channel::unbounded();
-        let mut state = State::new(desktop(), (640, 480), tell);
+        let mut state = State::new(desktop(), Mode::new(640, 480, None), Arc::new(|_| {}));
         let mut hold = || state.hold(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
         let mut held: Vec<_> = (0..FILES).filter_map(|_| hold()).collect();
         assert_eq!(held.len(), FILES);
@@ -1589,7 +1692,9 @@ mod tests {
     #[test]
     fn the_window_hears_only_of_changes() {
         let (tell, told) = async_channel::unbounded();
-        let mut state = State::new(desktop(), (640, 480), tell);
+        let mut state = State::new(desktop(), Mode::new(640, 480, None), Arc::new(move |event| {
+            tell.try_send(event).unwrap();
+        }));
         let heard = |state: &mut State| {
             state.say_changes();
             std::iter::from_fn(|| told.try_recv().ok()).count()

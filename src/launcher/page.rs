@@ -4,13 +4,16 @@ use super::{Launcher, Open, Page, Pane, column, page_room};
 use frogspawn_core::installation::{Installation, MEMORY};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
+#[cfg(target_os = "linux")]
 use frogspawn_sound::Sense;
+#[cfg(target_os = "linux")]
+use skaera::widgets::SwitchRow;
 use skaera::widgets::motion::Swap;
 use skaera::widgets::navigation::back_button;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     ActionRow, Adjustment, Button, ButtonSize, HeaderBar, InlineViewSwitcher, NavigationPage,
-    PreferencesGroup, Scale, Style, SwitchRow, ViewSwitcherItem,
+    PreferencesGroup, Scale, Style, ViewSwitcherItem,
 };
 use skaera::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -73,6 +76,37 @@ impl Launcher {
             .on_click(move |_, window, cx| edit(window, cx))
             .build(style);
         let free = !self.busy(&id) && !self.getting.contains_key(&id);
+        // One that's still being made can be.
+        let delete_id = id.clone();
+        let delete = (!self.busy(&id) || self.getting.contains_key(&id)).then(|| {
+            self.deleting(
+                "delete-this",
+                "Delete this installation",
+                style,
+                cx,
+                move |launcher, window, cx| {
+                    let id = delete_id.clone();
+                    if !launcher.plays(&id) || launcher.can_change(&id, cx) {
+                        launcher.delete(&id, window);
+                    }
+                },
+            )
+        });
+        if one.horizon {
+            let details = PreferencesGroup::new().row(name).row(
+                ActionRow::new("Rust Edition · Horizon")
+                    .value(one.version.clone())
+                    .build(style),
+            );
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XL))
+                .child(self.hero(one, false, phone, style, window, cx))
+                .child(details.build(style))
+                .children(delete)
+                .into_any_element();
+        }
         let change = |id: &'static str, title: &'static str, value: String, open: Open| {
             let row = ActionRow::new(title).id(id).value(value);
             // Not while it's being changed.
@@ -143,6 +177,7 @@ impl Launcher {
                     ),
             )
             .build(style);
+        #[cfg(target_os = "linux")]
         let uses = [
             ("hears", "Microphone", one.hears, Sense::Microphone),
             ("sees", "Camera", one.sees, Sense::Camera),
@@ -160,22 +195,9 @@ impl Launcher {
             .row(name)
             .row(version)
             .rows(loader)
-            .row(memory)
-            .rows(uses);
-        // One that's still being made can be.
-        let delete = (!self.busy(&id) || self.getting.contains_key(&id)).then(|| {
-            self.deleting(
-                "delete-this",
-                "Delete this installation",
-                style,
-                cx,
-                move |launcher, window, cx| {
-                    if !launcher.plays(&id) || launcher.can_change(&id, cx) {
-                        launcher.delete(&id, window);
-                    }
-                },
-            )
-        });
+            .row(memory);
+        #[cfg(target_os = "linux")]
+        let settings = settings.rows(uses);
         let panes = [Pane::Mods, Pane::Looks, Pane::Holds, Pane::Settings];
         let held = self.holds.get(&one.id);
         // As it says under the name.

@@ -11,12 +11,12 @@ use frogspawn_core::installation::Installation;
 use frogspawn_core::launch::Place;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use skaera::widgets::motion::{self, Places, Swap};
-use skaera::widgets::navigation::breakpoints::switcher_at_foot;
 use skaera::widgets::navigation::PictureSpot;
+use skaera::widgets::navigation::breakpoints::switcher_at_foot;
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
-    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage,
-    PictureCard, ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
+    Button, ButtonSize, HeaderBar, Menu, MenuButton, MenuItem, NavigationPage, PictureCard,
+    ProgressBar, StatusPage, Style, ViewSwitcher, ViewSwitcherBar, ViewSwitcherItem,
 };
 use skaera::{
     AnyElement, Context, Corner, Div, ElementId, FontWeight, Img, Role, SharedString, Stateful,
@@ -147,6 +147,7 @@ impl Launcher {
         spots: &[(Installation, Spot)],
         first: &Installation,
     ) -> Option<(&String, &Place)> {
+        #[cfg(target_os = "linux")]
         if let Some(game) = self.open_game() {
             return Some((&game.id, &game.place));
         }
@@ -291,10 +292,7 @@ impl Launcher {
             .next()
             .is_some()
             .then(|| more("new-world", "New world", Open::NewWorld));
-        let new_server = self
-            .ready()
-            .next()
-            .is_some()
+        let new_server = (cfg!(target_os = "linux") && self.ready().next().is_some())
             .then(|| more("add-server", "Add server", Open::AddServer));
         let news = [new_world, new_server].into_iter().flatten();
         let add = more("new-installation", "New installation", Open::Add);
@@ -331,17 +329,21 @@ impl Launcher {
             let cards = spots.iter().enumerate().map(|(index, (one, spot))| {
                 let shown = self.spot_card(one, spot, card, phone, style, cx);
                 let id = format!("{}-{}", one.id, spot.key());
-                motion::turn_tile(index, across, places.holds(ElementId::Name(id.into()), shown))
+                motion::turn_tile(
+                    index,
+                    across,
+                    places.holds(ElementId::Name(id.into()), shown),
+                )
             });
             let worlds = part()
-                .child(
-                    motion::turn_grid_heading(places.holds(
+                .child(motion::turn_grid_heading(
+                    places.holds(
                         "worlds-title",
                         section(title, std::mem::take(&mut buttons))
                             .id("add-worlds")
                             .focus_section(),
-                    )),
-                )
+                    ),
+                ))
                 .child(grid().children(cards).id("worlds").focus_section());
             inside = inside.child(worlds);
         }
@@ -349,29 +351,31 @@ impl Launcher {
         let title = (!others.is_empty()).then(|| bold_title("installations", "Installations"));
         let long = (width - GAP * (banners - 1.)) / banners;
         let cards = others.iter().enumerate().map(|(index, one)| {
-            motion::turn_tile(index, banners as usize, places.holds(
-                ElementId::Name(one.id.clone().into()),
-                self.banner(one, long, style, cx),
-            ))
+            motion::turn_tile(
+                index,
+                banners as usize,
+                places.holds(
+                    ElementId::Name(one.id.clone().into()),
+                    self.banner(one, long, style, cx),
+                ),
+            )
         });
         let installations = part()
-            .child(
-                motion::turn_grid_heading(places.holds(
+            .child(motion::turn_grid_heading(
+                places.holds(
                     "installations-title",
                     section(title, buttons)
                         .id("add-installations")
                         .focus_section(),
-                )),
-            )
+                ),
+            ))
             .child(
                 grid()
                     .children(cards)
                     .id("installations-all")
                     .focus_section(),
             );
-        inside
-            .child(installations)
-            .into_any_element()
+        inside.child(installations).into_any_element()
     }
 
     /// The line on a world or server that's large. A phone has room for one
@@ -528,7 +532,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> NavigationPage {
-        let foot = switcher_at_foot(room);
+        let foot = cfg!(target_os = "ios") || switcher_at_foot(room);
         let accounts = self.accounts(style, window, cx);
         let tab = |name: &'static str, icon| ViewSwitcherItem::new(name, name).icon(icon);
         let (play, shots) = (tab("Play", "play"), tab("Screenshots", "image"));
@@ -577,7 +581,11 @@ impl Launcher {
             }
             downloads => {
                 let menu = self.main_menu(cx);
-                let menu = if self.phone { menu.mobile_header() } else { menu };
+                let menu = if self.phone {
+                    menu.mobile_header()
+                } else {
+                    menu
+                };
                 let header = header.when_some(downloads, HeaderBar::end);
                 header.end(menu.build(style, window, cx))
             }
@@ -587,10 +595,14 @@ impl Launcher {
 
     /// A page's header, whose Close asks first with a game open.
     pub(super) fn header(&self, id: &'static str, cx: &Context<Self>) -> HeaderBar {
-        HeaderBar::new(id)
+        let bar = HeaderBar::new(id)
             // In a narrow window its title goes right up to what's beside it.
-            .gap(px(space::M))
-            .on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
+            .gap(px(space::M));
+        if cfg!(target_os = "ios") {
+            bar
+        } else {
+            bar.on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
+        }
     }
 
     fn main_menu(&self, cx: &mut Context<Self>) -> MenuButton {
@@ -613,9 +625,20 @@ impl Launcher {
             .focus_ring(&self.ring)
     }
 
+    fn version_label(one: &Installation) -> String {
+        if one.horizon {
+            format!("Rust Edition · {}", one.version)
+        } else {
+            one.version.clone()
+        }
+    }
+
     /// Its version, what runs its mods and when it was played. How many mods
     /// there are is on their tab.
     fn about(one: &Installation) -> String {
+        if one.horizon {
+            return Self::version_label(one);
+        }
         let loader = one.loader.as_ref().map(|loader| loader.kind.name());
         let loader = loader.map_or(String::new(), |name| format!(", {name}"));
         match one.played {
@@ -792,7 +815,7 @@ impl Launcher {
         };
         let line = match large {
             true => self.hero_line(one, first),
-            false => div().child(one.version.clone()).into_any_element(),
+            false => div().child(Self::version_label(one)).into_any_element(),
         };
         let button = (!self.getting.contains_key(&one.id)).then(|| match large {
             true => self.hero_play("was-large", one, style).build(style),
@@ -841,7 +864,7 @@ impl Launcher {
                 .truncate()
                 .child(match self.stopped.contains_key(&id) {
                     true => "Download stopped".to_owned(),
-                    false => one.version.clone(),
+                    false => Self::version_label(one),
                 }),
         };
         let stopped = self.stopped.contains_key(&id);

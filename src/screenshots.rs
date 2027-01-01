@@ -6,7 +6,7 @@ use frogspawn_core::store::Store;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder};
-use rustix::fs::{FlockOperation, fcntl_lock, inotify};
+use rustix::fs::{FlockOperation, fcntl_lock};
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -199,11 +199,12 @@ mod tests {
 
 /// Observe completed PNG writes while the Java process is alive. No history
 /// lookup: opening another world in the same process must not relabel a shot.
+#[cfg(target_os = "linux")]
 pub fn watch<'a>(
     store: &'a Store,
     one: &'a installation::Installation,
 ) -> Option<impl FnMut() + 'a> {
-    use inotify::{CreateFlags, WatchFlags};
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
     let game = one.game_folder(store);
     let folder = game.join("screenshots");
     let _ = std::fs::create_dir(&folder);

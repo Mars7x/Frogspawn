@@ -1,0 +1,82 @@
+# Rust Edition in Frogspawn
+
+Choose **New installation → Rust Edition**, give it a name and choose **Create**.
+Select **Play** with a Microsoft account that owns Java Edition. An offline profile
+can switch to a saved Microsoft account at launch. Existing Java installations
+remain Java. A Rust installation has its own worlds, settings and screenshots.
+It uses Horizon for Minecraft 26.4.1. Java loaders, Java mods and Java mod packs
+do not apply.
+
+The first launch uses the existing Minecraft download cache. Frogspawn fetches
+the pinned server jar and missing original libraries, then runs Horizon's
+preparer with the managed Java 25 runtime. Once prepared, resources live in
+`shared/horizon/26.4.1/resources`. Further launches run the preparer's check.
+Cancelling stops its private process group. Choose **Play** again to retry.
+
+## Local Flatpak build
+
+This option is available in the local Rust Edition bundle. The standard build
+remains Java-only. Build the launcher with a sibling Skaera checkout. Use a
+native Linux Horizon checkout at `4e159faaf5f882b33a205a520631c2f12ee1f5d9`.
+Build `horizon-game` with audio and `horizon-prepare` in release mode. Use
+Horizon’s matching compiled exporters from an authorized local preparation.
+The exporter directory contains `manifest.json`, `client` and `server`.
+With the Cargo dependencies cached and the Freedesktop 26.08 SDK installed,
+run the following from Frogspawn, substituting your paths.
+
+```sh
+packaging/flatpak/local-rust-edition.sh /path/to/horizon /path/to/exporters Frogspawn.flatpak
+```
+
+The script builds a local bundle for the host architecture with Frogspawn's
+normal app ID. Installing it replaces the user build. The script itself does
+not install or publish anything. It includes the Horizon programs, exporter
+classes and sources, research lock and notices. Minecraft jars and prepared
+assets stay on the player's device. The client receives the selected
+Minecraft session through a one-use private file. The launcher keeps the
+Microsoft refresh credentials outside the game sandbox.
+
+## iPhone preview
+
+The iPhone build runs the same Frogspawn launcher as Linux, including Play,
+Screenshots, Skins and Settings. New installations use Rust Edition 26.4.1.
+The first start moves the original preview’s `Rust Edition/game` folder
+into the first installation if present. Each installation has separate saves.
+Change the render distance in Settings.
+
+The embedded Horizon runtime uses its offline single-player developer profile.
+Local skin previews do not change that profile in the game. Microsoft sign-in,
+Java Edition and multiplayer are unavailable. The CI artifact contains no
+game assets or accounts. Horizon owns the main loop until exit. Relaunch
+Frogspawn to switch installations.
+
+On a Mac with Xcode, the matching Horizon checkout above and a Rust toolchain
+compatible with that checkout, run from the Frogspawn root:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+packaging/ios/build.sh /path/to/horizon simulator
+packaging/ios/build.sh /path/to/horizon device
+```
+
+The simulator target produces `target/ios/iphonesimulator/Frogspawn.app`.
+The device target produces `target/ios/iphoneos/FrogspawnPreview.ipa`.
+Its ad hoc signature must be replaced with a device signature for the app
+and embedded framework before it can run on a phone.
+
+For a private sideload, run `python3 packaging/ios/personalize.py path/to/FrogspawnPreview.ipa`
+on the computer with your prepared Rust Edition installation. This discovers
+the local Frogspawn resources and creates a separate `FrogspawnPersonal.ipa`.
+Keep that copy private. Sign it and its framework with your sideloading tool,
+install it and tap **Play**. Game data is read directly from the app bundle.
+Existing previews with compatible resources in Documents still work.
+The app checks the resource metadata and opens
+the chosen installation’s game folder. Start with a disposable world.
+The developer profile has a different player ID from a signed-in profile,
+so it will not automatically select that player’s inventory.
+
+The long-term first launch should handle setup from Play, including progress,
+retry and offline reuse. Horizon currently runs Java exporters and data
+generation on the preparation host. A standalone phone setup needs a
+compatible on-device preparation path or authorized prebuilt data.
+Touch controls, backgrounding and device performance still need hardware testing.

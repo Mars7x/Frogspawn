@@ -51,6 +51,16 @@ fn running(progress: &Progress) -> (ProgressState, String) {
 }
 
 impl Launcher {
+    fn game_in_use(&self) -> bool {
+        #[cfg(target_os = "ios")]
+        {
+            self.starting.is_some()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.game.is_some()
+        }
+    }
     fn downloads(&self) -> Vec<Download> {
         let mut all = Vec::new();
         for one in &self.all {
@@ -92,7 +102,7 @@ impl Launcher {
     pub(super) fn is_busy(&self) -> bool {
         !self.getting.is_empty()
             || self.jobs.iter().any(|job| job.failed.is_none())
-            || self.game.is_some()
+            || self.game_in_use()
     }
 
     fn stop(&mut self, which: &Which) {
@@ -154,9 +164,12 @@ impl Launcher {
 
     /// Has the desktop say `words`, where nobody's looking at the window.
     pub(super) fn tell_desktop(&self, words: String, window: &Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "ios")]
+        let _ = (words, cx);
         if !self.settings.tell || window.is_window_active() || cfg!(test) {
             return;
         }
+        #[cfg(target_os = "linux")]
         cx.background_executor()
             .spawn(async move {
                 if let Err(error) = skaera::portal::notify("download", &words, "").await {

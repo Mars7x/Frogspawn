@@ -610,9 +610,12 @@ impl Launcher {
         let remove = MenuItem::new("remove-account", label)
             .icon(icon)
             .on_activate(Self::act(cx, |launcher, _, cx| launcher.remove_account(cx)));
-        let menu = Menu::new()
-            .items(each)
-            .section(None::<SharedString>, actions.item(add).item(remove));
+        let menu = Menu::new().items(each);
+        let menu = if cfg!(target_os = "ios") {
+            menu
+        } else {
+            menu.section(None::<SharedString>, actions.item(add).item(remove))
+        };
         let button = MenuButton::new("player")
             .picture(self.face(&me).unwrap_or_else(|| crate::HEAD.into()))
             .label(name)

@@ -60,7 +60,7 @@ pub fn look(store: &Store, waits: impl Fn()) {
     static LOOKING: Mutex<()> = Mutex::new(());
     let _one = LOOKING.lock().unwrap_or_else(PoisonError::into_inner);
     let began = Instant::now();
-    if REAL.get().is_none() {
+    if cfg!(target_os = "linux") && REAL.get().is_none() {
         // Our drawings do for as long as the newest version is fetched.
         let meanwhile = || {
             let _ = LOOKED.set(());
@@ -101,6 +101,28 @@ pub fn free(all: &[Installation]) -> &'static str {
         .iter()
         .filter(|block| block.order.is_some())
         .min_by_key(|block| (used(block), block.order))
+        .map_or(BLOCKS[0].id, |block| block.id)
+}
+
+fn is_copper(id: &str) -> bool {
+    id.split('_').any(|part| part == "copper")
+}
+
+/// Use each available copper picture once for Rust Edition. A picture
+/// becomes available again when the installation is removed or its icon changes.
+pub fn for_rust(installations: &[Installation]) -> &'static str {
+    let used: std::collections::HashSet<_> = installations
+        .iter()
+        .filter(|one| one.horizon)
+        .map(|one| one.block.as_str())
+        .collect();
+    let (copper, others): (Vec<_>, Vec<_>) = all()
+        .iter()
+        .filter(|block| !used.contains(block.id))
+        .partition(|block| is_copper(block.game));
+    fastrand::choice(copper)
+        .or_else(|| fastrand::choice(others))
+        .or_else(|| fastrand::choice(all()))
         .map_or(BLOCKS[0].id, |block| block.id)
 }
 
@@ -208,6 +230,14 @@ pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
 
 /// Where Frogspawn's own files are: beside the app, or in this checkout for
 /// a copy run from it.
+#[cfg(target_os = "ios")]
+fn data() -> PathBuf {
+    std::env::current_exe()
+        .expect("iOS bundle executable")
+        .with_file_name("data")
+}
+
+#[cfg(target_os = "linux")]
 fn data() -> PathBuf {
     let installed = PathBuf::from("/app/share/frogspawn");
     match installed.exists() {
@@ -234,11 +264,38 @@ mod tests {
     #[test]
     fn new_ones_get_the_least_used() {
         assert_eq!(free(&[]), "hill");
-        let one = |block: &str| Installation {
+        assert_eq!(free(&[one("hill")]), "cherry");
+    }
+
+    #[test]
+    fn rust_uses_distinct_copper_pictures_before_the_random_fallback() {
+        let mut instances = Vec::new();
+        let mut copper: std::collections::HashSet<_> = all()
+            .iter()
+            .filter(|block| block.game.contains("copper"))
+            .map(|block| block.id)
+            .collect();
+        assert!(copper.len() >= 4);
+        while !copper.is_empty() {
+            let id = for_rust(&instances);
+            assert!(copper.remove(id));
+            instances.push(Installation {
+                horizon: true,
+                ..one(id)
+            });
+        }
+        assert!(!block(for_rust(&instances)).game.contains("copper"));
+        let removed = instances.pop().unwrap();
+        assert_eq!(for_rust(&instances), removed.block);
+    }
+
+    fn one(block: &str) -> Installation {
+        Installation {
             id: String::new(),
             name: String::new(),
             block: block.to_owned(),
             version: String::new(),
+            horizon: false,
             loader: None,
             pack: None,
             shared: None,
@@ -252,7 +309,6 @@ mod tests {
             played: None,
             joined: Default::default(),
             added: Default::default(),
-        };
-        assert_eq!(free(&[one("hill")]), "cherry");
+        }
     }
 }
