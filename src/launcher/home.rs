@@ -542,9 +542,10 @@ impl Launcher {
             launcher.show_tab(TABS[(*at).min(2)], cx);
             cx.notify();
         });
+        let corners = if foot { radius::PILL } else { radius::TAB };
         let ring = |at: usize, tab| {
             self.ring
-                .control(tab, ("tab", at).into(), radius::BUTTON, cx)
+                .control(tab, ("tab", at).into(), corners, cx)
         };
         let mut header = self.header("tabs-header", cx).start(accounts);
         let mut page = NavigationPage::new("tabs", title).background(style.main);

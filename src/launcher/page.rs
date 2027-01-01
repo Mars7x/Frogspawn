@@ -235,7 +235,7 @@ impl Launcher {
             }))
             .build_with(style, |at, tab| {
                 self.ring
-                    .control(tab, ("pane", at).into(), radius::BUTTON, cx)
+                    .control(tab, ("pane", at).into(), radius::TAB, cx)
             });
         let swap = Swap::new(
             SharedString::from(format!("pane-{}", one.id)),
