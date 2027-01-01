@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: iphone-preview-${{ github.ref }}
@@ -40,7 +41,19 @@ jobs:
           plutil -lint packaging/ios/Info.plist
           xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -fblocks -fsyntax-only packaging/ios/main.m
       - name: Build iPhone app and embed Horizon
-        run: packaging/ios/build.sh horizon device
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Reuse only the verified arm64 framework built from this exact Horizon pin.
+          previous="$RUNNER_TEMP/previous"
+          if [[ $(git -C horizon rev-parse HEAD) == 4e159faaf5f882b33a205a520631c2f12ee1f5d9 ]] &&
+             gh run download 53056106690 -n FrogspawnPreview-iPhone -D "$previous" &&
+             echo "328666ddcd051291afd1775486cfa06d46b5462bdc2ff7e74c861485892c09c3  $previous/FrogspawnPreview.ipa" | shasum -a 256 -c -; then
+            ditto -x -k "$previous/FrogspawnPreview.ipa" "$previous"
+            export HORIZON_PREBUILT="$previous/Payload/Frogspawn.app/Frameworks/HorizonGame.framework/HorizonGame"
+          fi
+          unset GH_TOKEN
+          packaging/ios/build.sh horizon device
       - name: Verify device architecture and embedded framework
         run: |
           ipa=target/ios/iphoneos/FrogspawnPreview.ipa

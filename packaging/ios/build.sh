@@ -19,7 +19,12 @@ export SDKROOT
 out="$here/../../target/ios/$sdk"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-(cd "$src" && cargo build --locked --release --target "$target" --target-dir "$out" -p horizon-ios)
+runtime="$out/$target/release/libhorizon_ios.dylib"
+if [[ -n ${HORIZON_PREBUILT:-} ]]; then
+    runtime="$HORIZON_PREBUILT"
+else
+    (cd "$src" && cargo build --locked --release --target "$target" --target-dir "$out" -p horizon-ios)
+fi
 stage=$(mktemp -d "$out/stage.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Payload/Frogspawn.app"
@@ -29,8 +34,10 @@ cp "$here/Info.plist" "$app/"
 if [[ $sdk == iphonesimulator ]]; then
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 fi
-cp "$out/$target/release/libhorizon_ios.dylib" "$framework/HorizonGame"
-install_name_tool -id @rpath/HorizonGame.framework/HorizonGame "$framework/HorizonGame"
+cp "$runtime" "$framework/HorizonGame"
+if [[ -z ${HORIZON_PREBUILT:-} ]]; then
+    install_name_tool -id @rpath/HorizonGame.framework/HorizonGame "$framework/HorizonGame"
+fi
 info="$framework/Info.plist"
 plutil -create xml1 "$info"
 plutil -insert CFBundleIdentifier -string io.github.Mars7x.FrogspawnPreview.HorizonGame "$info"

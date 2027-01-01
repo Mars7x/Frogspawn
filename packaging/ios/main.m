@@ -10,6 +10,14 @@ static NSDictionary *metadata(NSURL *root, NSString *file) {
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 
+static BOOL ready(NSURL *root) {
+    NSDictionary *manifest = metadata(root, @"horizon-resources.json");
+    NSDictionary *prepared = metadata(root, @"horizon-prepare.json");
+    return [manifest[@"minecraft"] isEqual:@"26.4.1"] && [manifest[@"schema"] isEqual:@7] &&
+        [prepared[@"output_version"] isEqual:@6] &&
+        [NSFileManager.defaultManager isReadableFileAtPath:[root URLByAppendingPathComponent:@"items.json"].path];
+}
+
 @interface Launcher : UIViewController
 @property(nonatomic, strong) UILabel *message;
 @property(nonatomic, strong) UIButton *play;
@@ -52,13 +60,10 @@ static NSDictionary *metadata(NSURL *root, NSString *file) {
 - (void)startGame {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *docs = [files URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    NSURL *resources = [docs URLByAppendingPathComponent:@"resources" isDirectory:YES];
-    NSDictionary *manifest = metadata(resources, @"horizon-resources.json");
-    NSDictionary *prepared = metadata(resources, @"horizon-prepare.json");
-    if (![manifest[@"minecraft"] isEqual:@"26.4.1"] || ![manifest[@"schema"] isEqual:@7] ||
-        ![prepared[@"output_version"] isEqual:@6] ||
-        ![files isReadableFileAtPath:[resources URLByAppendingPathComponent:@"items.json"].path]) {
-        self.message.text = @"In Files, copy the prepared 26.4.1 resources folder into On My iPhone → Frogspawn Preview, then tap Play again.";
+    NSURL *bundled = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"GameData" isDirectory:YES];
+    NSURL *resources = ready(bundled) ? bundled : [docs URLByAppendingPathComponent:@"resources" isDirectory:YES];
+    if (!ready(resources)) {
+        self.message.text = @"Game data is missing or incomplete. Install the personal IPA prepared by Frogspawn for Minecraft 26.4.1.";
         return;
     }
     NSURL *game = [docs URLByAppendingPathComponent:@"Rust Edition/game" isDirectory:YES];
