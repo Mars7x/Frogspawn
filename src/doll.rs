@@ -345,6 +345,63 @@ fn half_wing(quad: [Point; 4], sign: f32) -> Vec<[Point; 4]> {
     }
 }
 
+/// The plain preview has no atlas for its edges. Extrude only the exposed
+/// edges of its stepped outline, including the short ledges near the tips.
+fn plain_wing(wing: &Solid, sign: f32) -> Vec<Sheet> {
+    const EDGE: Colour = [65, 66, 82, 255];
+    let inside = |x: i32, y: i32| {
+        let outside = if sign > 0. { 9 - x } else { x };
+        (0..10).contains(&x)
+            && (0..20).contains(&y)
+            && outside + y / 2 >= 3
+            && outside + 2 * (19 - y) >= 6
+    };
+    let mut faces = Vec::new();
+    for side in [0, 1] {
+        faces.extend(wing.sheets(side, [0., 0., 10., 20.], false, |i, j| {
+            let x = if side == 0 { i } else { 9 - i } as i32;
+            let y = j as i32;
+            if !inside(x, y) {
+                return None;
+            }
+            Some(if !inside(x - 1, y) || !inside(x + 1, y) || y == 0 {
+                EDGE
+            } else {
+                [116, 119, 141, 255]
+            })
+        }));
+    }
+    for (side, dx, dy) in [(2, -1, 0), (3, 1, 0), (4, 0, -1), (5, 0, 1)] {
+        let mut pieces = Vec::new();
+        for y in 0..20 {
+            for x in 0..10 {
+                if !inside(x, y) || inside(x + dx, y + dy) {
+                    continue;
+                }
+                let u = x + dx.max(0);
+                let v = y + dy.max(0);
+                let at = |face, u: i32, v: i32| {
+                    let right = u as f32 / 10.;
+                    wing.point(
+                        face,
+                        if face == 0 { right } else { 1. - right },
+                        v as f32 / 20.,
+                        false,
+                    )
+                };
+                let (r, b) = (u + dy.abs(), v + dx.abs());
+                pieces.push([at(0, u, v), at(0, r, b), at(1, r, b), at(1, u, v)]);
+            }
+        }
+        faces.push(Sheet {
+            out: wing.way(WAYS[side][2]),
+            colour: EDGE,
+            pieces,
+        });
+    }
+    faces
+}
+
 impl Dressed {
     pub fn new(skin: &RgbaImage, slim: bool, cape: Option<&RgbaImage>) -> Dressed {
         let arm = if slim { 3. } else { 4. };
@@ -425,7 +482,7 @@ impl Dressed {
         });
         for sign in [-1., 1.] {
             let wing = Solid {
-                least: [-5., 5., -4.7],
+                least: [-5., 5., if cloth.is_some() { -4.7 } else { -3.6 }],
                 most: [5., 25., -1.6],
                 joint: Some(Joint {
                     at: [sign * 5., 25., -1.6],
@@ -434,47 +491,38 @@ impl Dressed {
                 }),
                 grown: [0.; 6],
             };
-            for (texture, part) in parts.into_iter().enumerate() {
-                let side = if sign < 0. && matches!(texture, 2 | 3) {
-                    5 - texture
-                } else {
-                    texture
-                };
-                let faces = wing.sheets(side, part, false, |i, j| {
-                    let i = if (sign < 0.) != (side == 5) {
-                        part[2] as u32 - 1 - i
+            let mut faces = Vec::new();
+            if let Some(image) = cloth {
+                for (texture, part) in parts.into_iter().enumerate() {
+                    let side = if sign < 0. && matches!(texture, 2 | 3) {
+                        5 - texture
                     } else {
-                        i
+                        texture
                     };
-                    let j = if side == 5 { 1 - j } else { j };
-                    if let Some(image) = cloth {
+                    faces.extend(wing.sheets(side, part, false, |i, j| {
+                        let i = if (sign < 0.) != (side == 5) {
+                            part[2] as u32 - 1 - i
+                        } else {
+                            i
+                        };
+                        let j = if side == 5 { 1 - j } else { j };
                         let colour = image.get_pixel(part[0] as u32 + i, part[1] as u32 + j).0;
-                        return (colour[3] >= 25).then_some(colour);
-                    }
-                    if side >= 2 {
-                        return None;
-                    }
-                    let outside = if side == 1 { i } else { 9 - i };
-                    if outside + j / 2 < 3 || outside + 2 * (19 - j) < 6 {
-                        return None;
-                    }
-                    Some(if i == 0 || i == 9 || j == 0 {
-                        [65, 66, 82, 255]
-                    } else {
-                        [116, 119, 141, 255]
-                    })
-                });
-                for mut face in faces {
-                    face.pieces = face
-                        .pieces
-                        .into_iter()
-                        .flat_map(|quad| half_wing(quad, sign))
-                        .collect();
-                    if !face.pieces.is_empty() {
-                        // Wing textures often leave the inner face empty.
-                        // Paint both sides, as for transparent skin overlays.
-                        wings.tops.push(face);
-                    }
+                        (colour[3] >= 25).then_some(colour)
+                    }));
+                }
+            } else {
+                faces = plain_wing(&wing, sign);
+            }
+            for mut face in faces {
+                face.pieces = face
+                    .pieces
+                    .into_iter()
+                    .flat_map(|quad| half_wing(quad, sign))
+                    .collect();
+                if !face.pieces.is_empty() {
+                    // Wing textures often leave the inner face empty.
+                    // Paint both sides, as for transparent skin overlays.
+                    wings.tops.push(face);
                 }
             }
         }
@@ -1007,6 +1055,39 @@ mod tests {
                 .filter(|row| row.clone().any(|p| p[0] > 80 && p[2] > 80 && p[1] == 0))
                 .count();
             assert!(rows > 200, "only {rows} rows of cloth visible at {yaw}");
+        }
+    }
+
+    #[test]
+    fn plain_wings_have_a_connected_profile_on_both_sides() {
+        let mut model = Dressed::new(&skin(), true, None).with_elytra(None);
+        model.head = Limb::default();
+        model.body = Limb::default();
+        model.arms = Default::default();
+        model.legs = Default::default();
+        for yaw in [PI / 2., -PI / 2.] {
+            let image = model.draw(
+                Pose {
+                    yaw,
+                    pitch: 0.,
+                    ..Pose::small()
+                },
+                330,
+                480,
+            );
+            let mut checked = 0;
+            for row in image.rows() {
+                let covered: Vec<_> = row.map(|p| p[3] > 100).collect();
+                if let Some(left) = covered.iter().position(|&p| p) {
+                    let right = covered.iter().rposition(|&p| p).unwrap();
+                    assert!(
+                        covered[left..=right].iter().all(|&p| p),
+                        "split at row {checked}"
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(checked > 200);
         }
     }
 
