@@ -21,6 +21,27 @@ finish-args:
   - --share=network
 
 modules:
+  - name: horizon
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/horizon/cargo
+        CARGO_PROFILE_RELEASE_LTO: "false"
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        RUSTFLAGS: "-C debuginfo=0"
+    build-commands:
+      - >-
+        cargo build --release --locked --offline -j 2
+        --config 'profile.release.package.horizon-client-lib.codegen-units=64'
+        --config 'profile.release.package.horizon-client.codegen-units=64'
+        --config 'profile.release.package.horizon-mod-wasm.codegen-units=32'
+        -p horizon-game -p horizon-prepare --no-default-features --features horizon-game/audio
+      - sh stage-horizon.sh . /app
+    sources:
+      - horizon-sources.json
+      - type: file
+        path: stage-horizon.sh
   - name: frogspawn
     buildsystem: simple
     build-options:

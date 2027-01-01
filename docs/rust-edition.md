@@ -7,34 +7,30 @@ remain Java. A Rust installation has its own worlds, settings and screenshots.
 It uses Horizon for Minecraft 26.4.1. Java loaders, Java mods and Java mod packs
 do not apply.
 
-The first launch uses the existing Minecraft download cache. Frogspawn fetches
-the pinned server jar and missing original libraries, then runs Horizon's
-preparer with the managed Java 25 runtime. Once prepared, resources live in
-`shared/horizon/26.4.1/resources`. Further launches run the preparer's check.
-Cancelling stops its private process group. Choose **Play** again to retry.
+Both regular Linux Flatpaks include the [Horizon runtime](https://github.com/horizon-rust/horizon/tree/4e159faaf5f882b33a205a520631c2f12ee1f5d9)
+and its resource preparer. Install the normal update over an earlier local
+build to keep using the same installations.
 
-## Local Flatpak build
+First play uses the existing Minecraft download cache. Frogspawn downloads
+missing game files, the pinned server jar and a temporary Temurin JDK 25.
+Horizon compiles its Java helpers against those verified files on the device.
+The temporary directory is removed after preparation. Later launches check
+the resources in `shared/horizon/26.4.1/resources` and reuse them when valid.
+Cancelling stops the preparer and its children. Choose Play again to retry.
 
-This option is available in the local Rust Edition bundle. The standard build
-remains Java-only. Build the launcher with a sibling Skaera checkout. Use a
-native Linux Horizon checkout at `4e159faaf5f882b33a205a520631c2f12ee1f5d9`.
-Build `horizon-game` with audio and `horizon-prepare` in release mode. Use
-Horizon’s matching compiled exporters from an authorized local preparation.
-The exporter directory contains `manifest.json`, `client` and `server`.
-With the Cargo dependencies cached and the Freedesktop 26.08 SDK installed,
-run the following from Frogspawn, substituting your paths.
+## Flatpak maintenance
 
-```sh
-packaging/flatpak/local-rust-edition.sh /path/to/horizon /path/to/exporters Frogspawn.flatpak
-```
+Follow the [normal build instructions](../README.md#build-it-yourself).
+The Horizon module builds from pinned sources offline after the builder
+downloads the inputs. When updating Horizon, run
+`python3 packaging/flatpak/horizon-sources.py /path/to/horizon` against
+the intended checkout, update the iPhone and local build pins, then check
+the game version and launch API. CI runs `packaging/flatpak/check-horizon.sh`
+on the build directory for both architectures before exporting bundles.
 
-The script builds a local bundle for the host architecture with Frogspawn's
-normal app ID. Installing it replaces the user build. The script itself does
-not install or publish anything. It includes the Horizon programs, exporter
-classes and sources, research lock and notices. Minecraft jars and prepared
-assets stay on the player's device. The client receives the selected
-Minecraft session through a one-use private file. The launcher keeps the
-Microsoft refresh credentials outside the game sandbox.
+For development, `local-rust-edition.sh` also accepts a prebuilt native
+checkout, the matching compiled exporter directory and an output filename.
+Keep game files, prepared resources and credentials out of the package.
 
 ## Maintaining one launcher
 

@@ -4,7 +4,7 @@
 
 <h1 align="center">Frogspawn</h1>
 
-<p align="center">A Minecraft: Java Edition launcher for Linux.</p>
+<p align="center">A Minecraft launcher for Linux with Java and Rust editions.</p>
 
 ![Frogspawn showing worlds and an installation to play](docs/images/frogspawn.png)
 
@@ -20,6 +20,8 @@ to play under another name. Download the game and any mods before going offline.
 Use the Microsoft profile for authenticated servers and online account services.
 
 ## Features
+
+Choose Java Edition or [Rust Edition](docs/rust-edition.md) when creating an installation. Both are included in the standard Flatpak.
 
 - Several versions side by side, each with its own worlds and settings
 - Games that see only their own files, never your other files or your account

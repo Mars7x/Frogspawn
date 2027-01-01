@@ -40,13 +40,39 @@ pub fn wanted(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Resul
 }
 
 fn newest(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Result<File> {
+    let path = store.shared().join("java").join(format!("{major}.tar.gz"));
+    package(fetcher, major, arch, "jre", path)
+}
+
+/// Prepare the compiler in a private scratch directory for source exporters.
+/// Never replace the Java runtime an installation may already be using.
+pub fn compiler(
+    fetcher: &Fetcher,
+    major: u32,
+    scratch: &Path,
+    progress: &Progress,
+) -> Result<PathBuf> {
+    let home = scratch.join("jdk");
+    let archive = package(
+        fetcher,
+        major,
+        Arch::here(),
+        "jdk",
+        scratch.join("jdk.tar.gz"),
+    )?;
+    progress.begin(archive.size.unwrap_or(0));
+    fetch(fetcher, &archive, &home, progress)?;
+    Ok(home)
+}
+
+fn package(fetcher: &Fetcher, major: u32, arch: Arch, image: &str, path: PathBuf) -> Result<File> {
     let arch = match arch {
         Arch::X86_64 => "x64",
         Arch::Aarch64 => "aarch64",
     };
     let list = fetcher.text(&format!(
         "https://api.adoptium.net/v3/assets/latest/{major}/hotspot\
-         ?architecture={arch}&image_type=jre&os=linux&vendor=eclipse"
+         ?architecture={arch}&image_type={image}&os=linux&vendor=eclipse"
     ));
     let list = list.map_err(|error| match error {
         // It's been paused before, over their own safety: said, not got round.
@@ -63,7 +89,7 @@ fn newest(fetcher: &Fetcher, store: &Store, major: u32, arch: Arch) -> Result<Fi
         .package;
     Ok(File {
         url: package.link,
-        path: store.shared().join("java").join(format!("{major}.tar.gz")),
+        path,
         check: Check::Sha256(package.checksum),
         size: Some(package.size),
     })
@@ -199,6 +225,25 @@ fn unpack(archive: &Path, to: &Path, from: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "downloads the Temurin JDK used for first-run preparation"]
+    fn first_run_compiler() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = compiler(
+            &Fetcher::default(),
+            25,
+            scratch.path(),
+            &Progress::default(),
+        )
+        .unwrap();
+        let output = std::process::Command::new(home.join("bin/javac"))
+            .arg("-version")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.starts_with(b"javac 25"));
+    }
 
     #[test]
     fn unpacks_the_folder_inside() {

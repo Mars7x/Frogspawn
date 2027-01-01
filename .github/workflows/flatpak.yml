@@ -65,7 +65,7 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .flatpak-builder/downloads
-          key: flatpak-downloads-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/io.github.Mars7x.Frogspawn.yml') }}
+          key: flatpak-downloads-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/*-sources.json') }}
       - name: Build
         run: |
           # The builder installs the SDK through flatpak, which needs a
@@ -74,6 +74,7 @@ jobs:
             --install-deps-from=flathub --repo=repo \
             --state-dir=.flatpak-builder \
             build packaging/flatpak/io.github.Mars7x.Frogspawn.yml
+          packaging/flatpak/check-horizon.sh build
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             repo frogspawn-${{ matrix.arch }}.flatpak io.github.Mars7x.Frogspawn master
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

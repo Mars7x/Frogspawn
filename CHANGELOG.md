@@ -4,6 +4,10 @@ What changed in Frogspawn, newest first.
 
 ## 2027.1.1
 
+### Added
+
+- Choose Rust Edition in New installation on both ARM64 and x86-64. The standard Flatpak includes Horizon and sets up resources on first play. Existing installations keep their worlds.
+
 ### Changed
 
 - Menus open beside their buttons on both phones and desktops. The button stays visible while the menu is open.

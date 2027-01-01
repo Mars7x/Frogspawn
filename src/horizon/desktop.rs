@@ -1,5 +1,6 @@
 use frogspawn_core::{
     fetch::{Fetcher, Progress},
+    java,
     plan::from_mojang,
     prepare,
     store::inside,
@@ -25,10 +26,17 @@ const PREPARE: &str = "/app/libexec/horizon-prepare";
 const BUNDLE: &str = "/app/share/frogspawn/horizon";
 
 pub fn available() -> bool {
-    [CLIENT, PREPARE]
-        .iter()
-        .all(|path| Path::new(path).is_file())
-        && Path::new(BUNDLE).join("exporters/manifest.json").is_file()
+    bundled(Path::new(BUNDLE))
+        && [CLIENT, PREPARE]
+            .iter()
+            .all(|path| Path::new(path).is_file())
+}
+
+fn bundled(root: &Path) -> bool {
+    root.join("research-lock.json").is_file()
+        && root
+            .join("mods/horizon/src/test/java/dev/horizonlab/parity/PrepareWorker.java")
+            .is_file()
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -88,9 +96,19 @@ pub fn ensure_resources(
     progress.check()?;
     let scratch = tempfile::tempdir_in(store.shared())?;
     let root = scratch.path();
-    for item in ["research-lock.json", "exporters", "mods"] {
+    for item in ["research-lock.json", "mods"] {
         std::os::unix::fs::symlink(Path::new(BUNDLE).join(item), root.join(item))?;
     }
+    // The standard bundle ships sources. Horizon compiles them against
+    // the player's verified files in scratch. Prepared worlds need no JDK.
+    let exporters = Path::new(BUNDLE).join("exporters");
+    let home = if exporters.join("manifest.json").is_file() {
+        std::os::unix::fs::symlink(exporters, root.join("exporters"))?;
+        store.java(version.java())
+    } else {
+        java::compiler(&fetcher, version.java(), root, progress)?
+    };
+    progress.check()?;
     let mut prepare = Command::new(PREPARE);
     prepare
         .current_dir(root)
@@ -107,7 +125,7 @@ pub fn ensure_resources(
         .arg("--assets-dir")
         .arg(store.assets())
         .arg("--java-home")
-        .arg(store.java(version.java()))
+        .arg(home)
         .arg("--server-jar")
         .arg(server);
     run_preparer(prepare, progress, report)
@@ -249,6 +267,18 @@ mod tests {
             result.unwrap_err().downcast_ref(),
             Some(frogspawn_core::Error::Stopped)
         ));
+    }
+
+    #[test]
+    fn source_bundle_does_not_need_precompiled_exporters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("research-lock.json"), "{}").unwrap();
+        assert!(!bundled(root));
+        let sources = root.join("mods/horizon/src/test/java/dev/horizonlab/parity");
+        std::fs::create_dir_all(&sources).unwrap();
+        std::fs::write(sources.join("PrepareWorker.java"), "").unwrap();
+        assert!(bundled(root));
     }
 
     #[test]
