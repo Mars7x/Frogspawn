@@ -53,6 +53,7 @@ xcrun --sdk "$sdk" clang -target "$arch" -isysroot "$SDKROOT" -O2 -fobjc-arc -fb
 cargo rustc --manifest-path "$here/../../Cargo.toml" -p frogspawn --locked --release --target "$target" \
     --target-dir "$out" --bin frogspawn -- \
     -C "link-arg=$stage/bridge.o" -C "link-arg=-F$app/Frameworks" \
+    -C link-arg=-framework -C link-arg=Security \
     -C link-arg=-framework -C link-arg=HorizonGame \
     -C link-arg=-Wl,-rpath,@executable_path/Frameworks -C link-arg=-Wl,-stack_size,0x4000000
 cp "$out/$target/release/frogspawn" "$app/Frogspawn"

@@ -52,7 +52,10 @@ jobs:
           lipo "$app/Frogspawn" -verify_arch arm64
           lipo "$app/Frameworks/HorizonGame.framework/HorizonGame" -verify_arch arm64
           otool -L "$app/Frogspawn" | grep -F '@rpath/HorizonGame.framework/HorizonGame'
-          nm -gU "$app/Frameworks/HorizonGame.framework/HorizonGame" | grep -F ' _horizon_ios_launch_observer'
+          nm -gU "$app/Frameworks/HorizonGame.framework/HorizonGame" > "$RUNNER_TEMP/game-symbols"
+          for symbol in launch_observer profile resume run; do
+            grep -F " _horizon_ios_$symbol" "$RUNNER_TEMP/game-symbols"
+          done
           plutil -extract UISupportedInterfaceOrientations json -o - "$app/Info.plist" | grep -F '"UIInterfaceOrientationPortrait"'
           shasum -a 256 "$ipa"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

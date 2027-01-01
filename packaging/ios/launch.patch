@@ -1,12 +1,29 @@
 --- a/crates/horizon-client/src/entry.rs
 +++ b/crates/horizon-client/src/entry.rs
-@@ -29,4 +29,22 @@
+@@ -29,4 +29,39 @@
  static NOTICE: std::sync::OnceLock<Notice> = std::sync::OnceLock::new();
 
 +// One embedded runtime per process. Only the main thread draws the launch frames.
 +#[cfg(target_os = "ios")]
 +thread_local! {
++    pub static FRAME: std::cell::Cell<Option<extern "C" fn(i32)>> = const { std::cell::Cell::new(None) };
++    pub static ON_RETURN: std::cell::Cell<Option<extern "C" fn()>> = const { std::cell::Cell::new(None) };
++    pub static PARKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    pub static PLAY_WORLD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 +    pub static LAUNCH: std::cell::Cell<Option<extern "C" fn(f32)>> = const { std::cell::Cell::new(None) };
++}
++
++#[cfg(target_os = "ios")]
++pub static PROFILE: std::sync::Mutex<Option<crate::auth::AuthSession>> = std::sync::Mutex::new(None);
++
++#[cfg(target_os = "ios")]
++pub(crate) fn saved_to_launcher() {
++    if let Some(done) = ON_RETURN.get()
++        && !PARKED.replace(true)
++    {
++        LAUNCH.set(None);
++        done();
++    }
 +}
 +
 +#[cfg(target_os = "ios")]
@@ -23,7 +40,7 @@
 +
  /// ios: how the host shows why loading failed. Set once, before [`prepare`].
  #[cfg(target_os = "ios")]
-@@ -38,4 +56,5 @@
+@@ -38,4 +73,5 @@
  #[cfg(target_os = "ios")]
  pub(crate) fn failure_shown(error: &str) -> bool {
 +    launch_frame(1.0, true);
@@ -31,9 +48,27 @@
          notice(
 --- a/crates/horizon-client/src/game/loop_split/game_window_events.rs
 +++ b/crates/horizon-client/src/game/loop_split/game_window_events.rs
-@@ -866,4 +866,14 @@
+@@ -691,4 +691,13 @@
+
+     pub(super) fn redraw_window(&mut self, event_loop: &dyn EventLoopCtl) -> Result<()> {
++        #[cfg(target_os = "ios")]
++        {
++            if crate::entry::PARKED.get() {
++                return Ok(());
++            }
++            if let Some(folder) = crate::entry::PLAY_WORLD.take() {
++                self.open_existing_world(&folder)?;
++            }
++        }
+         if let Some(timing) = &mut self.profile.perf.redraw {
+             timing.skip(if self.export.is_some() {
+@@ -866,4 +875,18 @@
                  || self.pack_reload.is_some(),
          );
++        #[cfg(target_os = "ios")]
++        if rendered && let Some(frame) = crate::entry::FRAME.get() {
++            frame(i32::from(playing));
++        }
 +        #[cfg(target_os = "ios")]
 +        if rendered && crate::entry::LAUNCH.get().is_some() {
 +            let waiting = self.pending_entry.is_some() || self.integrated_starting.is_some()
@@ -46,6 +81,24 @@
 +        }
          let refresh = self.renderer.as_ref().filter(|_| playing).and_then(|r| {
              frame_autotune::synced_refresh(r.config.present_mode, || self.debug_refresh_rate())
+--- a/crates/horizon-client/src/game/network/remote/connection.rs
++++ b/crates/horizon-client/src/game/network/remote/connection.rs
+@@ -989,4 +989,6 @@
+             self.show_title(title);
+             self.capture(false);
++            #[cfg(target_os = "ios")]
++            crate::entry::saved_to_launcher();
+             return Ok(());
+         }
+--- a/crates/horizon-client/src/game/runtime/launch_options.rs
++++ b/crates/horizon-client/src/game/runtime/launch_options.rs
+@@ -166,4 +166,6 @@
+                 .transpose()
+         };
++        #[cfg(target_os = "ios")]
++        let session = session.map(|s| s.or_else(|| crate::entry::PROFILE.lock().unwrap().take()));
+         match session {
+             Ok(Some(session)) => {
 --- a/crates/horizon-client/src/game/runtime/loading_screen.rs
 +++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
 @@ -189,4 +189,8 @@
@@ -84,17 +137,105 @@
 +            }
              Ok(false) => {}
              Err(e) => log::warn!("Horizon: frame failed: {e}"),
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -632,4 +632,9 @@
+     /// save, world entry, the control socket, pads), then the next frame.
+     pub(super) fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
++        #[cfg(target_os = "ios")]
++        if crate::entry::PARKED.get() {
++            event_loop.set_control_flow(ControlFlow::Wait);
++            return;
++        }
+         let _startup = if self.frames < 2 {
+             startup::quiet_step("window.idle")
+--- a/crates/horizon-client/src/game/world/saving.rs
++++ b/crates/horizon-client/src/game/world/saving.rs
+@@ -657,4 +657,6 @@
+                         self.finish_perf();
+                         self.finish_close_world()?;
++                        #[cfg(target_os = "ios")]
++                        crate::entry::saved_to_launcher();
+                     }
+                     self.clock.reset();
+--- a/crates/horizon-client-render/src/skins/processing.rs
++++ b/crates/horizon-client-render/src/skins/processing.rs
+@@ -101,4 +101,7 @@
+ }
+
++#[cfg(target_os = "ios")]
++pub static LOCAL_LOOK: std::sync::OnceLock<(String, String, bool)> = std::sync::OnceLock::new();
++
+ /// The cape the launcher gives an offline name (`HORIZON_OFFLINE_CAPE`, a
+ /// PNG's path; launcher/src/skins.rs), read once as `process_cape` lays it out.
+@@ -106,4 +109,9 @@
+     static CAPE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+     CAPE.get_or_init(|| {
++        #[cfg(target_os = "ios")]
++        let path = std::path::Path::new(&LOCAL_LOOK.get()?.1);
++        #[cfg(target_os = "ios")]
++        if path.as_os_str().is_empty() { return None; }
++        #[cfg(not(target_os = "ios"))]
+         let path = std::env::var_os("HORIZON_OFFLINE_CAPE").filter(|p| !p.is_empty())?;
+         let image = std::fs::read(&path)
+@@ -125,5 +133,13 @@
+     static SKIN: std::sync::OnceLock<Option<(Vec<u8>, bool)>> = std::sync::OnceLock::new();
+     SKIN.get_or_init(|| {
++        #[cfg(target_os = "ios")]
++        let path = std::path::Path::new(&LOCAL_LOOK.get()?.0);
++        #[cfg(target_os = "ios")]
++        if path.as_os_str().is_empty() { return None; }
++        #[cfg(not(target_os = "ios"))]
+         let path = std::env::var_os("HORIZON_OFFLINE_SKIN").filter(|p| !p.is_empty())?;
++        #[cfg(target_os = "ios")]
++        let model = if LOCAL_LOOK.get()?.2 { "slim" } else { "classic" };
++        #[cfg(not(target_os = "ios"))]
+         let model = std::env::var("HORIZON_OFFLINE_SKIN_MODEL").unwrap_or_default();
+         read_offline_skin(std::path::Path::new(&path), &model)
 --- a/ios/rust/horizon-ios/src/lib.rs
 +++ b/ios/rust/horizon-ios/src/lib.rs
-@@ -18,4 +18,11 @@
+@@ -18,4 +18,12 @@
  static GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
      horizon_mod_package::game_identity::MARK;
 +
 +/// Called by the launcher immediately before entering the game on the same thread.
 +#[cfg(target_os = "ios")]
 +#[unsafe(no_mangle)]
-+pub extern "C" fn horizon_ios_launch_observer(report: extern "C" fn(f32)) {
++pub extern "C" fn horizon_ios_launch_observer(report: extern "C" fn(f32), frame: extern "C" fn(i32)) {
++    horizon_client::entry::FRAME.set(Some(frame));
 +    horizon_client::entry::LAUNCH.set(Some(report));
 +}
 
  /// Starts the game with `argc` arguments (no program name), on the main thread. Never returns.
+@@ -100,2 +108,31 @@
+     });
+ }
++
++/// # Safety
++/// All strings are valid C strings borrowed for this call on the UIKit thread.
++#[cfg(target_os = "ios")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn horizon_ios_profile(
++    session: *const c_char, skin: *const c_char, cape: *const c_char, slim: c_int,
++    done: extern "C" fn(),
++) -> c_int {
++    let text = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
++    let session = text(session);
++    if !session.is_empty() {
++        let Ok(player) = horizon_client::auth::AuthSession::parse(&session) else { return 0 };
++        *horizon_client::entry::PROFILE.lock().unwrap() = Some(player);
++    }
++    horizon_client::entry::ON_RETURN.set(Some(done));
++    let _ = horizon_client::skins::LOCAL_LOOK.set((text(skin), text(cape), slim != 0));
++    1
++}
++
++/// # Safety
++/// The UIKit thread supplies the folder as a borrowed C string (empty for title).
++#[cfg(target_os = "ios")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn horizon_ios_resume(folder: *const c_char) {
++    let folder = unsafe { CStr::from_ptr(folder) }.to_string_lossy().into_owned();
++    horizon_client::entry::PLAY_WORLD.set((!folder.is_empty()).then_some(folder));
++    horizon_client::entry::PARKED.set(false);
++}

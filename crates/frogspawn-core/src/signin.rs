@@ -229,14 +229,18 @@ impl Door {
     /// internet it's the last one, which still opens their own worlds. Someone
     /// who never signed in has none, and doesn't play.
     pub fn player(&self, store: &Store, member: &Member) -> Result<Player> {
-        let mut pass = kept(store).remove(&member.id).ok_or(Refused::SignedOut)?;
+        let mut pass = read_passes(store)?
+            .remove(&member.id)
+            .ok_or(Refused::SignedOut)?;
         let mut name = member.name.clone();
         if pass.until < now() + SOON {
             // A background wardrobe check and Play can need the same renewal.
             // Re-read after waiting so a rotating pass is only used once.
             static RENEW: Mutex<()> = Mutex::new(());
             let _renew = RENEW.lock().unwrap_or_else(PoisonError::into_inner);
-            pass = kept(store).remove(&member.id).ok_or(Refused::SignedOut)?;
+            pass = read_passes(store)?
+                .remove(&member.id)
+                .ok_or(Refused::SignedOut)?;
             if pass.until >= now() + SOON {
                 return Ok(Player {
                     name,
@@ -533,15 +537,33 @@ fn worn(who: &Value) -> Option<Worn> {
     })
 }
 
+#[cfg(not(target_os = "ios"))]
 fn passes(store: &Store) -> PathBuf {
     store.settings().with_file_name("passes.json")
 }
 
+fn read_passes(store: &Store) -> Result<BTreeMap<String, Pass>> {
+    #[cfg(target_os = "ios")]
+    let bytes = {
+        let _ = store;
+        let bytes = frogspawn_ios::read_accounts().map_err(Refused::Unknown)?;
+        if bytes.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        bytes
+    };
+    #[cfg(not(target_os = "ios"))]
+    let bytes = match std::fs::read(passes(store)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(Refused::Unknown(error.to_string())),
+    };
+    serde_json::from_slice(&bytes)
+        .map_err(|_| Refused::Unknown("Couldn’t read saved accounts".into()))
+}
+
 fn kept(store: &Store) -> BTreeMap<String, Pass> {
-    let bytes = std::fs::read(passes(store)).ok();
-    bytes
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    read_passes(store).unwrap_or_default()
 }
 
 /// Keeps `pass` for the member called `id`, or with none forgets theirs.
@@ -549,16 +571,17 @@ fn keep(store: &Store, id: &str, pass: Option<Pass>) -> Result<()> {
     // Two may be kept at once, and neither may be lost.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut all = kept(store);
+    let mut all = read_passes(store)?;
     match pass {
         Some(pass) => all.insert(id.to_owned(), pass),
         None => all.remove(id),
     };
-    let saved = serde_json::to_vec(&all)
-        .map_err(|error| error.to_string())
-        // Only the user can read a file made this way.
-        .and_then(|bytes| write(&passes(store), &bytes).map_err(|error| error.to_string()));
-    saved.map_err(Refused::Unknown)
+    let bytes = serde_json::to_vec(&all).map_err(|e| Refused::Unknown(e.to_string()))?;
+    #[cfg(target_os = "ios")]
+    return frogspawn_ios::save_accounts(if all.is_empty() { &[] } else { &bytes })
+        .map_err(Refused::Unknown);
+    #[cfg(not(target_os = "ios"))]
+    write(&passes(store), &bytes).map_err(|e| Refused::Unknown(e.to_string()))
 }
 
 /// The local entitlement survives sign-out. It contains no login data and
@@ -740,6 +763,15 @@ mod tests {
     fn sign_in(door: &Door, store: &Store) -> Result<Member> {
         let code = door.ask()?;
         door.wait(store, &code, &Progress::default(), || {})
+    }
+
+    #[test]
+    fn unreadable_accounts_survive_an_attempt_to_update_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        write(&passes(&store), b"incomplete").unwrap();
+        assert!(keep(&store, ID, None).is_err());
+        assert_eq!(std::fs::read(passes(&store)).unwrap(), b"incomplete");
     }
 
     #[test]

@@ -950,6 +950,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "flate2",
+ "frogspawn-ios",
  "log",
  "rustix",
  "serde",
@@ -972,6 +973,7 @@ name = "frogspawn-ios"
 version = "2026.12.31"
 dependencies = [
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

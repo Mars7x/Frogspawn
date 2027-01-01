@@ -212,6 +212,8 @@ struct PendingChange {
 pub struct Launcher {
     #[cfg(target_os = "ios")]
     starting: Option<(String, Place)>,
+    #[cfg(target_os = "ios")]
+    runtime: Option<crate::horizon::Runtime>,
     /// How much news there has been.
     heard: u64,
     store: Store,
@@ -482,6 +484,8 @@ impl Launcher {
         let mut launcher = Launcher {
             #[cfg(target_os = "ios")]
             starting: None,
+            #[cfg(target_os = "ios")]
+            runtime: None,
             settings: Settings::read(&store),
             all: Vec::new(),
             versions: Versions::Asked,
@@ -814,10 +818,30 @@ impl Launcher {
             News::Crash(id, crash) => self.explain(&id, crash, window, cx),
             News::Storage(kept, free) => self.kept = Some((kept, free)),
             #[cfg(target_os = "ios")]
-            News::Launch(one, place) => {
+            News::Returned(fps, thermal) => {
+                if fps > 0 {
+                    let state = match thermal {
+                        0 => "nominal",
+                        1 => "fair",
+                        2 => "serious",
+                        3 => "critical",
+                        _ => "unknown",
+                    };
+                    let toast = Toast::new(format!("{fps} FPS average"))
+                        .detail(format!("Thermal state at exit: {state}"));
+                    self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
+                }
+                if let Some((id, _)) = self.starting.take() {
+                    self.look_at(&id);
+                    self.ask(Ask::Screenshots);
+                }
+                cx.notify();
+            }
+            #[cfg(target_os = "ios")]
+            News::Launch(one, place, account, profile) => {
                 // Draw the launcher cover before transferring the main loop to UIKit.
                 cx.on_next_frame(window, move |launcher, _, cx| {
-                    launcher.launch(one, place, cx)
+                    launcher.launch(one, place, account, profile, cx)
                 });
             }
             #[cfg(target_os = "linux")]

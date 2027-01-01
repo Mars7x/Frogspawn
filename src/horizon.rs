@@ -84,3 +84,89 @@ fn mobile_library_reopens_the_original_game_and_only_creates_rust_installations(
             .all(|one| one.horizon && one.version == VERSION && one.loader.is_none())
     );
 }
+
+/// Horizon's Microsoft session format. The refresh token stays in Frogspawn.
+pub fn session(player: &frogspawn_core::launch::Player) -> serde_json::Value {
+    serde_json::json!({
+        "name": player.name,
+        "uuid": player.id,
+        "access_token": player.token,
+        "user_type": "msa"
+    })
+}
+
+/// Horizon binds the process to one game directory, account and texture cache.
+#[cfg(any(target_os = "ios", test))]
+#[derive(PartialEq, Eq)]
+pub struct Runtime {
+    installation: String,
+    member: Option<String>,
+    skin: String,
+    cape: Option<String>,
+    slim: bool,
+    distance: u8,
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Runtime {
+    pub fn new(id: &str, account: &crate::settings::Account, distance: u8) -> Self {
+        Self {
+            installation: id.to_owned(),
+            member: account.member.clone(),
+            skin: account.skin.clone(),
+            cape: account.cape.clone(),
+            slim: account.slim,
+            distance,
+        }
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub fn prepare_game(
+    store: &Store,
+    account: &crate::settings::Account,
+) -> std::result::Result<frogspawn_ios::Profile, String> {
+    use frogspawn_core::{
+        signin::{Door, Member},
+        skins,
+    };
+    let resources = frogspawn_ios::resources()?;
+    let session = if let Some(id) = &account.member {
+        let member = Member {
+            id: id.clone(),
+            name: account.name.clone(),
+            skin: None,
+            capes: Vec::new(),
+        };
+        let player = Door::open()
+            .player(store, &member)
+            .map_err(|e| e.to_string())?;
+        Some(session(&player).to_string())
+    } else {
+        None
+    };
+    Ok(frogspawn_ios::Profile {
+        resources,
+        session,
+        skin: skins::skin(store, &account.skin, account.slim),
+        cape: account
+            .cape
+            .as_deref()
+            .and_then(|id| skins::cape(store, id)),
+        slim: account.slim,
+    })
+}
+
+#[test]
+fn embedded_game_only_reuses_the_same_installation_player_and_appearance() {
+    let mut who = crate::settings::Account::default();
+    let runtime = Runtime::new("a", &who, 8);
+    assert!(runtime == Runtime::new("a", &who, 8));
+    assert!(runtime != Runtime::new("b", &who, 8));
+    assert!(runtime != Runtime::new("a", &who, 16));
+    who.slim = !who.slim;
+    assert!(runtime != Runtime::new("a", &who, 8));
+    who.slim = !who.slim;
+    who.member = Some("other".into());
+    assert!(runtime != Runtime::new("a", &who, 8));
+}

@@ -588,7 +588,7 @@ impl Launcher {
         });
         let each: Vec<_> = each.collect();
         let mut actions = Menu::new();
-        if self.can_add_offline_account() {
+        if cfg!(target_os = "linux") && self.can_add_offline_account() {
             let offline = MenuItem::new("add-offline", "Add an offline account")
                 .icon("list-add")
                 .on_activate(Self::act(cx, |launcher, window, cx| {
@@ -611,11 +611,11 @@ impl Launcher {
             .icon(icon)
             .on_activate(Self::act(cx, |launcher, _, cx| launcher.remove_account(cx)));
         let menu = Menu::new().items(each);
-        let menu = if cfg!(target_os = "ios") {
-            menu
-        } else {
-            menu.section(None::<SharedString>, actions.item(add).item(remove))
-        };
+        let mut actions = actions.item(add);
+        if cfg!(target_os = "linux") || me.member.is_some() {
+            actions = actions.item(remove);
+        }
+        let menu = menu.section(None::<SharedString>, actions);
         let button = MenuButton::new("player")
             .picture(self.face(&me).unwrap_or_else(|| crate::HEAD.into()))
             .label(name)

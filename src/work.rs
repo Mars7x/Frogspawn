@@ -77,6 +77,7 @@ pub enum Ask {
     #[cfg(target_os = "ios")]
     Play {
         installation: Installation,
+        account: Account,
         place: Place,
     },
     #[cfg(target_os = "linux")]
@@ -160,7 +161,14 @@ pub enum News {
     Ready(String, Result<(), Stopped>),
     /// Export of Minecraft resources for this launch.
     #[cfg(target_os = "ios")]
-    Launch(Installation, Place),
+    Launch(
+        Installation,
+        Place,
+        Account,
+        Result<frogspawn_ios::Profile, String>,
+    ),
+    #[cfg(target_os = "ios")]
+    Returned(i32, i32),
     #[cfg(target_os = "linux")]
     Preparing(Arc<Progress>, f32),
     /// The game's display is open.
@@ -232,8 +240,21 @@ pub enum News {
 pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
+    #[cfg(target_os = "ios")]
+    {
+        let channel = tell.clone();
+        frogspawn_ios::on_return(move |fps, thermal| {
+            let _ = channel.try_send(News::Returned(fps, thermal));
+        });
+    }
     frogspawn_core::mods::undo_unfinished(&store);
     let first = First::read(&store, &tell);
+    #[cfg(target_os = "ios")]
+    away("resource cache", || {
+        if let Err(error) = frogspawn_ios::preserve_resources() {
+            log::warn!("Couldn’t cache bundled resources for later updates: {error}");
+        }
+    });
     away("work", move || {
         // Before anything can be played.
         #[cfg(target_os = "linux")]
@@ -503,7 +524,11 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         Ask::Play {
             installation,
             place,
-        } => News::Launch(installation, place),
+            account,
+        } => {
+            let profile = crate::horizon::prepare_game(store, &account);
+            News::Launch(installation, place, account, profile)
+        }
         #[cfg(target_os = "linux")]
         Ask::Play {
             installation,

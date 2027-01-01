@@ -48,11 +48,21 @@ The embedded client reports startup progress to the launcher until it presents
 the first usable game frame, interactive menu or error. The iOS build applies
 `packaging/ios/launch.patch` to a private copy of the pinned Horizon source.
 
-The embedded Horizon runtime uses its offline single-player developer profile.
-Local skin previews do not change that profile in the game. Microsoft sign-in,
-Java Edition and multiplayer are unavailable. The CI artifact contains no
-game assets or accounts. Horizon owns the main loop until exit. Relaunch
-Frogspawn to switch installations.
+Use the player menu to add a Microsoft account. Saved credentials use
+the iOS Keychain. Frogspawn passes the game session in memory. The local
+developer profile remains available for offline single-player. The game
+uses the selected skin, arm model and cape as fallbacks when the player
+has no resolved online textures. Java Edition is unavailable on iPhone.
+
+Save and quit a single-player world to return to Frogspawn. Open another
+world in the same installation with the same player to reuse the game.
+Horizon owns one runtime per process. Quit and reopen Frogspawn to switch
+installations, players, appearance or render distance after the first launch.
+
+For device testing, play for several seconds before saving. The return
+notification reports the average successful gameplay render rate and
+iOS thermal state at exit. This is a local measurement of rendered frames.
+It cannot establish display pacing or device temperature in degrees.
 
 On a Mac with Xcode, the matching Horizon checkout above and a Rust toolchain
 compatible with that checkout, run from the Frogspawn root:
@@ -73,7 +83,10 @@ on the computer with your prepared Rust Edition installation. This discovers
 the local Frogspawn resources and creates a separate `FrogspawnPersonal.ipa`.
 Keep that copy private. Sign it and its framework with your sideloading tool,
 install it and tap **Play**. Game data is read directly from the app bundle.
-Existing previews with compatible resources in Documents still work.
+On first use, Frogspawn also tries to clone the bundled data into the app’s
+private cache in the background. A compatible update without bundled data
+can reuse that cache if iOS retains it. Uninstalling clears it. Existing
+previews with compatible resources in Documents still work.
 The app checks the resource metadata and opens
 the chosen installation’s game folder. Start with a disposable world.
 The developer profile has a different player ID from a signed-in profile,

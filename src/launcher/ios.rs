@@ -17,14 +17,37 @@ impl Launcher {
             return;
         }
         if let Some(one) = self.one(id).filter(|one| one.horizon).cloned() {
+            let account = self.me();
+            let requested = crate::horizon::Runtime::new(id, &account, self.settings.distance);
+            if self
+                .runtime
+                .as_ref()
+                .is_some_and(|active| *active != requested)
+            {
+                self.fail("Reopen Frogspawn", "Quit and reopen to change installation, account, appearance or render distance.", cx);
+                return;
+            }
             self.starting = Some((id.into(), place.clone()));
             self.ask(Ask::Play {
                 installation: one,
+                account,
                 place,
             });
         }
     }
-    pub(super) fn launch(&mut self, one: Installation, place: Place, cx: &mut Context<Self>) {
+    pub(super) fn launch(
+        &mut self,
+        one: Installation,
+        place: Place,
+        account: crate::settings::Account,
+        profile: Result<frogspawn_ios::Profile, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.me() != account {
+            self.starting = None;
+            self.fail("Player changed", "Choose Play again.", cx);
+            return;
+        }
         let world = match place {
             Place::World(folder) => Some(folder),
             Place::Title => None,
@@ -33,11 +56,17 @@ impl Launcher {
                 return;
             }
         };
-        if let Err(e) =
-            frogspawn_ios::launch(&one.game_folder(&self.store), world, self.settings.distance)
-        {
-            self.starting = None;
-            self.fail("Couldn't start Rust Edition", e, cx)
+        let distance = self.settings.distance;
+        match profile.and_then(|profile| {
+            frogspawn_ios::launch(&one.game_folder(&self.store), world, distance, profile)
+        }) {
+            Ok(()) => {
+                self.runtime = Some(crate::horizon::Runtime::new(&one.id, &account, distance))
+            }
+            Err(e) => {
+                self.starting = None;
+                self.fail("Couldn't start Rust Edition", e, cx)
+            }
         }
     }
 
@@ -49,6 +78,9 @@ impl Launcher {
     ) -> Option<AnyElement> {
         let (id, place) = self.starting.as_ref()?;
         let Some(progress) = frogspawn_ios::progress() else {
+            if !frogspawn_ios::running() {
+                self.runtime = None;
+            }
             self.starting = None;
             self.fail(
                 "Launch interrupted",

@@ -9,3 +9,6 @@ serde_json.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"
+
+[dev-dependencies]
+tempfile.workspace = true

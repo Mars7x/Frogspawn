@@ -182,15 +182,7 @@ fn write_session(path: &Path, player: &Player) -> std::io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(path)?;
-    serde_json::to_writer(
-        file,
-        &serde_json::json!({
-            "name": player.name,
-            "uuid": player.id,
-            "access_token": player.token,
-            "user_type": "msa"
-        }),
-    )?;
+    serde_json::to_writer(file, &crate::horizon::session(player))?;
     Ok(())
 }
 
