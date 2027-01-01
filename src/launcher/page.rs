@@ -293,7 +293,7 @@ impl Launcher {
                     .label("Back")
                     .shortcut("alt-left")
                     .build(style);
-                self.ring.control(back, "back".into(), radius::PILL, cx)
+                self.ring.control(back, "back".into(), radius::HIGHLIGHT, cx)
             }
             false => back_button("back", Some(&self.ring), "go-previous", false, style, cx),
         };
