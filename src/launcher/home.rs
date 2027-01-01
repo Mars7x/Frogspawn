@@ -165,7 +165,7 @@ impl Launcher {
 
     /// How tall the large card is, its picture and its words.
     fn hero_tall(window: &Window, phone: bool) -> f32 {
-        let part = f32::from(window.viewport_size().height) * 0.42;
+        let part = f32::from(window.page_size().height) * 0.42;
         match phone {
             true => part.clamp(200., 310.),
             // No less than what's beside it needs.

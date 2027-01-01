@@ -365,7 +365,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 [[package]]
 name = "blade-graphics"
 version = "0.7.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "ash",
  "ash-window",
@@ -388,7 +388,7 @@ dependencies = [
 [[package]]
 name = "blade-macros"
 version = "0.3.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -398,7 +398,7 @@ dependencies = [
 [[package]]
 name = "blade-util"
 version = "0.3.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "blade-graphics",
  "bytemuck",
@@ -409,6 +409,15 @@ name = "block"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d8c1fef690941d3e7788d328517591fecc684c084084702d6ff1641e993699a"
+
+[[package]]
+name = "block2"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
+dependencies = [
+ "objc2",
+]
 
 [[package]]
 name = "blocking"
@@ -636,7 +645,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.19.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb",
@@ -1416,7 +1425,7 @@ dependencies = [
 [[package]]
 name = "kbvm"
 version = "0.2.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "arrayvec",
  "bstr",
@@ -1739,6 +1748,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
+ "block2",
  "objc2",
 ]
 
@@ -2338,8 +2348,8 @@ checksum = "56199f7ddabf13fe5074ce809e7d3f42b42ae711800501b5b16ea82ad029c39d"
 
 [[package]]
 name = "skaera"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "skaera-core",
  "skaera-ios",
@@ -2350,8 +2360,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-core"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2391,8 +2401,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-decode"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "bytemuck",
  "half",
@@ -2413,11 +2423,12 @@ dependencies = [
 
 [[package]]
 name = "skaera-ios"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "anyhow",
  "async-task",
+ "block2",
  "futures",
  "log",
  "objc2",
@@ -2431,8 +2442,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-macros"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2441,8 +2452,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-portal"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "futures-lite",
  "zbus",
@@ -2450,8 +2461,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-render"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "anyhow",
  "blade-graphics",
@@ -2468,8 +2479,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-wayland"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2499,8 +2510,8 @@ dependencies = [
 
 [[package]]
 name = "skaera-widgets"
-version = "0.2.40"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+version = "0.2.42"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "futures-lite",
  "jiff",
@@ -2653,7 +2664,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.9.0"
-source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.40#e9535453354efc1884c2f2ee8607c89f564b12f9"
+source = "git+https://github.com/Mars7x/Skaera?tag=v0.2.42#1d317965c3ba254ee66d48b830a4db885199eee4"
 dependencies = [
  "arrayvec",
  "grid",

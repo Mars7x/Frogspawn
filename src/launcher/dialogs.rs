@@ -51,9 +51,18 @@ impl Launcher {
         let agree = Self::act(cx, Self::agree);
         let ring = self.ring.clone();
         let shut = Self::act(cx, |launcher, _, _| launcher.close_dialog());
+        // Skaera applies the initial field after layout on desktop. A phone
+        // keeps focus on the sheet until the user chooses a field.
+        let initial = match &open {
+            Open::AddServer => Some(self.address.focus_handle(cx)),
+            Open::NewHorizon | Open::NewInstallation | Open::Edit(_) | Open::OfflineAccount
+            | Open::NewWorld => Some(self.name.focus_handle(cx)),
+            _ => None,
+        };
         let form =
             move |id: &'static str, title: &'static str, does: &'static str, enabled: bool| {
                 Dialog::new(id)
+                    .when_some(initial.as_ref(), |form, field| form.initial_focus(field))
                     .title(title)
                     .cancel("Cancel")
                     .action("agree", does, ResponseAppearance::Suggested)
@@ -247,7 +256,6 @@ impl Launcher {
                 )
                 .into_any_element(),
             Open::AddServer => form("add-server-form", "Add server", "Add", true)
-                .initial_focus(&self.address.focus_handle(cx))
                 .child(
                     div()
                         .flex()

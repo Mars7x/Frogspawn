@@ -193,7 +193,7 @@ impl Launcher {
         let (content_width, preview_height) = if single {
             let (w, h) = shots[0].dimensions.unwrap_or((16, 9));
             let ratio = w as f32 / h as f32;
-            let room = (f32::from(window.viewport_size().height) - 206.).max(140.);
+            let room = (f32::from(window.page_size().height) - 206.).max(140.);
             let wide = width.min(778.).min(room * ratio).floor().max(1.);
             let tall = (wide / ratio).round().max(1.);
             if !self.phone {

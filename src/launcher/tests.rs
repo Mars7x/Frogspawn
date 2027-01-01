@@ -473,6 +473,39 @@ fn worlds_and_servers_play_from_the_first_page(cx: &mut TestAppContext) {
     }));
 }
 
+#[skaera::test]
+fn new_world_waits_for_a_tap_and_keeps_play_still(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = tried.make();
+    tried.hear(News::Ready(id.clone(), Ok(())));
+    let one = tried.has(|launcher| launcher.all[0].clone());
+    let mut holds = crate::holds::look(&tried.store, &one);
+    holds.opens = true;
+    tried.hear(News::Holds([(id, holds)].into()));
+    let window = &mut *tried.window;
+    window.simulate_typing_on_screen();
+    window.simulate_keyboard(px(34.), size(px(430.), px(898.)));
+    window.run_until_parked();
+    let hero = window.debug_bounds("hero-last").unwrap();
+    let launcher = tried.launcher.clone();
+    launcher.update_in(window, |launcher, window, cx| {
+        launcher.show_dialog(Open::NewWorld, window, cx);
+        cx.notify();
+    });
+    window.run_until_parked();
+    let field = launcher.read_with(window, |launcher, cx| launcher.name.focus_handle(cx));
+    window.update(|window, _| assert!(!field.is_focused(window)));
+    let name = window.debug_bounds("name").unwrap();
+    window.simulate_click(name.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, _| assert!(field.is_focused(window)));
+    for kept in [150., 350., 170., 34.] {
+        window.simulate_keyboard(px(kept), size(px(430.), px(932. - kept)));
+        window.run_until_parked();
+        assert_eq!(window.debug_bounds("hero-last"), Some(hero));
+    }
+}
+
 /// What a world has to say is beside its picture, as tall, and under it on a
 /// phone. So is what's in an installation.
 #[skaera::test]

@@ -447,7 +447,9 @@ impl Launcher {
         self.words.update(cx, |words, cx| words.clear(cx));
         self.browse_scroll.to_top();
         self.go(id.map_or(Page::Packs, Page::Browse), window, cx);
-        window.focus(&skaera::Focusable::focus_handle(&self.words, cx));
+        if !window.types_on_screen() {
+            window.focus(&skaera::Focusable::focus_handle(&self.words, cx));
+        }
         self.seek(false, cx);
     }
 

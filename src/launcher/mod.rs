@@ -1307,7 +1307,7 @@ impl Launcher {
         self.tab = tab;
     }
 
-    fn show_dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_dialog(&mut self, open: Open, _window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "ios")]
         let open = match open {
             Open::Add | Open::NewInstallation => Open::NewHorizon,
@@ -1385,11 +1385,6 @@ impl Launcher {
                 field.set_text(typed, cx);
                 field.select_all(cx);
             });
-            let first = match open {
-                Open::AddServer => &self.address,
-                _ => &self.name,
-            };
-            window.focus(&first.focus_handle(cx));
         }
         self.refused = None;
         self.open = Some(open);
