@@ -8,7 +8,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 APP = 'Payload/Frogspawn.app/'
 DATA = APP + 'GameData/'
-SHARED = Path('frogspawn/shared/horizon/26.4.1/resources')
+VERSION = (Path(__file__).resolve().parents[2]/'data/horizon-version.txt').read_text().strip()
+SHARED = Path('frogspawn/shared/horizon')/VERSION/'resources'
 
 
 def installed():
@@ -22,7 +23,7 @@ def installed():
 def runtime_files(root):
     manifest = json.loads((root/'horizon-resources.json').read_bytes())
     prepared = json.loads((root/'horizon-prepare.json').read_bytes())
-    if (manifest.get('minecraft'), manifest.get('schema'), prepared.get('output_version')) != ('26.4.1', 7, 6):
+    if (manifest.get('minecraft'), manifest.get('schema'), prepared.get('output_version')) != (VERSION, 7, 6):
         raise ValueError('Incompatible Horizon resources')
     for name in ('items.json', 'gameplay-facts.json', 'assets/minecraft/sounds.json', 'facts.json'):
         if not (root/name).stat().st_size:

@@ -1,5 +1,5 @@
-//! Frogspawn: Minecraft: Java Edition for Linux, each game in a sandbox of
-//! its own and inside the launcher's window.
+//! One Frogspawn launcher for Linux and iOS. Linux runs a sandboxed game
+//! inside the launcher window. iOS hosts Rust Edition in the same process.
 //!
 //! What a version needs and how it's started is in `frogspawn-core`, and the
 //! display a game draws to in `frogspawn-stage`. Here: the window

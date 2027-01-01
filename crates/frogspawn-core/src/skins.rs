@@ -133,6 +133,32 @@ pub fn remove(store: &Store, kind: Kind, id: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Both archives and prepared Rust Edition assets use these texture paths.
+/// Older archives may lack some models. Keep any already found in another source.
+fn load_builtin(
+    store: &Store,
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>>,
+) -> Result<()> {
+    for (arms, slim) in [("wide", false), ("slim", true)] {
+        for id in BUILT_IN {
+            let path = place(store, id, slim).expect("built-in skin");
+            if !path.is_file()
+                && let Some(bytes) = read(&format!(
+                    "assets/minecraft/textures/entity/player/{arms}/{id}.png"
+                ))?
+            {
+                write(&path, &bytes)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read built-in skins from an unpacked Minecraft resource directory.
+pub fn unpack_resources(store: &Store, root: &std::path::Path) -> Result<()> {
+    load_builtin(store, |name| Ok(Some(std::fs::read(root.join(name))?)))
+}
+
 /// Takes the game's own skins out of a version that's here. Those before 1.19.3
 /// have two of them, elsewhere, and are passed over.
 pub fn unpack(store: &Store) -> Result<()> {
@@ -148,18 +174,14 @@ pub fn unpack(store: &Store) -> Result<()> {
         let Ok(mut jar) = zip::ZipArchive::new(jar) else {
             continue;
         };
-        for arms in ["wide", "slim"] {
-            for id in BUILT_IN {
-                let inside = format!("assets/minecraft/textures/entity/player/{arms}/{id}.png");
-                let Ok(file) = jar.by_name(&inside) else {
-                    continue;
-                };
-                let mut bytes = Vec::new();
-                file.take(LIMIT as u64).read_to_end(&mut bytes)?;
-                let path = store.looks().join("game").join(arms);
-                write(&path.join(format!("{id}.png")), &bytes)?;
-            }
-        }
+        load_builtin(store, |name| {
+            let Ok(file) = jar.by_name(name) else {
+                return Ok(None);
+            };
+            let mut bytes = Vec::new();
+            file.take(LIMIT as u64).read_to_end(&mut bytes)?;
+            Ok(Some(bytes))
+        })?;
         if BUILT_IN.iter().all(|id| there(id)) {
             break;
         }
@@ -191,6 +213,34 @@ mod tests {
         bytes.extend(height.to_be_bytes());
         bytes.extend([8, 6, 0, 0, 0]);
         bytes
+    }
+
+    #[test]
+    fn bundled_skins_fill_in_missing_archive_models() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path());
+        let root = folder.path().join("resources");
+        for model in ["wide", "slim"] {
+            for id in BUILT_IN {
+                let file = format!("assets/minecraft/textures/entity/player/{model}/{id}.png");
+                write(&root.join(file), model.as_bytes()).unwrap();
+            }
+        }
+        load_builtin(&store, |name| {
+            Ok(name.contains("/wide/").then(|| b"archive".to_vec()))
+        })
+        .unwrap();
+        unpack_resources(&store, &root).unwrap();
+        for id in BUILT_IN {
+            assert_eq!(
+                std::fs::read(skin(&store, id, false).unwrap()).unwrap(),
+                b"archive"
+            );
+            assert_eq!(
+                std::fs::read(skin(&store, id, true).unwrap()).unwrap(),
+                b"slim"
+            );
+        }
     }
 
     #[test]

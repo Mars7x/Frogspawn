@@ -1,7 +1,7 @@
+use super::loading::Phase;
 use super::*;
 use crate::settings::Account;
 use frogspawn_core::fetch::Progress;
-use skaera::{Bounds, Pixels};
 
 type Prepared = (
     Installation,
@@ -10,32 +10,23 @@ type Prepared = (
 );
 
 pub(super) struct Launch {
-    id: String,
+    pub(super) id: String,
     place: Place,
     ticket: Arc<Progress>,
     ready: Option<Prepared>,
     phase: loading::Phase,
-    grown: motion::Track,
-    origin: Option<grow::Origin>,
-    was: Option<Bounds<Pixels>>,
+    pub(super) card: loading::Card,
     focus: FocusHandle,
     fraction: f32,
 }
 
 impl Launch {
     pub(super) fn covers_all(&self) -> bool {
-        self.grown.sample() == (1., false)
+        self.card.grown.sample() == (1., false)
     }
 }
-use loading::Phase;
 
 impl Launcher {
-    pub(super) fn plays(&self, id: &str) -> bool {
-        self.starting.as_ref().is_some_and(|launch| launch.id == id)
-    }
-    pub(super) fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.play_at(id, Place::Title, window, cx);
-    }
     pub(super) fn play_at(
         &mut self,
         id: &str,
@@ -43,7 +34,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.starting.is_some() || !self.can_change(id, cx) {
+        if self.game.is_some() || !self.can_change(id, cx) {
             return;
         }
         if let Some(one) = self.one(id).filter(|one| one.horizon).cloned() {
@@ -57,19 +48,17 @@ impl Launcher {
                 self.fail("Reopen Frogspawn", "Quit and reopen to change installation, account, appearance or render distance.", cx);
                 return;
             }
-            let origin = self.origin(id, &place, breakpoints::available_width(window) < 550.);
+            let card = self.launch_card(id, &place, window, cx);
             let ticket = Arc::new(Progress::default());
             let focus = cx.focus_handle();
             window.focus(&focus);
-            self.starting = Some(Launch {
+            self.game = Some(Launch {
                 id: id.into(),
                 place,
                 ticket: ticket.clone(),
                 ready: None,
                 phase: Phase::Preparing,
-                grown: loading::entrance(motion::animate(cx)),
-                was: origin.as_ref().and_then(|o| self.origin_at(o)),
-                origin,
+                card,
                 focus,
                 fraction: 0.,
             });
@@ -90,7 +79,7 @@ impl Launcher {
         profile: Result<frogspawn_ios::Profile, String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(start) = &mut self.starting
+        if let Some(start) = &mut self.game
             && Arc::ptr_eq(&ticket, &start.ticket)
             && start.phase == Phase::Preparing
         {
@@ -100,14 +89,14 @@ impl Launcher {
     }
 
     pub(super) fn cancel_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(start) = &mut self.starting else {
+        let Some(start) = &mut self.game else {
             return;
         };
         match start.phase {
             Phase::Preparing => {
                 start.ticket.stop.store(true, Ordering::Relaxed);
                 start.ready = None;
-                start.grown.set(false, motion::animate(cx));
+                start.card.grown.set(false, motion::animate(cx));
                 window.focus(&self.surface);
             }
             Phase::Running if frogspawn_ios::cancel() => {}
@@ -123,16 +112,16 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         window.focus(&self.surface);
-        let start = self.starting.as_mut()?;
+        let start = self.game.as_mut()?;
         let id = start.id.clone();
         if start.phase == Phase::Cancelling {
             if !frogspawn_ios::running() {
                 self.runtime = None;
             }
             start.phase = Phase::Returning;
-            start.grown.set(false, motion::animate(cx));
+            start.card.grown.set(false, motion::animate(cx));
         } else {
-            self.starting = None;
+            self.game = None;
         }
         Some(id)
     }
@@ -144,7 +133,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(start) = &mut self.starting else {
+        let Some(start) = &mut self.game else {
             return;
         };
         if !Arc::ptr_eq(&ticket, &start.ticket) || start.phase != Phase::Preparing {
@@ -153,47 +142,38 @@ impl Launcher {
         let place = start.place.clone();
         start.phase = Phase::Running;
         if self.me() != account {
-            self.starting = None;
+            self.game = None;
             window.focus(&self.surface);
             self.fail("Player changed", "Choose Play again.", cx);
             return;
         }
-        let world = match place {
-            Place::World(folder) => Some(folder),
-            Place::Title => None,
-            Place::Server(_) => {
-                self.starting = None;
-                window.focus(&self.surface);
-                return;
-            }
-        };
         let distance = self.settings.distance;
         match profile.and_then(|profile| {
-            frogspawn_ios::launch(&one.game_folder(&self.store), world, distance, profile)
+            crate::horizon::launch_embedded(&self.store, &one, &place, distance, profile)
         }) {
             Ok(()) => {
                 self.runtime = Some(crate::horizon::Runtime::new(&one.id, &account, distance));
                 cx.notify();
             }
             Err(e) => {
-                self.starting = None;
+                self.game = None;
                 window.focus(&self.surface);
                 self.fail("Couldn't start Rust Edition", e, cx)
             }
         }
     }
 
-    pub(super) fn launch_view(
+    pub(super) fn game_view(
         &mut self,
         floating: bool,
         style: &Style,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let start = self.starting.as_mut()?;
-        let (come, moving) = start.grown.sample();
+        let start = self.game.as_mut()?;
+        let (come, moving) = start.card.grown.sample();
         if start.phase == Phase::Returning && !moving {
-            self.starting = None;
+            self.game = None;
             return None;
         }
         // Let Skaera finish growing the pressed card before UIKit rotates
@@ -212,7 +192,7 @@ impl Launcher {
                 if !frogspawn_ios::running() {
                     self.runtime = None;
                 }
-                self.starting = None;
+                self.game = None;
                 window.focus(&self.surface);
                 self.fail(
                     "Launch interrupted",
@@ -226,11 +206,9 @@ impl Launcher {
         if moving || start.phase == Phase::Running && start.fraction < 1. {
             motion::next_frame(window);
         }
-        let start = self.starting.as_ref()?;
+        let start = self.game.as_ref()?;
         let one = self.one(&start.id)?;
-        let origin = start.origin.as_ref();
-        let was = origin.and_then(|o| self.origin_at(o)).or(start.was);
-        let frame = loading::Frame::new(origin, was, come, floating);
+        let frame = start.card.frame(come, floating);
         let (behind, left) = frame.art(self, one, &start.place, true, style, window);
         let step = match start.phase {
             Phase::Cancelling => "Cancelling…",

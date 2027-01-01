@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
-[dependencies]
+[target.'cfg(target_os = "ios")'.dependencies]
 serde_json.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true

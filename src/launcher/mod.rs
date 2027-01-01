@@ -54,6 +54,8 @@ use frogspawn_sound::Sense;
 #[cfg(target_os = "linux")]
 use game::Game;
 use grow::Places;
+#[cfg(target_os = "ios")]
+use ios::Launch as Game;
 use mods::{Arrived, Finds, Job};
 #[cfg(test)]
 pub use numbers::icons;
@@ -211,8 +213,6 @@ struct PendingChange {
 
 pub struct Launcher {
     #[cfg(target_os = "ios")]
-    starting: Option<ios::Launch>,
-    #[cfg(target_os = "ios")]
     runtime: Option<crate::horizon::Runtime>,
     /// How much news there has been.
     heard: u64,
@@ -334,7 +334,6 @@ pub struct Launcher {
     /// Closing as soon as what was played is backed up.
     quitting: bool,
     swipe: SwipeState,
-    #[cfg(target_os = "linux")]
     game: Option<Game>,
     /// The one that's closed, on its way back into the page.
     #[cfg(target_os = "linux")]
@@ -489,8 +488,6 @@ impl Launcher {
         window.focus(&surface);
         let mut launcher = Launcher {
             #[cfg(target_os = "ios")]
-            starting: None,
-            #[cfg(target_os = "ios")]
             runtime: None,
             settings: Settings::read(&store),
             all: Vec::new(),
@@ -569,7 +566,6 @@ impl Launcher {
             kept: None,
             quitting: false,
             swipe: SwipeState::default(),
-            #[cfg(target_os = "linux")]
             game: None,
             #[cfg(target_os = "linux")]
             gone: None,
@@ -674,10 +670,31 @@ impl Launcher {
         self.game.as_ref().filter(|game| !game.is_starting())
     }
 
+    /// Opens `id` at its own first screen.
+    fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.play_at(id, Place::Title, window, cx);
+    }
+
     /// Whether `id` is the game that's open.
-    #[cfg(target_os = "linux")]
     fn plays(&self, id: &str) -> bool {
         self.game.as_ref().is_some_and(|game| game.id == id)
+    }
+
+    /// The game has released its files. Refresh the library and run changes
+    /// that had to wait until the installation was no longer in use.
+    fn after_game(&mut self, id: &str, backup_since: Option<u64>) {
+        if let Some(one) = self.one(id).cloned() {
+            match backup_since {
+                Some(since) => self.alter(&one, Change::Played(since)),
+                None => self.look_at(id),
+            }
+        }
+        if self.shots.is_some() || self.tab == Tab::Screenshots {
+            self.ask(Ask::Screenshots);
+        }
+        for (one, undo) in std::mem::take(&mut self.undo_after) {
+            self.alter(&one, Change::Undo(undo));
+        }
     }
 
     /// The oldest of the changes to `id` is over: which it was.
@@ -840,8 +857,7 @@ impl Launcher {
                     self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
                 }
                 if let Some(id) = self.returned(window, cx) {
-                    self.look_at(&id);
-                    self.ask(Ask::Screenshots);
+                    self.after_game(&id, None);
                 }
                 cx.notify();
             }
@@ -1419,24 +1435,18 @@ impl Launcher {
                 if typed.is_empty() {
                     return self.nameless(window, cx);
                 }
-                let version = if horizon {
+                let made = if horizon {
                     if !self.horizon_available {
                         return;
                     }
-                    crate::horizon::VERSION.to_owned()
-                } else if let Some(version) = self.version.clone() {
-                    version
+                    crate::horizon::installation(&self.store, &typed, &self.all)
+                } else if let Some(version) = &self.version {
+                    installation::make(&self.store, &typed, free(&self.all), version)
                 } else {
                     return;
                 };
-                let block = if horizon {
-                    crate::blocks::for_rust(&self.all)
-                } else {
-                    free(&self.all)
-                };
-                match installation::make(&self.store, &typed, block, &version) {
-                    Ok(mut one) => {
-                        one.horizon = horizon;
+                match made {
+                    Ok(one) => {
                         self.keep(&one, cx);
                         let id = one.id.clone();
                         self.all.insert(0, one);
@@ -1778,7 +1788,7 @@ impl Launcher {
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "ios")]
-        if self.starting.is_some() {
+        if self.game.is_some() {
             if event.keystroke.key == "escape" {
                 self.cancel_launch(window, cx);
             }
@@ -1851,7 +1861,6 @@ impl Render for Launcher {
             Some(Next::Back(place)) => self.ring.give_back(&place, window, cx),
             None => {}
         }
-        #[cfg(target_os = "linux")]
         self.follow_origin();
         self.show_waiting(window, cx);
         let style = cx.global::<Style>().clone();
@@ -1918,21 +1927,13 @@ impl Render for Launcher {
         self.tell_focus(window);
         #[cfg(target_os = "linux")]
         self.hold(window, cx);
-        #[cfg(target_os = "ios")]
-        let game = self.launch_view(floating, &style, window, cx);
-        #[cfg(target_os = "ios")]
-        let (covered, unseen) = (
-            game.is_some(),
-            self.starting.as_ref().is_some_and(ios::Launch::covers_all),
-        );
-        #[cfg(target_os = "linux")]
         let game = self.game_view(floating, &style, window, cx);
-        // Nothing under a game is reached.
+        // Block input while the game is shown. Stop painting the launcher
+        // only once the game completely covers it.
+        #[cfg(target_os = "ios")]
+        let covered = game.is_some();
         #[cfg(target_os = "linux")]
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
-        // Nor drawn, once none of it is seen: it would be with every picture of
-        // the game's.
-        #[cfg(target_os = "linux")]
         let unseen = self.game.as_ref().is_some_and(Game::covers_all);
         let under = div().absolute().inset_0().when(unseen, Div::invisible);
         let shown = self

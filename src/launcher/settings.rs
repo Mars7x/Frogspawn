@@ -15,21 +15,18 @@ use skaera::widgets::{
 };
 use skaera::{AnyElement, Context, Window, div, prelude::*, px};
 
-#[cfg(target_os = "ios")]
-const PAGES: [(&str, &str, &str); 3] = [
+// Storage stays last whether or not this host manages Java downloads.
+const PAGES: &[(&str, &str, &str)] = &[
     ("set-general", "General", "settings"),
     ("set-backups", "Backups", "history"),
-    ("set-storage", "Storage", "drive"),
-];
-#[cfg(target_os = "linux")]
-const PAGES: [(&str, &str, &str); 4] = [
-    ("set-general", "General", "settings"),
-    ("set-backups", "Backups", "history"),
+    #[cfg(target_os = "linux")]
     ("set-downloads", "Downloads", "download"),
     ("set-storage", "Storage", "drive"),
 ];
+const STORAGE: usize = PAGES.len() - 1;
 
 const KEEPS: [(usize, &str); 3] = [(5, "5"), (10, "10"), (20, "20")];
+#[cfg(target_os = "linux")]
 const LIMITS: [(Option<u32>, &str); 3] = [(None, "None"), (Some(5), "5 MB/s"), (Some(1), "1 MB/s")];
 
 /// Downloads as fast as these say.
@@ -53,7 +50,7 @@ impl Launcher {
 
     /// Settings, open where room is made on the disk.
     pub(super) fn show_storage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = PAGES.len() - 1;
+        self.settings_page = STORAGE;
         self.show_dialog(Open::Settings, window, cx);
         self.measure(false);
     }
@@ -72,7 +69,8 @@ impl Launcher {
         let page = match self.settings_page {
             0 => self.general(style, cx),
             1 => self.backups_kept(style, cx),
-            2 if cfg!(target_os = "linux") => self.speed(style, cx),
+            #[cfg(target_os = "linux")]
+            2 => self.speed(style, cx),
             _ => self.storage(style, cx),
         };
         let page = div().flex().flex_col().gap(px(space::L)).children(page);
@@ -85,7 +83,7 @@ impl Launcher {
             .build(style);
         let shut = Self::act(cx, |launcher, _, _| launcher.close_dialog());
         PreferencesDialog::new("settings", "Settings")
-            .pages(PAGES.map(|(id, title, icon)| PageTab::new(id, title, icon)))
+            .pages(PAGES.iter().map(|&(id, title, icon)| PageTab::new(id, title, icon)))
             .shown(self.settings_page)
             .sheet(is_sheet(window))
             .scroll(&self.settings_scroll.0)
@@ -93,9 +91,9 @@ impl Launcher {
             .phase(phase)
             .content(content)
             .on_page(cx.listener(|launcher, page: &usize, _, cx| {
-                launcher.settings_page = *page;
+                launcher.settings_page = (*page).min(STORAGE);
                 launcher.settings_scroll.to_top();
-                if PAGES[(*page).min(PAGES.len() - 1)].1 == "Storage" {
+                if launcher.settings_page == STORAGE {
                     launcher.measure(false);
                 }
                 cx.notify();
@@ -203,6 +201,7 @@ impl Launcher {
         vec![group.build(style).into_any_element()]
     }
 
+    #[cfg(target_os = "linux")]
     fn speed(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = &self.settings;
         let most = self.one_of(

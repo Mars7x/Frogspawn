@@ -36,6 +36,25 @@ assets stay on the player's device. The client receives the selected
 Minecraft session through a one-use private file. The launcher keeps the
 Microsoft refresh credentials outside the game sandbox.
 
+## Maintaining one launcher
+
+Use `src/launcher` for both layouts. The shared launcher owns the selected
+installation, launch animation, return to the source card and library refresh.
+Keep game hosting in `launcher/game.rs` for the Linux stage and
+`launcher/ios.rs` for UIKit. The stage can close an independent process.
+The embedded runtime must acknowledge cancellation before the launcher
+can use its files again.
+
+Use `src/horizon.rs` for installation defaults, launch validation, paths and
+quick play. Both hosts and the personal packaging tool read the Minecraft
+version from `data/horizon-version.txt`. Resource preparation on Linux and
+bundle discovery on iPhone feed the same built-in skin importer.
+
+Run `cargo test --locked --workspace` on Linux to exercise both launch argument
+sets. The iPhone workflow checks the same launcher binary against the iOS SDK
+before building the game. On device, check portrait and landscape, cancel
+during launch, and return from a saved world.
+
 ## iPhone preview
 
 The iPhone build runs the same Frogspawn launcher as Linux, including Play,

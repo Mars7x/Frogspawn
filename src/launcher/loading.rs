@@ -74,11 +74,65 @@ pub(super) fn view(
 /// How long the block takes to fill the window.
 const GROW: f32 = 0.45;
 
-pub(super) fn entrance(animate: bool) -> Track {
+fn entrance(animate: bool) -> Track {
     let mut grown = Track::new(GROW, GROW, 0.);
     grown.set(true, animate);
     grown
 }
+
+/// The card that grows over the launcher, regardless of how the game runs.
+pub(super) struct Card {
+    pub(super) grown: Track,
+    origin: Option<Origin>,
+    was: Option<Bounds<Pixels>>,
+}
+
+impl Card {
+    pub(super) fn frame(&self, come: f32, floating: bool) -> Frame<'_> {
+        Frame::new(self.origin.as_ref(), self.was, come, floating)
+    }
+}
+
+impl Launcher {
+    pub(super) fn launch_card(
+        &self,
+        id: &str,
+        place: &Place,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Card {
+        let narrow = skaera::widgets::navigation::breakpoints::available_width(window) < 550.;
+        let origin = self.origin(id, place, narrow);
+        Card {
+            grown: entrance(motion::animate(cx)),
+            was: origin.as_ref().and_then(|origin| self.origin_at(origin)),
+            origin,
+        }
+    }
+
+    /// Keep the last known bounds for the return, even if a resize or rotation
+    /// temporarily removes the source picture from the page.
+    pub(super) fn follow_origin(&mut self) {
+        let game = self.game.as_ref();
+        #[cfg(target_os = "linux")]
+        let game = game.or(self.gone.as_ref());
+        let Some(origin) = game.and_then(|game| game.card.origin.as_ref()) else {
+            return;
+        };
+        let (at, looks) = (self.origin_at(origin), self.looks_now(origin));
+        let game = self.game.as_mut();
+        #[cfg(target_os = "linux")]
+        let game = game.or(self.gone.as_mut());
+        if let Some(game) = game {
+            let card = &mut game.card;
+            card.was = at.or(card.was);
+            if let (Some(origin), Some(looks)) = (&mut card.origin, looks) {
+                origin.now_looks(looks);
+            }
+        }
+    }
+}
+
 /// Behind an installation's block while its game opens.
 const GROUND: u32 = 0x0f0f0f;
 
@@ -129,7 +183,7 @@ pub(super) struct Frame<'a> {
     pub(super) corners: f32,
 }
 impl<'a> Frame<'a> {
-    pub(super) fn new(
+    fn new(
         from: Option<&'a Origin>,
         was: Option<Bounds<Pixels>>,
         come: f32,

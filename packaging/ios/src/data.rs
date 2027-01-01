@@ -3,14 +3,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const VERSION: &str = include_str!("../../../data/horizon-version.txt").trim_ascii();
+const SCHEMA: u64 = 7;
+const OUTPUT: u64 = 6;
+
 fn ready(root: &Path) -> bool {
     let read = |file: &str| {
         fs::read(root.join(file))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
     };
-    read("horizon-resources.json").is_some_and(|m| m["minecraft"] == "26.4.1" && m["schema"] == 7)
-        && read("horizon-prepare.json").is_some_and(|m| m["output_version"] == 6)
+    read("horizon-resources.json").is_some_and(|m| m["minecraft"] == VERSION && m["schema"] == SCHEMA)
+        && read("horizon-prepare.json").is_some_and(|m| m["output_version"] == OUTPUT)
         && [
             "items.json",
             "gameplay-facts.json",
@@ -39,7 +43,8 @@ fn cache(documents: &Path) -> PathBuf {
     documents
         .parent()
         .expect("iOS container")
-        .join("Library/Caches/Frogspawn/26.4.1-7-6")
+        .join("Library/Caches/Frogspawn")
+        .join(format!("{VERSION}-{SCHEMA}-{OUTPUT}"))
 }
 
 /// Publish only a complete copy, so an interrupted setup can be retried.

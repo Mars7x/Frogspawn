@@ -1,7 +1,6 @@
 use std::{
-    ffi::{CStr, CString, c_char},
-    fs,
-    path::{Path, PathBuf},
+    ffi::{CStr, CString, c_char, c_void},
+    path::PathBuf,
 };
 
 unsafe extern "C" {
@@ -95,38 +94,18 @@ pub fn running() -> bool {
 }
 
 pub fn launch(
-    game: &Path,
-    world: Option<String>,
-    distance: u8,
+    args: Vec<std::ffi::OsString>,
+    world: Option<&str>,
     profile: Profile,
 ) -> Result<(), String> {
-    let data = profile.resources;
-    let home = game.join(".horizon");
-    fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-    let mut args = vec![
-        "--resources".to_owned(),
-        data.display().to_string(),
-        "--game-dir".into(),
-        game.display().to_string(),
-        "--home".into(),
-        home.display().to_string(),
-        "--render-distance".into(),
-        distance.clamp(2, 128).to_string(),
-    ];
-    if profile.session.is_none() {
-        args.push("--developer-single-player".into());
-    }
     let cstr = |value: String| CString::new(value).map_err(|e| e.to_string());
-    let folder = cstr(world.clone().unwrap_or_default())?;
+    let folder = CString::new(world.unwrap_or_default()).map_err(|e| e.to_string())?;
     let session = cstr(profile.session.unwrap_or_default())?;
     let skin = cstr(profile.skin.unwrap_or_default().display().to_string())?;
     let cape = cstr(profile.cape.unwrap_or_default().display().to_string())?;
-    if let Some(name) = world {
-        args.extend(["--quickPlaySingleplayer".into(), name]);
-    }
     let strings = args
         .into_iter()
-        .map(CString::new)
+        .map(|arg| CString::new(arg.into_encoded_bytes()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     let pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
@@ -151,20 +130,23 @@ pub fn launch(
 
 unsafe extern "C" {
     fn frogspawn_read_accounts(
-        receive: extern "C" fn(*mut Vec<u8>, *const u8, usize),
-        context: *mut Vec<u8>,
+        receive: extern "C" fn(*mut c_void, *const u8, usize),
+        context: *mut c_void,
     ) -> i32;
     fn frogspawn_save_accounts(bytes: *const u8, length: usize) -> i32;
 }
 
 pub fn read_accounts() -> Result<Vec<u8>, String> {
-    extern "C" fn receive(context: *mut Vec<u8>, bytes: *const u8, length: usize) {
+    extern "C" fn receive(context: *mut c_void, bytes: *const u8, length: usize) {
         // SAFETY: synchronous callback with a nonempty NSData and the caller's exclusive buffer.
-        unsafe { (*context).extend_from_slice(std::slice::from_raw_parts(bytes, length)) }
+        unsafe {
+            (*context.cast::<Vec<u8>>())
+                .extend_from_slice(std::slice::from_raw_parts(bytes, length))
+        }
     }
     let mut data = Vec::new();
     // SAFETY: the bridge never retains the context after returning.
-    match unsafe { frogspawn_read_accounts(receive, &mut data) } {
+    match unsafe { frogspawn_read_accounts(receive, std::ptr::from_mut(&mut data).cast()) } {
         0 => Ok(data),
         code => Err(format!("Couldn’t read Keychain ({code})")),
     }

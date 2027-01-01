@@ -6,7 +6,6 @@ use crate::doll::{self, Dressed, Turning};
 use crate::holds::Undo;
 use crate::settings::Account;
 use crate::work::Ask;
-use frogspawn_core::signin::Member;
 use frogspawn_core::skins::{self, BUILT_IN, Kind};
 use frogspawn_core::store::Store;
 use image::{Frame, RgbaImage};
@@ -473,16 +472,6 @@ fn paint_figure(dressed: &Dressed, pose: doll::Pose, bounds: Bounds<Pixels>, sha
     shapes.paint_filled_path(figure);
 }
 
-/// How they're known to Mojang.
-fn member(who: &Account) -> Option<Member> {
-    Some(Member {
-        id: who.member.clone()?,
-        name: who.name.clone(),
-        skin: None,
-        capes: Vec::new(),
-    })
-}
-
 /// The cape others see, as far as is known, and those asked for since.
 pub(super) struct Seen {
     now: Option<String>,
@@ -501,7 +490,7 @@ impl Launcher {
     }
 
     pub(super) fn refresh_capes(&mut self) {
-        let Some(player) = member(&self.me()) else {
+        let Some(player) = self.me().microsoft_member() else {
             self.cape_watch = None;
             self.cape_checked = None;
             self.cape_failures = 0;
@@ -852,7 +841,7 @@ impl Launcher {
         }
         let me = self.me();
         let path = skins::place(&self.store, &me.skin, me.slim);
-        if let (Some(member), Some(path)) = (member(&me), path) {
+        if let (Some(member), Some(path)) = (me.microsoft_member(), path) {
             self.ask(Ask::ShowSkin(member, path, me.slim));
         }
     }
@@ -871,7 +860,7 @@ impl Launcher {
         }
         let id = me.capes.iter().find(|cape| cape.worn);
         let id = id.map(|cape| cape.id.clone());
-        if let Some(member) = member(me) {
+        if let Some(member) = me.microsoft_member() {
             let worn = was.into_iter().find(|cape| cape.worn).map(|cape| cape.id);
             let seen = self.capes_seen.entry(member.id.clone());
             let seen = seen.or_insert_with(|| Seen {

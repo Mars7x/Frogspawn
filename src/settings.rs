@@ -1,7 +1,7 @@
 //! What's chosen for the whole launcher.
 
 use frogspawn_core::launch::is_player_name;
-use frogspawn_core::signin::Owned;
+use frogspawn_core::signin::{Member, Owned};
 use frogspawn_core::skins::{self, BUILT_IN, Kind};
 use frogspawn_core::store::Store;
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,16 @@ pub struct Account {
 }
 
 impl Account {
+    /// Identity for Microsoft requests. Appearance is fetched separately.
+    pub fn microsoft_member(&self) -> Option<Member> {
+        Some(Member {
+            id: self.member.clone()?,
+            name: self.name.clone(),
+            skin: None,
+            capes: Vec::new(),
+        })
+    }
+
     /// The same UUID as the launch command, in the game's filename format.
     pub fn save_id(&self) -> String {
         let raw = self

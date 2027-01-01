@@ -2,14 +2,12 @@
 //! as it starts, and its own picture takes over from there. At the top edge a
 //! bar comes down to close it, which goes back to the launcher.
 
-use super::{Launcher, Open, Tab, grow::Origin, loading};
-use crate::holds::Change;
+use super::{Launcher, Open, Tab, loading};
 use crate::links::{self, Leads};
 use crate::work::{Ask, News, Profile};
 use frogspawn_core::fetch::Progress;
 use frogspawn_core::installation::{self, now};
 use frogspawn_core::launch::Place;
-use frogspawn_core::signin::Member;
 use frogspawn_sound::{May, Sense};
 use frogspawn_stage::{Buffer, Event, Input, Mode, Picture, Stage};
 use skaera::widgets::motion::{self, Track, ease_in_out};
@@ -65,11 +63,7 @@ pub(super) struct Game {
     awake: bool,
     /// Whether it's what the window shows, and how far it's come.
     shown: bool,
-    grown: Track,
-    /// The picture it was opened from, where there is one, and where that was
-    /// last seen.
-    origin: Option<Origin>,
-    was: Option<Bounds<Pixels>>,
+    pub(super) card: loading::Card,
     /// How far its first picture has come in.
     first: Track,
     /// When that came: it's shown once the bar has got to its end.
@@ -194,7 +188,7 @@ impl Game {
     /// Whether nothing under it is seen: it's all the way open, and so is its
     /// first picture.
     pub fn covers_all(&self) -> bool {
-        self.shown && self.grown.sample() == (1., false) && self.first.sample() == (1., false)
+        self.shown && self.card.grown.sample() == (1., false) && self.first.sample() == (1., false)
     }
 
     fn tell(&self, input: Input) {
@@ -217,11 +211,6 @@ impl Game {
 }
 
 impl Launcher {
-    /// Opens `id` at its own first screen.
-    pub(super) fn play(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.play_at(id, Place::Title, window, cx);
-    }
-
     /// Opens `id` at `place`: once one that was cancelled has stopped, if
     /// that's still to.
     pub(super) fn play_at(
@@ -231,7 +220,6 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let animate = motion::animate(cx);
         if let Some(game) = &self.game {
             if !game.shown {
                 self.close_game(Then::Play(id.to_owned(), place), window, cx);
@@ -256,13 +244,8 @@ impl Launcher {
         }
         // Play is for those who've signed in with an account that owns the game.
         let me = self.me();
-        let profile = if let Some(id) = me.member {
-            Profile::Microsoft(Member {
-                id,
-                name: me.name,
-                skin: None,
-                capes: Vec::new(),
-            })
+        let profile = if let Some(member) = me.microsoft_member() {
+            Profile::Microsoft(member)
         } else if !one.horizon && self.can_add_offline_account() {
             Profile::Offline {
                 name: me.name,
@@ -306,9 +289,7 @@ impl Launcher {
             self.toasts
                 .update(cx, |toasts, cx| toasts.dismiss(toast, cx));
         }
-        let phone = breakpoints::available_width(window) < 550.;
-        let origin = self.origin(id, &place, phone);
-        let grown = loading::entrance(animate);
+        let card = self.launch_card(id, &place, window, cx);
         let filled = self.settings.full && !window.is_fullscreen();
         if filled {
             window.toggle_fullscreen();
@@ -333,9 +314,7 @@ impl Launcher {
             holds: false,
             awake: false,
             shown: true,
-            grown,
-            was: origin.as_ref().and_then(|origin| self.origin_at(origin)),
-            origin,
+            card,
             first: Track::new(FIRST, FIRST, 0.),
             came: None,
             bar: false,
@@ -600,20 +579,8 @@ impl Launcher {
         }
         self.waiting.retain(|next| !matches!(next, Open::Uses(_)));
         window.focus(&self.surface);
-        // What was played is backed up, and shown as it is now.
-        let one = self.one(&game.id).cloned();
-        let backs_up = self.settings.back_up && game.picture.is_some();
-        match one {
-            Some(one) if backs_up => self.alter(&one, Change::Played(game.began)),
-            Some(one) => self.look_at(&one.id),
-            None => {}
-        }
-        if self.shots.is_some() {
-            self.ask(Ask::Screenshots);
-        }
-        for (one, undo) in std::mem::take(&mut self.undo_after) {
-            self.alter(&one, Change::Undo(undo));
-        }
+        let backup = (self.settings.back_up && game.picture.is_some()).then_some(game.began);
+        self.after_game(&game.id, backup);
         let (id, place) = (game.id.clone(), game.place.clone());
         if game.picture.is_some() {
             self.played = Some((id.clone(), place.clone(), now()));
@@ -624,7 +591,7 @@ impl Launcher {
         if !matches!(then, Then::Quit | Then::Play(..)) && motion::animate(cx) {
             // Back into the page it came out of.
             (game.shown, game.bar) = (false, false);
-            game.grown.set(false, true);
+            game.card.grown.set(false, true);
             self.gone = Some(game);
         }
         match then {
@@ -745,7 +712,7 @@ impl Launcher {
         if let Some(game) = &mut self.game {
             game.shown = false;
             game.bar = false;
-            game.grown.set(false, motion::animate(cx));
+            game.card.grown.set(false, motion::animate(cx));
         }
         if let Some(game) = &self.game {
             self.look_at(&game.id);
@@ -757,23 +724,6 @@ impl Launcher {
         self.tell_focus(window);
     }
 
-    /// Remembers where the picture it came from is, before the page is drawn
-    /// again.
-    pub(super) fn follow_origin(&mut self) {
-        let game = self.game.as_ref().or(self.gone.as_ref());
-        let Some(origin) = game.and_then(|game| game.origin.as_ref()) else {
-            return;
-        };
-        let (at, looks) = (self.origin_at(origin), self.looks_now(origin));
-        let Some(game) = self.game.as_mut().or(self.gone.as_mut()) else {
-            return;
-        };
-        game.was = at.or(game.was);
-        if let (Some(origin), Some(looks)) = (&mut game.origin, looks) {
-            origin.now_looks(looks);
-        }
-    }
-
     /// The game over everything, while it's shown or on its way.
     pub(super) fn game_view(
         &mut self,
@@ -782,7 +732,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let home = |game: &mut Game| game.grown.sample() == (0., false);
+        let home = |game: &mut Game| game.card.grown.sample() == (0., false);
         self.gone.take_if(home);
         let animate = motion::animate(cx);
         if let Some(game) = self.game.as_mut().or(self.gone.as_mut()) {
@@ -799,7 +749,7 @@ impl Launcher {
             }
         }
         let game = self.game.as_ref().or(self.gone.as_ref())?;
-        let (come, moving) = game.grown.sample();
+        let (come, moving) = game.card.grown.sample();
         if come == 0. && !moving {
             return None;
         }
@@ -810,7 +760,7 @@ impl Launcher {
         }
         let one = self.one(&game.id)?;
         let name = one.name.clone();
-        let frame = loading::Frame::new(game.origin.as_ref(), game.was, come, floating);
+        let frame = game.card.frame(come, floating);
         let corners = frame.corners;
         let playing = game.picture.clone().map(|shown| {
             let first = ease_in_out(first);
@@ -962,7 +912,7 @@ impl Launcher {
                 )
             }
         };
-        let settled = !game.grown.sample().1;
+        let settled = !game.card.grown.sample().1;
         let drawn = {
             let stage = stage.clone();
             // nothing-custom: game, the picture the game draws.

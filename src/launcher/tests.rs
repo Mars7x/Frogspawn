@@ -175,8 +175,18 @@ fn horizon_is_optional_and_never_queues_java_preparation(cx: &mut TestAppContext
     tried.press("ctrl-n");
     tried.choose("Rust Edition");
     tried.press("enter");
-    assert!(tried.has(|launcher| launcher.all.len() == 1 && launcher.all[0].horizon));
-    assert!(tried.has(|launcher| launcher.all[0].block.contains("copper")));
+    // The phone's first-run setup and an explicit desktop creation agree.
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::new(folder.path());
+    let first = crate::horizon::make(&store, &[]).unwrap();
+    assert_eq!(tried.has(|launcher| launcher.all.len()), 1);
+    let created = tried.has(|launcher| launcher.all[0].clone());
+    assert!(first.horizon && created.horizon);
+    assert_eq!(created.name, first.name);
+    assert_eq!(created.version, first.version);
+    assert!(first.block.contains("copper"));
+    assert!(created.block.contains("copper"));
+    assert!(created.loader.is_none() && first.loader.is_none());
     assert!(tried.has(|launcher| launcher.getting.is_empty()));
     while let Ok(ask) = tried.asked.try_recv() {
         assert!(!matches!(ask, Ask::GetReady(..)));
@@ -203,8 +213,16 @@ fn rust_edition_offers_an_existing_microsoft_account_for_a_local_player(cx: &mut
     tried.choose("Launch");
     assert!(tried.has(|launcher| launcher.game.is_none()));
     tried.choose("Play as Alex");
-    assert!(std::iter::from_fn(|| tried.asked.try_recv().ok())
-        .any(|ask| matches!(ask, Ask::Play { installation, profile: crate::work::Profile::Microsoft(_), .. } if installation.horizon)));
+    let member = std::iter::from_fn(|| tried.asked.try_recv().ok()).find_map(|ask| match ask {
+        Ask::Play {
+            installation,
+            profile: crate::work::Profile::Microsoft(member),
+            ..
+        } if installation.horizon => Some(member),
+        _ => None,
+    }).expect("Rust Edition should start with the selected Microsoft account");
+    assert_eq!(member.name, "Alex");
+    assert_eq!(Some(member.id), player().member);
 }
 
 #[skaera::test]

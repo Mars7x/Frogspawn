@@ -179,35 +179,13 @@ pub fn arguments(
     place: &Place,
     (width, height): (i32, i32),
 ) -> Result<Vec<OsString>, &'static str> {
-    if !one.horizon || one.version != VERSION || one.loader.is_some() || one.pack.is_some() {
-        return Err("Horizon needs a separate 26.4.1 installation without Java mods.");
-    }
-    let game = one.game_folder(store);
-    let mut args: Vec<OsString> = vec![
-        "--resources".into(),
-        resources(store).into(),
-        "--game-dir".into(),
-        game.clone().into(),
-        "--home".into(),
-        game.join(".horizon").into(),
-        "--width".into(),
-        width.to_string().into(),
-        "--height".into(),
-        height.to_string().into(),
-    ];
-    match place {
-        Place::Title => {}
-        Place::World(folder) if Path::new(folder).file_name() == Some(folder.as_ref()) => {
-            args.push("--quickPlaySingleplayer".into());
-            args.push(folder.into());
-        }
-        Place::World(_) => return Err("The world must be in this installation."),
-        Place::Server(address) => {
-            args.push("--quickPlayMultiplayer".into());
-            args.push(address.into());
-        }
-    }
-    Ok(args)
+    super::launch_args(
+        one,
+        store,
+        place,
+        &resources(store),
+        super::Host::Desktop(width, height),
+    )
 }
 
 #[cfg(test)]

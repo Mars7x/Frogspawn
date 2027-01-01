@@ -2,7 +2,7 @@ name: Rust Edition iPhone preview
 on:
   push:
     branches: [main]
-    paths: ["packaging/ios/**", ".github/workflows/ios-preview.yml"]
+    paths: ["data/horizon-version.txt", "packaging/ios/**", ".github/workflows/ios-preview.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,12 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-apple-ios
           plutil -lint packaging/ios/Info.plist
           xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -fobjc-arc -fblocks -fsyntax-only packaging/ios/main.m
+      - name: Check the shared launcher for iPhone before building Horizon
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: |
+          export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          cargo check --locked --release --target aarch64-apple-ios --target-dir target/ios/iphoneos -p frogspawn --bin frogspawn
       - name: Build iPhone app and embed Horizon
         run: packaging/ios/build.sh horizon device
       - name: Verify device architecture and embedded framework

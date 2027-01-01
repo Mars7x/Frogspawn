@@ -51,16 +51,6 @@ fn running(progress: &Progress) -> (ProgressState, String) {
 }
 
 impl Launcher {
-    fn game_in_use(&self) -> bool {
-        #[cfg(target_os = "ios")]
-        {
-            self.starting.is_some()
-        }
-        #[cfg(target_os = "linux")]
-        {
-            self.game.is_some()
-        }
-    }
     fn downloads(&self) -> Vec<Download> {
         let mut all = Vec::new();
         for one in &self.all {
@@ -102,7 +92,7 @@ impl Launcher {
     pub(super) fn is_busy(&self) -> bool {
         !self.getting.is_empty()
             || self.jobs.iter().any(|job| job.failed.is_none())
-            || self.game_in_use()
+            || self.game.is_some()
     }
 
     fn stop(&mut self, which: &Which) {
