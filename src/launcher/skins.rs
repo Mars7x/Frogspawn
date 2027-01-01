@@ -1390,11 +1390,14 @@ impl Launcher {
                 cx.notify();
             });
         })
-        .on_activate(move |at, _, cx| {
+        .on_activate(move |at, window, cx| {
             let Some(one) = chosen.get(at) else {
                 return;
             };
             let _ = launcher.update(cx, |launcher, cx| {
+                if on != Some(at) {
+                    window.haptic(skaera::Haptic::Click);
+                }
                 launcher.put_on(kind, one.id.clone(), cx);
                 cx.notify();
             });

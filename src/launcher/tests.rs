@@ -846,6 +846,36 @@ fn a_secondary_click_and_delete_do_not_equip_the_custom_cape(cx: &mut TestAppCon
 }
 
 #[skaera::test]
+fn tapping_a_different_appearance_gives_one_selection_click(cx: &mut TestAppContext) {
+    for (kind, height, tile) in [
+        (Kind::Skin, 64, "skins-grid-custom-0"),
+        (Kind::Cape, 32, "capes-grid-custom-1"),
+    ] {
+        let mut tried = open(cx);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, height, image::Rgba([125, 64, 235, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let id = skins::add(&tried.store, kind, png.get_ref()).unwrap();
+        tried.press("ctrl-3");
+        tried.hear(match kind {
+            Kind::Skin => News::Looks(vec![id], vec![]),
+            Kind::Cape => News::Looks(vec![], vec![id]),
+        });
+        let target = tried.window.debug_bounds(tile).unwrap().center();
+        tried.window.haptics();
+        tried.window.simulate_event(skaera::TouchHoldEvent {
+            position: target,
+            phase: skaera::TouchHold::Touched,
+        });
+        assert!(tried.window.haptics().is_empty());
+        tried.window.simulate_click(target, Modifiers::default());
+        tried.window.run_until_parked();
+        assert_eq!(tried.window.haptics(), [skaera::Haptic::Click], "{tile}");
+    }
+}
+
+#[skaera::test]
 fn a_skin_is_worn_and_taken_back(cx: &mut TestAppContext) {
     let mut tried = open(cx);
     let mut skin = std::io::Cursor::new(Vec::new());
