@@ -1187,7 +1187,6 @@ impl Launcher {
                 .align(skaera::widgets::menu::Align::Start)
                 .label(label)
                 .keyboard(keyboard)
-                .glass(true)
                 .touch(self.phone)
                 .open(open)
                 .on_close(Self::act(cx, |launcher, _, _| {

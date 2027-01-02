@@ -630,7 +630,6 @@ impl Launcher {
             move |app, w, cx| app.delete_capture(&shot, w, cx),
         );
         Popover::new("confirm-shot")
-            .glass(true)
             .width(238.)
             .label("Delete screenshot?")
             .initial_focus(&self.ring.handle("shot-cancel".into(), cx))
@@ -695,7 +694,6 @@ impl Launcher {
         };
         let popup = PopoverMenu::new("capture-menu", menu)
             .anchor(bounds)
-            .glass(true)
             .keyboard(confirm)
             .touch(self.phone)
             .open(open)
@@ -921,7 +919,6 @@ impl Launcher {
                 }))
                 .popover(
                     Popover::new("shot-info")
-                        .glass(true)
                         .width(260.)
                         .label("Screenshot information")
                         .child(title),
@@ -1016,14 +1013,6 @@ impl Launcher {
             }
             pages.build(window).into_any_element()
         };
-        // The controls overlay the image. High contrast keeps a solid surface.
-        let phone_overlay = |bar: skaera::Div| {
-            if style.high_contrast {
-                bar.bg(style.main)
-            } else {
-                skaera::widgets::style::frost(bar.bg(style.main.opacity(0.78)), frame.controls)
-            }
-        };
         let chrome = frame.controls > 0. || !self.viewer.immersive() || self.shot_popup.is_some();
         let strip = (chrome && count > 1).then(|| {
             let owner = cx.entity().downgrade();
@@ -1070,7 +1059,7 @@ impl Launcher {
                     .child(image)
                     .children(chrome.then(|| {
                         let bar = if self.phone {
-                            phone_overlay(div())
+                            div().bg(style.main)
                         } else {
                             skaera::widgets::picture::toolbar(style)
                         };
@@ -1115,7 +1104,7 @@ impl Launcher {
                     }))
                     .children(strip.map(|rail| {
                         let bar = if self.phone {
-                            phone_overlay(div()).bottom_0()
+                            div().bg(style.main).bottom_0()
                         } else {
                             div().bottom(px(space::L)).px(px(space::M))
                         };
