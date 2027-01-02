@@ -1141,7 +1141,6 @@ impl Launcher {
         let button = Button::new(add)
             .size(ButtonSize::Small)
             .icon("list-add")
-            .pill()
             .label("Add");
         let button = self.button(add, button, style, cx, move |launcher, window, cx| {
             launcher.pick_look(kind, window, cx);

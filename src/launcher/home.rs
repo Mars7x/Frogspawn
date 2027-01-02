@@ -669,7 +669,7 @@ impl Launcher {
     fn hero_play(&self, name: &'static str, one: &Installation, style: &Style) -> Button {
         match self.stopped.contains_key(&one.id) {
             true => hero_button(name, style).label("Try again"),
-            false => hero_button(name, style).icon("play").label("Launch"),
+            false => hero_button(name, style).pill().icon("play").label("Launch"),
         }
     }
 
@@ -821,6 +821,7 @@ impl Launcher {
         let button = (!self.getting.contains_key(&one.id)).then(|| match large {
             true => self.hero_play("was-large", one, style).build(style),
             false => Button::new("was-small")
+                .pill()
                 .size(ButtonSize::Medium)
                 .label("Launch")
                 .build(&PictureCard::inside(style)),
@@ -970,7 +971,7 @@ impl Launcher {
 
 /// The button on the large card.
 fn hero_button(name: &'static str, style: &Style) -> Button {
-    let button = Button::new(name).pill().size(ButtonSize::Large);
+    let button = Button::new(name).size(ButtonSize::Large);
     // White is lost on a light card.
     match style.light {
         true => button.primary(),

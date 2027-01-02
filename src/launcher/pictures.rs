@@ -518,7 +518,7 @@ impl Launcher {
         let copy = if icon {
             copy.flat().size(ButtonSize::Icon)
         } else {
-            copy.pill().size(ButtonSize::Medium)
+            copy.size(ButtonSize::Medium)
         };
         self.button("copy-shot", copy, style, cx, move |_, _, cx| {
             Self::copy_shot(copied.clone(), cx)

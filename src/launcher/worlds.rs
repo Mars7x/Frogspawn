@@ -242,7 +242,7 @@ impl Launcher {
         let does = if opens { "Play" } else { "Launch" };
         self.button(
             id,
-            button.label(does),
+            button.pill().label(does),
             style,
             cx,
             move |launcher, window, cx| launcher.play_at(&of, place.clone(), window, cx),
