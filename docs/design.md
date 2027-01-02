@@ -31,6 +31,9 @@ named here. Each drawing site records its purpose for the check in `src/by_hand.
   window controls and prompts in Skaera.
 - **Statistics** use inset tiles for numbers and illustrations. They have no actions.
   A tile that gains controls should use the corresponding Skaera group or card.
+- **Virtualized pages** use `page_room` to calculate the same width for measuring
+  rows and counting columns. An eased `Clamp` can change the column count before
+  the rows are measured. Check both sides of a column change when resizing.
 
 Only the large Play or Launch action over artwork uses a pill. Smaller world,
 server and installation buttons use the standard compact corners. The Cancel
