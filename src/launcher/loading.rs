@@ -101,7 +101,8 @@ impl Launcher {
         window: &Window,
         cx: &Context<Self>,
     ) -> Card {
-        let narrow = skaera::widgets::navigation::breakpoints::available_width(window) < 550.;
+        let narrow =
+            super::breakpoints::switcher_at_foot(super::breakpoints::available_width(window));
         let origin = self.origin(id, place, narrow);
         Card {
             grown: entrance(motion::animate(cx)),

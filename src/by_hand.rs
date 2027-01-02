@@ -25,10 +25,13 @@ use std::fs;
 use std::path::Path;
 
 /// What no widget can draw.
-const KINDS: [&str; 3] = [
+const KINDS: [&str; 5] = [
+    "project-art",
+    "skin-model",
     // The picture of a block an installation is shown as, large or on its
     // card, with the shade its name is read by.
-    "block", // What the running game draws.
+    "block",
+    // What the running game draws.
     "game",
     // What a world has to say of whoever plays it: a large number, and
     // pictures of the game's on tiles, with nothing to press.
@@ -159,6 +162,15 @@ fn fault(lines: &[&str], at: usize) -> Option<&'static str> {
 fn faults(file: &str, text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let found = (0..lines.len()).filter_map(|at| {
+        let line = lines[at].trim_start();
+        if !line.starts_with("//")
+            && (line.contains("PointingHand") || calls(line, &[".cursor_pointer"]))
+        {
+            return Some(format!(
+                "{file}:{}: keep the arrow over clickable content",
+                at + 1
+            ));
+        }
         let fault = fault(&lines, at)?;
         let mut near = (at.saturating_sub(NEAR)..=at).rev();
         let mark = near.find_map(|line| lines[line].split_once(MARK));
@@ -204,6 +216,8 @@ fn what_is_drawn_by_hand_is_found() {
     let is_found = |text: &str| !faults("a.rs", text).is_empty();
     for text in [
         "style.rimmed_card(x)",
+        "button.cursor_pointer()",
+        "// nothing-custom: game, still clickable\ndiv().cursor(CursorStyle::PointingHand)",
         "div().hover(|it| it)",
         "div().overflow_y_scroll()",
         "canvas (|| {})",

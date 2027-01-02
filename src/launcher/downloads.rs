@@ -244,6 +244,7 @@ impl Launcher {
             )
             .children(all_of_them);
         let button = MenuButton::new("downloads")
+            .touch(self.phone)
             .icon("download")
             .label("Downloads")
             .popover(card)

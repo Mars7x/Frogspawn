@@ -13,6 +13,9 @@ What changed in Frogspawn, newest first.
 
 ### Fixed
 
+- Returning from the screenshot viewer keeps the last viewed picture in sight and selected for keyboard actions. Repeated zoom keys now zoom in or out in the expected direction.
+- Narrow windows use consistent touch targets for launcher controls. Sign-in transitions and the skin preview follow the same animation clock.
+
 - The installation action keeps its shape and label during transitions.
 - The mod switch focus ring follows the track, and narrow layouts skip hidden Remove buttons.
 

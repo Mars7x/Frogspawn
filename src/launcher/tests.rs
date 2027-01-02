@@ -2803,7 +2803,7 @@ fn check_gallery_date(cx: &mut TestAppContext, width: f32) {
 #[skaera::test]
 fn gallery_single_matches_capture_and_aligns_actions(cx: &mut TestAppContext) {
     let (mut tried, _) = gallery(cx, 1050., 1);
-    let preview = tried.has(|app| app.shot_bounds.borrow()[&0]);
+    let preview = tried.has(|app| app.shot_bounds(0).unwrap());
     assert!((f32::from(preview.size.height) - f32::from(preview.size.width) * 0.6).abs() < 1.);
     let footer = tried.window.debug_bounds("shot-caption").unwrap();
     assert_eq!(footer.left(), preview.left());
@@ -2832,6 +2832,8 @@ fn phone_keeps_inline_capture_details(cx: &mut TestAppContext) {
     tried.press("enter");
     assert!(tried.window.debug_bounds("shot-title").is_some());
     assert!(tried.window.debug_bounds("info-shot").is_none());
+    let close = tried.window.debug_bounds("close-shot").unwrap();
+    assert_eq!(close.size, size(px(48.), px(48.)));
 }
 
 #[skaera::test]
@@ -2887,9 +2889,9 @@ fn viewer_tracks_the_same_path_after_a_gallery_refresh(cx: &mut TestAppContext) 
 #[skaera::test]
 fn gallery_steps_at_fit_and_pans_when_zoomed(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 390., 6);
-    let bounds = tried.has(|app| app.shot_bounds.borrow().clone());
-    assert!(bounds[&0].size.width > bounds[&1].size.width * 1.8);
-    assert_eq!(bounds[&1].top(), bounds[&2].top());
+    let bounds = tried.has(|app| [0, 1, 2].map(|i| app.shot_bounds(i).unwrap()));
+    assert!(bounds[0].size.width > bounds[1].size.width * 1.8);
+    assert_eq!(bounds[1].top(), bounds[2].top());
     tried.press("enter");
     let drag = |tried: &mut Tried, x: f32, y: f32, ms| {
         motion::freeze_clock(Some(motion::now()));
@@ -3108,7 +3110,7 @@ fn gallery_delete_requires_explicit_confirmation(cx: &mut TestAppContext) {
 #[skaera::test]
 fn gallery_mobile_trash_and_thumbnail_need_confirmation(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 390., 1);
-    let target = tried.has(|app| app.shot_bounds.borrow()[&0].center());
+    let target = tried.has(|app| app.shot_bounds(0).unwrap().center());
     tried
         .window
         .simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
@@ -3143,9 +3145,9 @@ fn gallery_mobile_trash_and_thumbnail_need_confirmation(cx: &mut TestAppContext)
 #[skaera::test]
 fn gallery_dragging_back_does_not_open_a_tile(cx: &mut TestAppContext) {
     let (mut tried, _) = gallery(cx, 1050., 6);
-    let bounds = tried.has(|app| app.shot_bounds.borrow().clone());
-    let at = bounds[&0].center();
-    assert_eq!(bounds[&0].top(), bounds[&2].top());
+    let bounds = tried.has(|app| [0, 1, 2].map(|i| app.shot_bounds(i).unwrap()));
+    let at = bounds[0].center();
+    assert_eq!(bounds[0].top(), bounds[2].top());
     let mouse = MouseButton::Left;
     tried
         .window
@@ -3160,4 +3162,67 @@ fn gallery_dragging_back_does_not_open_a_tile(cx: &mut TestAppContext) {
         .simulate_mouse_up(at, mouse, Modifiers::default());
     tried.window.run_until_parked();
     assert!(tried.has(|app| app.open.is_none()));
+}
+
+#[skaera::test]
+fn settled_viewer_page_is_the_target_on_return(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 390., 35);
+    tried.press("enter");
+    tried.press("-");
+    assert!(!tried.has(|app| app.viewer.zoomed()));
+    tried.press("= =");
+    assert!(tried.has(|app| app.viewer.zoomed()));
+    tried.press("0");
+    for _ in 1..shots.len() {
+        tried.press("right");
+    }
+    tried.press("escape");
+    let last = shots.len() - 1;
+    assert_eq!(tried.has(|app| app.shots_at), last);
+    let clearance = tried
+        .window
+        .update(|w, _| skaera::widgets::navigation::floating_room(w));
+    let space = tried
+        .has(|app| app.shots_scroll.0.bounds().bottom() - app.shot_bounds(last).unwrap().bottom());
+    assert!(
+        f32::from(space) >= clearance - 1.,
+        "{space:?} < {clearance}"
+    );
+    tried.press("delete");
+    assert_eq!(tried.focused(), "Cancel");
+    tried.press("down");
+    assert_eq!(tried.focused(), "Delete");
+    tried.press("enter");
+    assert!(shots[0].path.exists());
+    assert!(!shots[last].path.exists());
+}
+
+#[skaera::test]
+fn gallery_arrows_cross_adaptive_rows_without_stealing_modified_keys(cx: &mut TestAppContext) {
+    let (mut tried, _) = gallery(cx, 390., 7);
+    tried.press("down");
+    assert_eq!(tried.has(|a| a.shots_at), 1);
+    tried.press("right down");
+    assert_eq!(tried.has(|a| a.shots_at), 4);
+    tried.press("up up");
+    assert_eq!(tried.has(|a| a.shots_at), 0);
+    tried.press("ctrl-right");
+    assert_eq!(tried.has(|a| a.shots_at), 0);
+}
+
+#[skaera::test]
+fn stage_retains_one_keyboard_target_on_return(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    tried.press("ctrl-3 ctrl-1 ctrl-3");
+    let name = tried.has(|app| app.me().name.clone());
+    assert!(tried.offers(&format!("{name} in 3D. Left and Right turn it")));
+    let figure = tried.has(|app| app.figure.clone());
+    let yaw = |tried: &mut Tried| tried.window.update(|_, cx| figure.read(cx).yaw());
+    let start = yaw(&mut tried);
+    tried.press("left");
+    assert!(yaw(&mut tried) < start);
+    tried.press("right right");
+    assert!(yaw(&mut tried) > start);
+    tried.press("home");
+    assert!((yaw(&mut tried) - start).abs() < 0.001);
 }

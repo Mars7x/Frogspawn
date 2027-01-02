@@ -545,7 +545,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> NavigationPage {
         let (side, width) = page_room(room, WIDEST);
-        let phone = room < 550.;
+        let phone = super::breakpoints::switcher_at_foot(room);
         let title = of.map_or("Mod packs".to_owned(), |one| format!("Add to {}", one.name));
         let (same, one) = (self.same_near(&self.browse_scroll, style), of.cloned());
         let inside = Self::still(
@@ -640,7 +640,7 @@ impl Launcher {
                     },
                 )
             });
-            div().flex().flex_wrap().gap(px(space::S)).children(each)
+            Self::filters("mod-categories", "Filter by category", each)
         });
         let results = self.results(of, width, phone, style, window, cx);
         div()
@@ -844,8 +844,8 @@ impl Launcher {
     ) -> Div {
         let view = url.and_then(|url| self.pictures.get(url)?.as_ref());
         let round = px(size / 5.);
-        let (back, front) = (style.hover, style.muted);
-        // nothing-custom: block, a mod's own picture.
+        let (back, front) = (style.fill, style.muted);
+        // nothing-custom: project-art, a mod's own picture.
         let plain = move || {
             div()
                 .size_full()
@@ -915,7 +915,7 @@ impl Launcher {
         let id = format!("add-{project}");
         // Reserve the compact Add action's footprint as work starts and ends.
         // Longer actions (Install anyway, Try again) can still take more room.
-        let (height, padding) = ButtonSize::Small.metrics(false);
+        let (height, padding) = ButtonSize::Small.metrics(self.phone);
         let width = px(height + 2. * padding);
         let there = |shown| {
             let words = div()
@@ -1645,6 +1645,7 @@ impl Launcher {
                         ))
                     });
                     let button = MenuButton::new("choose-release")
+                        .touch(self.phone)
                         .label(selected.version_number.clone())
                         .menu(Menu::new().items(choices))
                         .menu_label("Choose a version")

@@ -376,7 +376,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> NavigationPage {
         let (side, width) = page_room(room, 640.);
-        let phone = room < 550.;
+        let phone = super::breakpoints::switcher_at_foot(room);
         let same = self.same(style);
         let (of, shown) = (one.clone(), spot.clone());
         let inside = Self::still(

@@ -47,6 +47,25 @@ Source filters use wrapping buttons because installation names can be arbitraril
 long. The viewer uses Skaera picture gestures, Pager and Filmstrip. Keep file
 identity, deletion and the selected installation in the launcher.
 
+A settled viewer page updates the gallery cursor and reveals its tile behind the
+viewer. A temporary filmstrip preview leaves the cursor alone. Each date group
+records its scroll-relative origin and Skaera grid layout. This also locates a
+tile outside the rendered rows. Use the floating tab bar’s actual clearance in
+narrow windows. Only the visible image determines the target of a deletion,
+which requires confirmation.
+
+The gallery and mod browser share a labelled group of wrapping Skaera buttons.
+The launcher owns the choices and their effects. Use the switcher breakpoint
+for touch targets, including reserved space during loading. The skin preview
+uses the split-view breakpoint to decide when to stack the columns. The stage
+has a single focus target for turning with the keyboard. The preview and sign-in
+transitions read Skaera’s motion clock. Service retries use their own timers.
+
+The launcher routes shortcuts after the active control and leaves modified
+keys to their owner unless the command explicitly supports those modifiers.
+A game, dialog or menu can take over keyboard input. Clickable elements use the
+arrow cursor. Rotation and game input can use their own cursors.
+
 ## Files
 
 All are in the app's data folder.

@@ -352,7 +352,7 @@ impl Launcher {
         // The first there is stands there already; the rest come in.
         let since = match self.first.0 {
             Some((was, since)) if was == has => since,
-            before => before.map(|_| Instant::now()),
+            before => before.map(|_| motion::now()),
         };
         self.first.0 = Some((has, since));
         let (come, coming) = match since.filter(|_| motion::animate(cx)) {
@@ -365,13 +365,18 @@ impl Launcher {
 
         let mut header = self.header("welcome-header", cx);
         if has != 0 {
-            let back = Button::new("sign-in-back")
-                .size(ButtonSize::Icon)
-                .icon("go-previous")
-                .label("Back");
-            header = header.back(self.button(back, style, cx, |launcher, _, _| {
+            let back = skaera::widgets::navigation::back_button(
+                "sign-in-back",
+                Some(&self.ring),
+                "go-previous",
+                self.phone,
+                style,
+                cx,
+            );
+            header = header.back(back.on_click(cx.listener(|launcher, _, _, cx| {
                 launcher.sign_in_back();
-            }));
+                cx.notify();
+            })));
         }
         let (said, buttons) = self.signing_parts(style, cx);
         let words = match &self.signing {
@@ -417,7 +422,7 @@ impl Launcher {
             .size_full()
             .px(px(space::XL))
             // As far from the middle as the header is high.
-            .pb(px(48.))
+            .pb(px(skaera::widgets::style::size::header_height(self.phone)))
             .flex()
             .flex_col()
             .items_center()

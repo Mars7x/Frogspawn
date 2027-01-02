@@ -166,7 +166,6 @@ pub(super) struct Figure {
     elytra: bool,
     held: Option<(Point<Pixels>, Instant)>,
     finger: Option<Finger>,
-    focus: FocusHandle,
 }
 
 /// A finger on the preview turns and tilts the figure in one gesture.
@@ -190,10 +189,10 @@ struct Stand {
 
 impl Stand {
     fn paint(&mut self, bounds: Bounds<Pixels>, animate: bool, shapes: &mut Shapes) {
-        let now = Instant::now();
-        let time = self
-            .last
-            .map_or(1. / 60., |last| (now - last).as_secs_f32());
+        let now = motion::now();
+        let time = self.last.map_or(1. / 60., |last| {
+            now.saturating_duration_since(last).as_secs_f32()
+        });
         let moves = self.turning.step(time, animate);
         self.last = moves.then_some(now);
         if moves {
@@ -226,7 +225,7 @@ impl Stand {
 }
 
 impl Figure {
-    pub(super) fn new(cx: &mut Context<Self>) -> Figure {
+    pub(super) fn new(_: &mut Context<Self>) -> Figure {
         Figure {
             stand: Rc::new(RefCell::new(Stand {
                 turning: Turning::new(),
@@ -238,7 +237,6 @@ impl Figure {
             elytra: false,
             held: None,
             finger: None,
-            focus: cx.focus_handle(),
         }
     }
 
@@ -336,11 +334,11 @@ impl Figure {
             return;
         }
         self.drag(event.position - at, then, window);
-        self.held = Some((event.position, Instant::now()));
+        self.held = Some((event.position, motion::now()));
     }
 
     fn drag(&self, by: Point<Pixels>, then: Instant, window: &mut Window) {
-        let time = then.elapsed().as_secs_f32();
+        let time = motion::elapsed(then).as_secs_f32();
         let turning = &mut self.stand.borrow_mut().turning;
         turning.drag(f32::from(by.x), f32::from(by.y), time);
         window.live_on();
@@ -356,18 +354,18 @@ impl Figure {
                     Some(Finger::Turns(then)) => then,
                     Some(Finger::Down) => {
                         self.stand.borrow_mut().turning.hold();
-                        Instant::now()
+                        motion::now()
                     }
                     _ => return,
                 };
                 self.drag(by, then, window);
-                self.finger = Some(Finger::Turns(Instant::now()));
+                self.finger = Some(Finger::Turns(motion::now()));
                 cx.stop_propagation();
             }
             (TouchPhase::Ended, _) => {
                 if let Some(Finger::Turns(then)) = self.finger.take() {
                     let turning = &mut self.stand.borrow_mut().turning;
-                    turning.let_go(then.elapsed().as_secs_f32());
+                    turning.let_go(motion::elapsed(then).as_secs_f32());
                     cx.notify();
                 }
             }
@@ -378,7 +376,7 @@ impl Figure {
     fn let_go(&mut self, cx: &mut Context<Self>) {
         if let Some((_, then)) = self.held.take() {
             let turning = &mut self.stand.borrow_mut().turning;
-            turning.let_go(then.elapsed().as_secs_f32());
+            turning.let_go(motion::elapsed(then).as_secs_f32());
             cx.notify();
         }
     }
@@ -389,7 +387,7 @@ impl Render for Figure {
         let stand = self.stand.clone();
         let held = self.held.is_some();
         let figure = cx.entity().downgrade();
-        // nothing-custom: game, the player, who can be turned.
+        // nothing-custom: skin-model, the player, who can be turned.
         div()
             .id("figure")
             .debug_selector(|| "figure".into())
@@ -404,12 +402,12 @@ impl Render for Figure {
                         return;
                     }
                     figure.stand.borrow_mut().turning.hold();
-                    figure.held = Some((event.position, Instant::now()));
+                    figure.held = Some((event.position, motion::now()));
                     cx.notify();
                 }),
             )
             .on_scroll_wheel(cx.listener(Self::touched))
-            // nothing-custom: game, the player, in the skin they wear.
+            // nothing-custom: skin-model, the player, in the skin they wear.
             .child(
                 canvas(
                     |_, _, _| {},
@@ -426,7 +424,7 @@ impl Render for Figure {
             // Held, it's turned wherever the pointer goes, in the window or
             // out of it. Nothing else hears of the pointer till it's let go:
             // over the whole window, it's the hand that holds this.
-            // nothing-custom: game, only listens: it draws nothing.
+            // nothing-custom: skin-model, only listens: it draws nothing.
             .children(held.then(|| {
                 deferred(
                     canvas(
@@ -682,6 +680,7 @@ impl Launcher {
         let menu = Menu::new().items(each);
         let menu = menu.section(None::<SharedString>, actions.item(add).item(remove));
         let button = MenuButton::new("player")
+            .touch(self.phone)
             .picture(self.face(&me).unwrap_or_else(|| crate::HEAD.into()))
             .label(name)
             .menu(menu)
@@ -982,18 +981,16 @@ impl Launcher {
         let page = self.tab_page("skins", room, style, window, cx);
         let me = self.me();
         let (side, width) = page_room(room, WIDEST.min(860.));
-        let phone = room < 600.;
+        let phone = super::breakpoints::Layout::of(room).collapsed();
         let (wide, tall) = if phone { (width, 212.) } else { (250., 400.) };
         self.dress(cx);
         let label = format!("{} in 3D. Left and Right turn it", me.name);
-        let focus = self.figure.read(cx).focus.clone();
         let figure = self.figure.clone();
-        // nothing-custom: game, what the figure stands on.
+        // nothing-custom: skin-model, what the figure stands on.
         let stage = div()
             .id("stage")
             .role(Role::Image)
             .aria_label(label)
-            .track_focus(&focus)
             .on_key_down(move |event, window, cx: &mut App| {
                 figure.update(cx, |figure, cx| figure.keys(event, window, cx));
             })
@@ -1215,6 +1212,7 @@ impl Launcher {
             menu = menu.item(choose(at + 1, &cape.name, Some(cape.picture.clone())));
         }
         let button = MenuButton::new("others-see")
+            .touch(self.phone)
             .label(now.map_or("No cape".to_owned(), |cape| cape.name.clone()))
             .menu(menu)
             .menu_label("Others see")

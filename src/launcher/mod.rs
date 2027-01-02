@@ -228,13 +228,13 @@ pub struct Launcher {
     shots_focus: FocusHandle,
     /// The one the keyboard is on.
     shots_at: usize,
-    shot_columns: usize,
     viewer: skaera::widgets::picture::PictureView,
     film: skaera::widgets::filmstrip::Filmstrip,
     shot_pages: skaera::widgets::PagerState,
     shot_menu: Option<pictures::Target>,
     shot_popup: Option<pictures::ViewerPopup>,
-    shot_bounds: std::rc::Rc<std::cell::RefCell<HashMap<usize, skaera::Bounds<skaera::Pixels>>>>,
+    shot_groups:
+        std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<usize, pictures::ShotGroup>>>,
     /// The pages open over the one to play from, the one shown last.
     pages: Vec<Page>,
     pane: Pane,
@@ -488,13 +488,12 @@ impl Launcher {
             shots_scroll: Scroller::default(),
             shots_focus: cx.focus_handle().tab_stop(true),
             shots_at: 0,
-            shot_columns: 2,
             viewer: Default::default(),
             film: Default::default(),
             shot_pages: Default::default(),
             shot_menu: None,
             shot_popup: None,
-            shot_bounds: Default::default(),
+            shot_groups: Default::default(),
             pages: Vec::new(),
             pane: Pane::Holds,
             left: None,
@@ -1687,8 +1686,35 @@ impl Launcher {
     ) -> Stateful<Div> {
         let act = Self::act(cx, act);
         button
+            .touch(self.phone)
             .on_click(move |_, window, cx| act(window, cx))
             .build_with_ring(style, &self.ring, cx)
+    }
+
+    fn back_shortcut(event: &KeyDownEvent) -> bool {
+        let m = event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            "escape" => !m.modified(),
+            "left" => m.alt && !m.control && !m.platform && !m.shift && !m.function,
+            _ => false,
+        }
+    }
+
+    /// Wrapping filters stay legible for long category or installation names.
+    fn filters(
+        id: &'static str,
+        label: &'static str,
+        choices: impl IntoIterator<Item = impl IntoElement>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .role(skaera::Role::Group)
+            .aria_label(label)
+            .max_w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(space::S))
+            .children(choices)
     }
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1704,11 +1730,7 @@ impl Launcher {
             return;
         }
         // The pages hear these only once the keyboard is on something in them.
-        let back = match event.keystroke.key.as_str() {
-            "escape" => !modifiers.modified(),
-            "left" => modifiers.alt && !modifiers.control && !modifiers.shift,
-            _ => false,
-        };
+        let back = Self::back_shortcut(event);
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
         if back && self.open.is_none() && !covered && !self.pages.is_empty() {
             self.back(window);
@@ -1721,17 +1743,17 @@ impl Launcher {
             cx.notify();
             return;
         }
-        if !modifiers.control || modifiers.alt || modifiers.platform {
+        if !modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
             return;
         }
         match event.keystroke.key.as_str() {
             "w" | "q" if !modifiers.shift => self.quit(cx),
             _ if self.open.is_some() || covered => return,
-            "1" if self.pages.is_empty() => self.select_tab(0, window, cx),
-            "2" if self.pages.is_empty() => self.select_tab(1, window, cx),
-            "3" if self.pages.is_empty() => self.select_tab(2, window, cx),
+            "1" if !modifiers.shift && self.pages.is_empty() => self.select_tab(0, window, cx),
+            "2" if !modifiers.shift && self.pages.is_empty() => self.select_tab(1, window, cx),
+            "3" if !modifiers.shift && self.pages.is_empty() => self.select_tab(2, window, cx),
             "n" if !modifiers.shift => self.show_dialog(Open::Add, window, cx),
-            "," => self.show_settings(window, cx),
+            "," if !modifiers.shift => self.show_settings(window, cx),
             "?" | "/" => self.show_dialog(Open::Shortcuts, window, cx),
             _ => return,
         }
@@ -1775,7 +1797,7 @@ impl Render for Launcher {
             .take_if(|left| !motion::page_progress(left.since).1);
         drop(left);
         let leaving = self.left.clone().filter(|_| motion::animate(cx));
-        let phone = room < 550.;
+        let phone = breakpoints::switcher_at_foot(room);
         if phone && self.shot_popup == Some(pictures::ViewerPopup::Info) {
             self.shot_popup = None;
         }
@@ -1929,7 +1951,7 @@ impl Scroller {
 fn page_room(room: f32, most: f32) -> (f32, f32) {
     // Keep the exact width used for virtualized rows. Clamp's easing
     // would change the number of columns before the list is measured.
-    let side = (space::L + (room - 550.) * 0.12)
+    let side = (space::L + (room - breakpoints::SWITCHER) * 0.12)
         .clamp(space::L, space::L + space::M)
         .round();
     (side, (room - 2. * side).max(0.).min(most))

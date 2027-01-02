@@ -543,6 +543,7 @@ impl Launcher {
             .section(None::<SharedString>, Menu::new().item(another));
         let chosen = self.with.as_deref().and_then(|id| self.one(id));
         let button = MenuButton::new("play-with")
+            .touch(self.phone)
             .label(chosen.map_or(new.to_owned(), |one| one.name.clone()))
             .menu(menu)
             .menu_label("Play it with")
@@ -839,7 +840,11 @@ impl Launcher {
                     .flex_col()
                     .items_start()
                     .gap(px(space::S))
-                    .child(div().text_color(style.error).child(why.clone()))
+                    .child(skaera::widgets::inline_error(
+                        "version-error",
+                        why.clone(),
+                        style,
+                    ))
                     .child(again)
                     .into_any_element();
             }

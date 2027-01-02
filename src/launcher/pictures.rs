@@ -22,6 +22,15 @@ use skaera::{Bounds, KeyDownEvent, Pixels, point, size};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+/// The grid virtualizes tiles. Keep one origin per group in scroll-content
+/// coordinates so a jump across many pages can still return to its tile.
+pub(super) struct ShotGroup {
+    offset: skaera::Point<Pixels>,
+    layout: GridLayout,
+    tall: f32,
+    end: usize,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ViewerPopup {
     Info,
@@ -46,10 +55,12 @@ pub(super) struct Target {
 
 fn subtitle(shot: &Screenshot, source: Option<&str>) -> String {
     let (day, time) = stamp(shot);
-    format!(
-        "{}{day} · {time}",
-        source.map_or(String::new(), |s| format!("{s} · "))
-    )
+    [source, Some(day.as_str()), Some(time.as_str())]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn stamp(shot: &Screenshot) -> (String, String) {
@@ -60,12 +71,7 @@ fn stamp(shot: &Screenshot) -> (String, String) {
     if let Some(first) = date.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    (
-        date,
-        at.to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime("%H:%M")
-            .to_string(),
-    )
+    (date, super::home::local_time(at))
 }
 
 fn layout(
@@ -136,18 +142,13 @@ impl Launcher {
                     StatusPage::new("no-screenshots", "No screenshots yet")
                         .icon("camera")
                         .description("Press F2 while you play.")
-                        .narrow(room < 550.)
+                        .narrow(super::breakpoints::switcher_at_foot(room))
                         .build(style),
                     style,
                 ),
             );
         }
         let (side, width) = page_room(room, WIDEST);
-        self.shot_columns = if self.phone {
-            2
-        } else {
-            (((width + GAP) / (SHOT + GAP)).floor() as usize).max(2)
-        };
         let same = self.same_near(&self.shots_scroll, style);
         let inside = Self::still(
             cx,
@@ -181,7 +182,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.shot_bounds.borrow_mut().clear();
+        self.shot_groups.borrow_mut().clear();
         let shots: Vec<_> = self.shown_shots().cloned().collect();
         let cursor = self.shots_at.min(shots.len().saturating_sub(1));
         let mut gallery = div()
@@ -219,7 +220,14 @@ impl Launcher {
         let shots = Rc::new(shots);
         for (range, cols, heading) in rows {
             if let Some(date) = heading.filter(|_| !single) {
-                let title = div().w_full().font_weight(FontWeight::SEMIBOLD).child(date);
+                let title = div()
+                    .id(("shot-day", range.start))
+                    .role(skaera::Role::Heading)
+                    .aria_level(2)
+                    .aria_label(date.clone())
+                    .w_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(date);
                 // The headless renderer omits text. Give the motion test a visible marker.
                 #[cfg(test)]
                 let title = title.bg(skaera::rgb(DATE_MARKER));
@@ -235,17 +243,19 @@ impl Launcher {
             let items = shots.clone();
             let words = captions.clone();
             let owner = cx.entity().downgrade();
-            let drawn = self.shot_bounds.clone();
+            let drawn = self.shot_groups.clone();
+            let scroll = self.shots_scroll.0.clone();
+            let layout = if single {
+                GridLayout::fixed(1, wide, tall, 0.)
+            } else {
+                GridLayout::fixed(cols, wide, tall + WORDS, GAP)
+            };
             let muted = style.muted;
             let mut grid = GridView::new(
                 format!("shots-{start}"),
                 Windowing::in_page(&self.shots_rows, &self.shots_scroll.0),
                 range.len(),
-                if single {
-                    GridLayout::fixed(1, wide, tall, 0.)
-                } else {
-                    GridLayout::fixed(cols, wide, tall + WORDS, GAP)
-                },
+                layout,
                 move |index, _, _| {
                     let at = start + index;
                     let shot = &items[at];
@@ -254,21 +264,18 @@ impl Launcher {
                     let source = install.clone().unwrap_or_default();
                     let label = format!("{name} {source} {date} {time}");
                     let handle = owner.clone();
-                    let record = drawn.clone();
                     let target = shot.clone();
                     let content = ContextMenuArea::new(("capture", at))
                         .size_full()
                         .on_request(move |req, _, cx| {
                             let _ = handle.update(cx, |app, cx| {
                                 let half = point(px(22.), px(22.));
-                                let bounds =
-                                    if app.phone {
-                                        Bounds::new(req.position - half, size(px(44.), px(44.)))
-                                    } else {
-                                        app.shot_bounds.borrow().get(&at).copied().unwrap_or(
-                                            Bounds::new(req.position, size(px(1.), px(1.))),
-                                        )
-                                    };
+                                let bounds = if app.phone {
+                                    Bounds::new(req.position - half, size(px(44.), px(44.)))
+                                } else {
+                                    app.shot_bounds(at)
+                                        .unwrap_or(Bounds::new(req.position, size(px(1.), px(1.))))
+                                };
                                 app.shot_menu = Some(Target {
                                     shot: target.clone(),
                                     bounds,
@@ -298,10 +305,6 @@ impl Launcher {
                                         ObjectFit::Cover
                                     }),
                                 )
-                                .child(skaera::widgets::menu::measure_bounds(move |mut bounds| {
-                                    bounds.size.height = px(tall);
-                                    record.borrow_mut().insert(at, bounds);
-                                }))
                                 .when(!single, |tile| {
                                     tile.child(
                                         div()
@@ -349,7 +352,19 @@ impl Launcher {
                     let _ = handle.update(cx, |app, cx| app.open_shot(start + at, window, cx));
                 })
                 .build(style, window, cx);
-            gallery = gallery.child(div().w(px(content_width)).child(grid));
+            gallery = gallery.child(div().relative().w(px(content_width)).child(grid).child(
+                skaera::widgets::menu::measure_bounds(move |bounds| {
+                    drawn.borrow_mut().insert(
+                        start,
+                        ShotGroup {
+                            offset: bounds.origin - scroll.offset(),
+                            layout,
+                            tall,
+                            end: range.end,
+                        },
+                    );
+                }),
+            ));
         }
         if single {
             let (name, source) = &captions[0];
@@ -384,7 +399,6 @@ impl Launcher {
                     .child(
                         self.button(
                             Button::new("expand-shot")
-                                .touch(self.phone)
                                 .flat()
                                 .icon("view-fullscreen")
                                 .size(ButtonSize::Icon)
@@ -399,6 +413,61 @@ impl Launcher {
         gallery.into_any_element()
     }
 
+    pub(super) fn shot_bounds(&self, at: usize) -> Option<Bounds<Pixels>> {
+        let groups = self.shot_groups.borrow();
+        let (&start, group) = groups.range(..=at).next_back()?;
+        if at >= group.end {
+            return None;
+        }
+        let (x, width) = group.layout.cell_x(at - start);
+        let y = group.layout.cell_y(at - start);
+        Some(Bounds::new(
+            group.offset + self.shots_scroll.0.offset() + point(px(x), px(y)),
+            size(px(width?), px(group.tall)),
+        ))
+    }
+
+    // Vertical movement follows visual rows even where the column count
+    // changes between groups. Only inspect cells on the adjacent row.
+    fn adjacent_row(&self, at: usize, up: bool) -> Option<usize> {
+        let groups = self.shot_groups.borrow();
+        let (&start, group) = groups.range(..=at).next_back()?;
+        let row = at - (at - start) % group.layout.columns;
+        let target = if up {
+            row.checked_sub(1)?
+        } else {
+            (row + group.layout.columns).min(group.end)
+        };
+        let (&start, group) = groups.range(..=target).next_back()?;
+        let columns = group.layout.columns;
+        let row = target - (target - start) % columns;
+        let left = self.shot_bounds(at)?.left();
+        (row..(row + columns).min(group.end))
+            .filter_map(|i| Some((i, (self.shot_bounds(i)?.left() - left).abs())))
+            .min_by_key(|(_, distance)| f32::from(*distance) as i32)
+            .map(|(i, _)| i)
+    }
+
+    fn reveal_shot(&self, window: &Window, animate: bool) {
+        let Some(bounds) = self.shot_bounds(self.shots_at) else {
+            return;
+        };
+        let scroll = &self.shots_scroll.0;
+        let base = scroll.bounds().top() + scroll.offset().y;
+        let foot = if self.phone {
+            skaera::widgets::navigation::floating_room(window)
+        } else {
+            0.
+        };
+        let top = f32::from(bounds.top() - base);
+        let bottom = f32::from(bounds.bottom() - base) + foot;
+        if animate {
+            skaera::widgets::collections::reveal(scroll, top, bottom);
+        } else if let Some(to) = skaera::widgets::collections::reveal_offset(scroll, top, bottom) {
+            scroll.set_offset(point(scroll.offset().x, px(to)));
+        }
+    }
+
     fn open_shot(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.shot_at(at).map(|s| s.path.clone());
         if let Some(path) = path {
@@ -410,10 +479,14 @@ impl Launcher {
             cx.notify();
         }
     }
-    fn jump(&mut self, at: usize, _window: &Window) {
+    fn jump(&mut self, at: usize, window: &Window) {
         let path = self.shot_at(at).map(|s| s.path.clone());
         if let Some(path) = path {
             self.viewer_at = at;
+            // Only settled pages advance the gallery, never a scrub preview.
+            self.shots_at = at;
+            self.reveal_shot(window, false);
+            self.heard += 1;
             self.open = Some(Open::Screenshot(path));
             self.viewer.change();
         }
@@ -439,7 +512,6 @@ impl Launcher {
         }
     }
     /// Build the visible order when the collection or installation changes.
-    /// Keep the keyboard's gallery position independent of the open picture.
     pub(super) fn index_shots(&mut self) {
         let shots = self.shots.as_deref().unwrap_or_default();
         let of = self.shots_of.as_ref();
@@ -448,6 +520,7 @@ impl Launcher {
             .extend((0..shots.len()).filter(|&i| of.is_none_or(|id| *id == shots[i].of)));
         if let Some(Open::Screenshot(path)) = &self.open {
             self.viewer_at = self.shot_index(path);
+            self.shots_at = self.viewer_at;
         }
     }
 
@@ -507,17 +580,11 @@ impl Launcher {
                 },
             )
         });
-        Some(motion::turn_grid_heading(
-            div()
-                .id("shot-sources")
-                .role(skaera::Role::Group)
-                .aria_label("Filter by installation")
-                .max_w_full()
-                .flex()
-                .flex_wrap()
-                .gap(px(space::S))
-                .children(choices),
-        ))
+        Some(motion::turn_grid_heading(Self::filters(
+            "shot-sources",
+            "Filter by installation",
+            choices,
+        )))
     }
 
     fn copy_button(
@@ -528,12 +595,11 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> skaera::Stateful<skaera::Div> {
         let copied: PathBuf = path.to_owned();
-        let copy = Button::new("copy-shot")
-            .icon("edit-copy")
-            .touch(self.phone)
-            .label("Copy");
+        let copy = Button::new("copy-shot").icon("edit-copy").label("Copy");
         let copy = if icon {
-            copy.flat().size(ButtonSize::Icon)
+            copy.flat()
+                .size(ButtonSize::Icon)
+                .when(self.phone, Button::mobile_header)
         } else {
             copy.size(ButtonSize::Medium)
         };
@@ -588,7 +654,7 @@ impl Launcher {
             self.index_shots();
         }
         let count = self.shown_shots().count();
-        self.shot_bounds.borrow_mut().clear();
+        self.shot_groups.borrow_mut().clear();
         self.shots_at =
             (self.shots_at - usize::from(index < self.shots_at)).min(count.saturating_sub(1));
         if matches!(self.open, Some(Open::Screenshot(_))) {
@@ -729,11 +795,16 @@ impl Launcher {
         let key = event.keystroke.key.as_str();
         if let Some(Open::Screenshot(path)) = &self.open {
             let at = self.shot_index(path);
-            if key == "left" && event.keystroke.modifiers.alt {
+            if key == "left" && Self::back_shortcut(event) {
                 self.close_dialog();
                 return true;
             }
-            if event.keystroke.modifiers.modified() {
+            let mut modifiers = event.keystroke.modifiers;
+            // Shift plus the equals key types + on many keyboards.
+            if matches!(key, "=" | "+" | "tab") {
+                modifiers.shift = false;
+            }
+            if modifiers.modified() {
                 return false;
             }
             match key {
@@ -752,8 +823,9 @@ impl Launcher {
                     },
                     window,
                 ),
-                "0" => self.viewer.reset(),
-                "=" | "-" | "+" => self.viewer.toggle(),
+                "0" => self.viewer.fit(),
+                "=" | "+" => self.viewer.zoom_in(),
+                "-" => self.viewer.zoom_out(),
                 _ => return false,
             }
             return true;
@@ -778,7 +850,7 @@ impl Launcher {
                 let Some(shot) = self.shot_at(at).cloned() else {
                     return false;
                 };
-                let Some(bounds) = self.shot_bounds.borrow().get(&at).copied() else {
+                let Some(bounds) = self.shot_bounds(at) else {
                     return false;
                 };
                 self.shot_menu = Some(Target {
@@ -791,50 +863,12 @@ impl Launcher {
             }
             "enter" | "space" => self.open_shot(at, window, cx),
             "left" | "right" | "up" | "down" => {
-                let bounds = self.shot_bounds.borrow();
-                let vertical = matches!(key, "up" | "down");
-                let prev = matches!(key, "left" | "up");
-                let fallback = if vertical { self.shot_columns } else { 1 };
-                let step = if prev {
-                    at.saturating_sub(fallback)
-                } else {
-                    (at + fallback).min(count - 1)
+                self.shots_at = match key {
+                    "left" => at.saturating_sub(1),
+                    "right" => (at + 1).min(count - 1),
+                    _ => self.adjacent_row(at, key == "up").unwrap_or(at),
                 };
-                // Vertical arrows follow visual rows, including the full-width lead.
-                self.shots_at = if vertical && let Some(here) = bounds.get(&at) {
-                    bounds
-                        .iter()
-                        .filter(|(_, b)| {
-                            if prev {
-                                b.top() < here.top()
-                            } else {
-                                b.top() > here.top()
-                            }
-                        })
-                        .min_by_key(|(_, b)| {
-                            (
-                                f32::from((b.top() - here.top()).abs()) as i32,
-                                f32::from((b.left() - here.left()).abs()) as i32,
-                            )
-                        })
-                        .map_or(step, |(&i, _)| i.min(count - 1))
-                } else {
-                    step
-                };
-                if let Some(b) = bounds.get(&self.shots_at) {
-                    let scroll = &self.shots_scroll.0;
-                    let base = scroll.bounds().top() + scroll.offset().y;
-                    let foot = if self.phone { 80. } else { 0. };
-                    let top = f32::from(b.top() - base);
-                    let bottom = f32::from(b.bottom() - base) + foot;
-                    if cx.animations_enabled() {
-                        skaera::widgets::collections::reveal(scroll, top, bottom);
-                    } else if let Some(to) =
-                        skaera::widgets::collections::reveal_offset(scroll, top, bottom)
-                    {
-                        scroll.set_offset(point(scroll.offset().x, px(to)));
-                    }
-                }
+                self.reveal_shot(window, cx.animations_enabled());
                 self.heard += 1;
             }
             _ => return false,
@@ -868,7 +902,6 @@ impl Launcher {
         let zoomed = self.viewer.zoomed();
         let zoom = self.button(
             Button::new("zoom-shot")
-                .touch(self.phone)
                 .flat()
                 .size(ButtonSize::Icon)
                 .icon(if zoomed {
@@ -876,12 +909,14 @@ impl Launcher {
                 } else {
                     "view-fullscreen"
                 })
-                .label(if zoomed { "Fit" } else { "Zoom in" }),
+                .label(if zoomed { "Fit" } else { "Zoom in" })
+                .when(self.phone, Button::mobile_header),
             style,
             cx,
             |app, _, _| app.viewer.toggle(),
         );
         let trash = MenuButton::new("trash-shot")
+            .touch(self.phone)
             .icon("trash")
             .label("Delete screenshot")
             .focus_ring(&self.ring)
@@ -923,6 +958,7 @@ impl Launcher {
             (title, None)
         } else {
             let info = MenuButton::new("info-shot")
+                .touch(self.phone)
                 .icon("help-about")
                 .label("Screenshot information")
                 .focus_ring(&self.ring)
@@ -942,7 +978,7 @@ impl Launcher {
             (div().flex_1(), Some(info))
         };
         let owner = cx.entity().downgrade();
-        let origin = self.shot_bounds.borrow().get(&at).copied();
+        let origin = self.shot_bounds(at);
         let frame = self
             .viewer
             .frame(phase, origin, shot.dimensions, [0., 0.], window, cx);
@@ -1090,17 +1126,22 @@ impl Launcher {
                             .gap(px(4.))
                             .child(
                                 div().flex().flex_none().w(px(48.)).child(
-                                    self.button(
-                                        Button::new("close-shot")
-                                            .flat()
-                                            .size(ButtonSize::Icon)
-                                            .icon("window-close")
-                                            .touch(self.phone)
-                                            .label("Close viewer"),
+                                    skaera::widgets::window::close_button(
+                                        "close-shot",
+                                        skaera::widgets::window::Look {
+                                            touch: self.phone,
+                                            lit: self.shot_popup.is_some(),
+                                            still: false,
+                                        },
                                         style,
-                                        cx,
-                                        |app, _, _| app.close_dialog(),
-                                    ),
+                                    )
+                                    .aria_label("Close viewer")
+                                    .on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            app.close_dialog();
+                                            cx.notify();
+                                        },
+                                    )),
                                 ),
                             )
                             .child(middle)

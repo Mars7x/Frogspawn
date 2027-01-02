@@ -110,7 +110,7 @@ impl Launcher {
                 self.comes(
                     StatusPage::new("no-installations", "Ready when you are")
                         .icon("cube")
-                        .narrow(room < 550.)
+                        .narrow(switcher_at_foot(room))
                         .child(add)
                         .build(style),
                     style,
@@ -122,7 +122,7 @@ impl Launcher {
             return page;
         }
         let (side, width) = page_room(room, WIDEST);
-        let phone = room < 550.;
+        let phone = switcher_at_foot(room);
         let same = self.same(style);
         let inside = Self::still(
             cx,
@@ -595,6 +595,7 @@ impl Launcher {
     /// A page's header, whose Close asks first with a game open.
     pub(super) fn header(&self, id: &'static str, cx: &Context<Self>) -> HeaderBar {
         HeaderBar::new(id)
+            .touch(self.phone)
             // In a narrow window its title goes right up to what's beside it.
             .gap(px(space::M))
             .on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
@@ -614,6 +615,7 @@ impl Launcher {
             .shortcut("ctrl-,")
             .on_activate(Self::act(cx, Self::show_settings));
         MenuButton::new("main-menu")
+            .touch(self.phone)
             .icon("open-menu")
             .label("Menu")
             .menu(Menu::new().item(shortcuts).item(about).item(settings))
@@ -812,8 +814,12 @@ impl Launcher {
             false => div().child(Self::version_label(one)).into_any_element(),
         };
         let button = (!self.getting.contains_key(&one.id)).then(|| match large {
-            true => self.hero_play("was-large", one, style).build(style),
+            true => self
+                .hero_play("was-large", one, style)
+                .touch(self.phone)
+                .build(style),
             false => installation_button("was-small", self.stopped.contains_key(&one.id))
+                .touch(self.phone)
                 .build(&PictureCard::inside(style)),
         });
         let name = div()
@@ -1042,7 +1048,11 @@ pub(super) fn day_of(seconds: u64) -> String {
 
 /// The time then, here: "14:05".
 pub(super) fn clock(seconds: u64) -> String {
-    let here = moment(seconds).to_zoned_datetime(TimeZone::system());
+    local_time(moment(seconds))
+}
+
+pub(super) fn local_time(at: Timestamp) -> String {
+    let here = at.to_zoned_datetime(TimeZone::system());
     here.strftime("%H:%M").to_string()
 }
 
