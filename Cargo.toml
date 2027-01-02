@@ -50,7 +50,7 @@ frogspawn-sound = { path = "crates/frogspawn-sound" }
 frogspawn-core = { path = "crates/frogspawn-core" }
 # Skaera, the UI toolkit. After changing its release, here and below, run
 # `cargo run -p frogspawn-tasks sources`. Without JPEG XL, which nothing here is in.
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.3.10", default-features = false }
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.3.11", default-features = false }
 async-channel.workspace = true
 fastrand = "2"
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
@@ -65,7 +65,7 @@ tempfile.workspace = true
 [dev-dependencies]
 # Making a jar to read blocks from.
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.3.10", default-features = false, features = ["test-support"] }
+skaera = { git = "https://github.com/Mars7x/Skaera", tag = "v0.3.11", default-features = false, features = ["test-support"] }
 
 # Optimised across crates, the lighter way: as one program ("fat") it needs
 # more than 4 GB of memory to build.
