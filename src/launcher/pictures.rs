@@ -847,7 +847,8 @@ impl Launcher {
                 .into_any_element();
         };
         let style = &Style::for_scheme(style.font.clone(), false, style.accent_rgb())
-            .with_high_contrast(style.high_contrast);
+            .with_high_contrast(style.high_contrast)
+            .translucent_highlights();
         let (name, source) = self.caption(shot);
         let detail = subtitle(shot, source.as_deref());
         let zoomed = self.viewer.zoomed();
