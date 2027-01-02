@@ -242,3 +242,24 @@ game's language, and kept.
 
 The pictures are drawn from the game's files as they're wanted, like the blocks. A mob is
 shown by its spawn egg.
+
+### Appearance sync
+
+Apply skin, model and cape choices locally at once. Each signed-in account
+has independent eight-second quiet periods for skin and cape uploads. Changing
+the model replaces the pending skin. Taking a cape off replaces the pending cape.
+Profile reads run independently of these deadlines. A superseded cape request
+must never become the last confirmed server choice.
+
+On normal quit, the save barrier asks each account worker to send its latest
+pending choices immediately. This is best effort within the application's
+shutdown timeout. Forced termination and network failures can prevent sync.
+
+At launch and on account switches, revalidate the active Microsoft profile even
+when the saved game pass is still valid. Sign-in already supplies that profile.
+Publish the ownership list before fetching missing textures. A cape without a
+display alias still belongs in the list. Keep the selected cape and the last
+confirmed choice during an outstanding upload. A failed profile read preserves
+the previous collection. A failed texture fetch leaves the new awards available
+and uses the short retry interval. Texture completion only refreshes pictures
+for the active account and cannot select a cape.

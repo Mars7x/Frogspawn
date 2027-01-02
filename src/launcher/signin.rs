@@ -84,13 +84,13 @@ impl Launcher {
                 self.verified = true;
                 self.signs = None;
                 self.signing = Signing::Not;
+                let mut account = account;
+                let capes = std::mem::take(&mut account.capes);
                 let accounts = &mut self.settings.accounts;
                 let there = accounts.iter().position(|one| one.member == account.member);
                 self.settings.me = match there {
                     Some(at) => {
                         accounts[at].name = account.name;
-                        accounts[at].capes = account.capes;
-                        accounts[at].only_theirs(&self.store);
                         at
                     }
                     None => {
@@ -99,7 +99,8 @@ impl Launcher {
                     }
                 };
                 if let Some(id) = self.me().member {
-                    self.cape_result(&id, true, window, cx);
+                    self.checking_capes.remove(&id);
+                    self.received_capes(&id, capes, window, cx);
                 }
                 self.dressed_anew(None, cx);
                 let again = match &self.open {
@@ -181,6 +182,7 @@ impl Launcher {
                             return;
                         };
                         launcher.settings.me = at;
+                        launcher.refresh_capes();
                         launcher.dressed_anew(None, cx);
                         launcher.close_dialog();
                         // The usual launch path checks this profile’s own pass.

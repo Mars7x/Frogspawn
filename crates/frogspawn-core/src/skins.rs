@@ -55,14 +55,22 @@ pub fn place(store: &Store, id: &str, slim: bool) -> Option<PathBuf> {
     }
 }
 
+/// Remote texture keys can omit leading zeros. Keep locally generated
+/// file names on their stricter, fixed-length policy.
+pub(crate) fn texture_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// The picture of a cape, if it's here.
 pub fn cape(store: &Store, id: &str) -> Option<PathBuf> {
-    if !named(id) {
+    if !texture_id(id) {
         return None;
     }
-    let own = Kind::Cape.folder(store).join(format!("{id}.png"));
-    let games = store.looks().join("game/capes").join(format!("{id}.png"));
-    [own, games].into_iter().find(|path| path.is_file())
+    let game = store.looks().join("game/capes").join(format!("{id}.png"));
+    if game.is_file() {
+        return Some(game);
+    }
+    is_own(store, Kind::Cape, id).then(|| Kind::Cape.folder(store).join(format!("{id}.png")))
 }
 
 /// The size a PNG says it is.
@@ -189,13 +197,24 @@ pub fn unpack(store: &Store) -> Result<()> {
     Ok(())
 }
 
+// Do not permanently cache a truncated transfer with a valid PNG header.
+fn complete_cape(data: &[u8]) -> bool {
+    size(data) == Some((64, 32)) && data.ends_with(b"\0\0\0\0IEND\xaeB`\x82")
+}
+
 /// Fetches the picture of a cape someone owns, if it isn't here yet.
 pub fn fetch_cape(fetcher: &Fetcher, store: &Store, id: &str) -> Result<()> {
-    if !named(id) || cape(store, id).is_some() {
+    if !texture_id(id) {
+        return Err(Error::Damaged("Invalid cape texture name".into()));
+    }
+    if let Some(path) = cape(store, id)
+        && let Ok(data) = std::fs::read(path)
+        && complete_cape(&data)
+    {
         return Ok(());
     }
     let bytes = fetcher.text(&format!("{TEXTURES}{id}"))?;
-    if size(&bytes) != Some((64, 32)) {
+    if !complete_cape(&bytes) {
         return Err(Error::Damaged(format!("The cape {id} isn’t one.")));
     }
     let folder = store.looks().join("game/capes");
@@ -213,6 +232,22 @@ mod tests {
         bytes.extend(height.to_be_bytes());
         bytes.extend([8, 6, 0, 0, 0]);
         bytes
+    }
+
+    #[test]
+    fn remote_cape_keys_and_truncated_cache_entries() {
+        let store = Store::new(tempfile::tempdir().unwrap().path());
+        let short = "a".repeat(63);
+        assert!(texture_id(&short));
+        assert!(!named(&short));
+        assert!(cape(&store, "../cape").is_none());
+        for id in ["", ".", "abc?foo", "/a", &"b".repeat(65)] {
+            assert!(!texture_id(id));
+        }
+        let mut data = png(64, 32);
+        assert!(!complete_cape(&data));
+        data.extend(b"\0\0\0\0IEND\xaeB`\x82");
+        assert!(complete_cape(&data));
     }
 
     #[test]

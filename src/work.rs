@@ -102,6 +102,8 @@ pub enum Ask {
     ShowSkin(Member, PathBuf, bool),
     ShowCape(Member, Option<String>),
     RefreshCapes(Member),
+    /// Texture I/O stays off the account's upload queue.
+    CapePictures(String, Vec<String>),
     /// Pictures from there, by address.
     Pictures(Vec<String>),
     /// A change to an installation's mods, keeping so many backups of its
@@ -180,8 +182,10 @@ pub enum News {
     LookAdded(Kind, Result<String, String>),
     /// Whether everyone sees it now.
     /// By whom, too: their name at Mojang.
+    CapeSuperseded(String),
     Shown(Kind, String, Result<(), String>),
     Capes(String, Option<Vec<signin::Owned>>),
+    CapePictures(String, bool),
     Picture(String, Option<View>),
     /// What an installation is now, after a change to it that failed.
     Stands(Installation),
@@ -309,6 +313,9 @@ fn try_answer(store: &Store, ask: Ask, tell: &Sender<News>) {
         Ask::GetReady(one, ..) => Some(News::Ready(one.id.clone(), Err(Some(why())))),
         Ask::Crash(one, _) => Some(News::Crash(one.id.clone(), Crash::default())),
         Ask::RefreshCapes(member) => Some(News::Capes(member.id.clone(), None)),
+        Ask::CapePictures(id, _) => Some(News::CapePictures(id.clone(), false)),
+        Ask::ShowSkin(member, ..) => Some(News::Shown(Kind::Skin, member.id.clone(), Err(why()))),
+        Ask::ShowCape(member, ..) => Some(News::Shown(Kind::Cape, member.id.clone(), Err(why()))),
         _ => None,
     };
     if catch_unwind(AssertUnwindSafe(|| answer(store, ask, tell))).is_err()
@@ -375,32 +382,85 @@ impl First {
     }
 }
 
-/// Shows others what one account wears, one after another. A skin is shown once
-/// no other has been chosen for a moment, or the app goes.
+/// Skin and cape uploads share an account worker, but have independent timers.
 fn looks_in_line(store: &Store, tell: &Sender<News>) -> mpsc::Sender<Ask> {
     let (ask, asked) = mpsc::channel();
     let (store, tell) = (store.clone(), tell.clone());
     away("looks", move || {
-        let mut next = None;
-        while let Some(ask) = next.take().or_else(|| asked.recv().ok()) {
-            if matches!(ask, Ask::ShowSkin(..)) {
-                next = asked.recv_timeout(SETTLED).ok();
-            }
-            let again = matches!((&ask, &next), (Ask::ShowSkin(..), Some(Ask::ShowSkin(..))));
-            match ask {
-                Ask::Kept(done) => drop(done),
-                _ if again => {}
-                ask => try_answer(&store, ask, &tell),
+        let mut pending = PendingLooks::default();
+        let send = |ask| try_answer(&store, ask, &tell);
+        loop {
+            let next = match pending.deadline() {
+                None => asked.recv().ok(),
+                Some(at) => {
+                    match asked.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(ask) => Some(ask),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            pending.send_due(Some(Instant::now()), send);
+                            continue;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                    }
+                }
+            };
+            match next {
+                Some(Ask::Kept(done)) => {
+                    pending.send_due(None, send);
+                    drop(done);
+                }
+                Some(change @ (Ask::ShowSkin(..) | Ask::ShowCape(..))) => {
+                    if let Some(member) = pending.replace(change, Instant::now()) {
+                        let _ = tell.try_send(News::CapeSuperseded(member));
+                    }
+                }
+                // Profile reads never flush a pending upload.
+                Some(request) => send(request),
+                None => {
+                    pending.send_due(None, send);
+                    break;
+                }
             }
         }
     });
     ask
 }
 
-/// How long a skin is worn before others see it: some try a few on.
-const SETTLED: Duration = Duration::from_millis(1500);
+const SETTLED: Duration = Duration::from_secs(8);
 
-/// Waits till all that was to be kept is, before the app goes.
+#[derive(Default)]
+struct PendingLooks {
+    skin: Option<(Instant, Ask)>,
+    cape: Option<(Instant, Ask)>,
+}
+
+impl PendingLooks {
+    fn deadline(&self) -> Option<Instant> {
+        self.skin.iter().chain(&self.cape).map(|(at, _)| *at).min()
+    }
+
+    fn replace(&mut self, ask: Ask, now: Instant) -> Option<String> {
+        let slot = match ask {
+            Ask::ShowSkin(..) => &mut self.skin,
+            Ask::ShowCape(..) => &mut self.cape,
+            _ => unreachable!("only appearance changes are delayed"),
+        };
+        match slot.replace((now + SETTLED, ask)) {
+            Some((_, Ask::ShowCape(member, _))) => Some(member.id),
+            _ => None,
+        }
+    }
+
+    /// Flush both slots on shutdown before releasing the save barrier.
+    fn send_due(&mut self, now: Option<Instant>, mut send: impl FnMut(Ask)) {
+        for slot in [&mut self.skin, &mut self.cape] {
+            if let Some((_, ask)) = slot.take_if(|(at, _)| now.is_none_or(|now| *at <= now)) {
+                send(ask);
+            }
+        }
+    }
+}
+
+/// Wait for local changes and the latest appearance requests before quitting.
 pub fn finish(asks: &Sender<Ask>) {
     let (done, kept) = mpsc::channel();
     if asks.try_send(Ask::Kept(done)).is_ok() {
@@ -553,16 +613,20 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
                     log::info!("Cape refresh failed: {reason}");
                 })
                 .ok();
-            if let Some(owned) = &capes {
-                fetch_capes(store, owned.iter().map(|cape| &cape.picture));
-            }
             News::Capes(member.id, capes)
         }
+        Ask::CapePictures(id, pictures) => {
+            News::CapePictures(id, fetch_capes(store, pictures.iter()))
+        }
         Ask::ShowSkin(member, picture, slim) => {
-            let picture = std::fs::read(picture).unwrap_or_default();
-            let door = Door::open();
-            let shown = door.wear_skin(store, &member, &picture, slim);
-            News::Shown(Kind::Skin, member.id, shown.map_err(|why| why.to_string()))
+            let shown = std::fs::read(picture)
+                .map_err(|why| why.to_string())
+                .and_then(|bytes| {
+                    Door::open()
+                        .wear_skin(store, &member, &bytes, slim)
+                        .map_err(|why| why.to_string())
+                });
+            News::Shown(Kind::Skin, member.id, shown)
         }
         Ask::ShowCape(member, cape) => {
             let shown = Door::open().wear_cape(store, &member, cape.as_deref());
@@ -843,7 +907,6 @@ fn sign_in(
         member: Some(member.id),
         ..Account::default()
     };
-    fetch_capes(store, member.capes.iter().map(|cape| &cape.picture));
     let worn = member.capes.iter().find(|cape| cape.worn);
     account.cape = worn.map(|cape| cape.picture.clone());
     account.capes = member.capes;
@@ -859,12 +922,16 @@ fn sign_in(
 }
 
 /// Fetches the pictures of capes that are owned, those that aren't here yet.
-fn fetch_capes<'a>(store: &Store, owned: impl Iterator<Item = &'a String>) {
+fn fetch_capes<'a>(store: &Store, owned: impl Iterator<Item = &'a String>) -> bool {
+    let fetcher = Fetcher::default();
+    let mut complete = true;
     for picture in owned {
-        if let Err(error) = skins::fetch_cape(&Fetcher::default(), store, picture) {
+        if let Err(error) = skins::fetch_cape(&fetcher, store, picture) {
             log::info!("A cape isn’t here: {error}");
+            complete = false;
         }
     }
+    complete
 }
 
 fn own_looks(store: &Store) -> News {
@@ -1012,6 +1079,40 @@ fn game(
 mod tests {
     use super::*;
     use frogspawn_core::worlds;
+
+    #[test]
+    fn appearance_changes_settle_independently_and_flush_once() {
+        let player = || Member {
+            id: "a".into(),
+            name: "Alex".into(),
+            skin: None,
+            capes: vec![],
+        };
+        let mut pending = PendingLooks::default();
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        pending.replace(Ask::ShowSkin(player(), "old".into(), false), start);
+        pending.replace(Ask::ShowCape(player(), Some("old".into())), at(2));
+        pending.replace(Ask::ShowSkin(player(), "new".into(), true), at(6));
+        assert_eq!(pending.deadline(), Some(at(10)));
+        assert_eq!(
+            pending.replace(Ask::ShowCape(player(), None), at(7)),
+            Some("a".into())
+        );
+        pending.send_due(Some(at(13)), |_| panic!("early upload"));
+        let mut sent = Vec::new();
+        pending.send_due(Some(at(14)), |ask| sent.push(ask));
+        assert!(
+            matches!(&sent[..], [Ask::ShowSkin(_, path, true)] if path == &PathBuf::from("new"))
+        );
+        pending.replace(Ask::ShowSkin(player(), "last".into(), false), at(14));
+        pending.send_due(None, |ask| sent.push(ask));
+        assert!(
+            matches!(&sent[1..], [Ask::ShowSkin(_, path, false), Ask::ShowCape(_, None)] if path == &PathBuf::from("last"))
+        );
+        pending.send_due(None, |_| panic!("duplicate upload"));
+        assert_eq!(pending.deadline(), None);
+    }
 
     #[test]
     fn local_texture_fits_the_sleeves_but_keeps_the_head() {

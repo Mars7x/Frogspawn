@@ -2574,6 +2574,13 @@ fn a_cape_can_be_tried_again(cx: &mut TestAppContext) {
     assert_eq!(worn(&mut tried), None);
     tried.hear(told(Err("No internet".into())));
     assert_eq!(worn(&mut tried).as_deref(), Some("old"));
+    // Replacing a queued choice must not advance the confirmed cape.
+    choose(&mut tried, Some("new-picture"));
+    choose(&mut tried, None);
+    tried.hear(News::CapeSuperseded(member.clone()));
+    assert_eq!(worn(&mut tried), None);
+    tried.hear(told(Err("No internet".into())));
+    assert_eq!(worn(&mut tried).as_deref(), Some("old"));
     // The first of them is, the second isn't.
     choose(&mut tried, Some("new-picture"));
     choose(&mut tried, None);
@@ -3225,4 +3232,68 @@ fn stage_retains_one_keyboard_target_on_return(cx: &mut TestAppContext) {
     assert!(yaw(&mut tried) > start);
     tried.press("home");
     assert!((yaw(&mut tried) - start).abs() < 0.001);
+}
+
+#[skaera::test]
+fn a_new_award_is_available_before_its_texture_without_overwriting_a_pending_choice(
+    cx: &mut TestAppContext,
+) {
+    let mut tried = open(cx);
+    let member = player().member.unwrap();
+    let cape = |id: &str, worn| Owned {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        picture: id.repeat(64),
+        worn,
+    };
+    let launcher = tried.launcher.clone();
+    launcher.update_in(tried.window, |app, _, cx| {
+        let me = app.settings.account_mut().unwrap();
+        me.capes = vec![cape("a", true), cape("b", false)];
+        me.cape = Some("b".repeat(64));
+        app.show_everyone(Kind::Cape, cx);
+    });
+    tried.hear(News::Capes(
+        member.clone(),
+        Some(vec![cape("a", true), cape("c", false)]),
+    ));
+    let now = tried.has(|app| app.me());
+    assert!(now.owns(&"c".repeat(64)));
+    assert_eq!(now.cape, Some("b".repeat(64)));
+    assert!(now.capes.iter().any(|cape| cape.id == "b" && cape.worn));
+    assert!(std::iter::from_fn(|| tried.asked.try_recv().ok()).any(
+        |a| matches!(a,Ask::CapePictures(id,keys) if id==member && keys.contains(&"c".repeat(64)))
+    ));
+    tried.hear(News::Shown(Kind::Cape, member.clone(), Ok(())));
+    tried.hear(News::CapePictures(member, false));
+    assert_eq!(tried.has(|app| app.me()), now);
+    assert_eq!(tried.has(|app| app.cape_failures), 1);
+}
+
+#[skaera::test]
+fn cape_refresh_is_scoped_to_its_account(cx: &mut TestAppContext) {
+    let mut tried = open(cx);
+    let id = player().member.unwrap();
+    let launcher = tried.launcher.clone();
+    launcher.update_in(tried.window, |app, _, _| {
+        app.settings.accounts.push(Account {
+            member: Some("f".repeat(32)),
+            ..Account::default()
+        });
+        app.settings.me = 1;
+        app.refresh_capes();
+    });
+    tried.hear(News::Capes(
+        id.clone(),
+        Some(vec![Owned {
+            id: "reward".into(),
+            picture: "c".repeat(64),
+            name: "Award".into(),
+            worn: false,
+        }]),
+    ));
+    assert!(tried.has(|app| app.me().capes.is_empty()));
+    assert_eq!(tried.has(|app| app.settings.accounts[0].capes.len()), 1);
+    tried.hear(News::CapePictures(id, false));
+    assert_eq!(tried.has(|app| app.cape_failures), 0);
 }

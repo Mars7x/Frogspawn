@@ -6,12 +6,16 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
+- Try skins and capes immediately. Frogspawn sends only the latest choice of each kind after eight seconds without another change or when you quit.
+
 - Small Play buttons on worlds and servers now match installation buttons. The large Play button stays pill-shaped.
 - Use Shift+F10 or the Menu key on a screenshot to open its actions.
 
 - Menus and floating actions use solid backgrounds. Floating view tabs keep their blur.
 
 ### Fixed
+
+- Newly awarded capes appear as soon as a signed-in profile refreshes, even when a texture needs another download attempt.
 
 - Returning from the screenshot viewer keeps the last viewed picture in sight and selected for keyboard actions. Repeated zoom keys now zoom in or out in the expected direction.
 - Narrow windows use consistent touch targets for launcher controls. Sign-in transitions and the skin preview follow the same animation clock.

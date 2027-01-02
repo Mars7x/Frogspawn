@@ -907,12 +907,19 @@ impl Launcher {
             News::SignIn(of, step) => self.signing_says(&of, step, window, cx),
             News::SignedOut => self.signed_out(),
             News::Capes(id, capes) => {
-                let requested = self.checking_capes.remove(&id);
-                if requested && self.me().member.as_deref() == Some(&id) {
-                    self.cape_result(&id, capes.is_some(), window, cx);
+                // A newer sign-in can have replaced this request's profile.
+                if self.checking_capes.remove(&id) {
+                    if let Some(capes) = capes {
+                        self.received_capes(&id, capes, window, cx);
+                    } else if self.me().member.as_deref() == Some(&id) {
+                        self.cape_result(&id, false, window, cx);
+                    }
                 }
-                if let Some(capes) = capes {
-                    self.received_capes(&id, capes, cx);
+            }
+            News::CapePictures(id, complete) => {
+                if self.me().member.as_deref() == Some(&id) {
+                    self.cape_result(&id, complete, window, cx);
+                    self.reload_cape_pictures(cx);
                 }
             }
             News::Looks(skins, capes) => {
@@ -922,6 +929,9 @@ impl Launcher {
                 self.figure.update(cx, |figure, cx| figure.look_again(cx));
                 self.dress(cx);
             }
+            // A newer choice is still waiting. Retire the earlier request without
+            // advancing the confirmed cape or displaying a network error.
+            News::CapeSuperseded(member) => self.cape_told(&member, false, cx),
             News::Shown(kind, member, shown) => {
                 if kind == frogspawn_core::skins::Kind::Cape {
                     self.cape_told(&member, shown.is_ok(), cx);
@@ -1443,6 +1453,7 @@ impl Launcher {
                     ..Default::default()
                 });
                 self.settings.me = self.settings.accounts.len() - 1;
+                self.refresh_capes();
                 self.dressed_anew(None, cx);
             }
             Some(Open::NewWorld) => {

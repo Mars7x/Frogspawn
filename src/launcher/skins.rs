@@ -579,6 +579,7 @@ impl Launcher {
         &mut self,
         id: &str,
         mut capes: Vec<frogspawn_core::signin::Owned>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(who) = self
@@ -591,21 +592,41 @@ impl Launcher {
         };
         // A cape may have been selected while the profile was in flight.
         if self.capes_seen.contains_key(id) {
+            // Until the server answers, preserve both the optimistic choice
+            // and the last confirmed one for rollback.
+            for old in &who.capes {
+                if !capes.iter().any(|cape| cape.id == old.id) {
+                    capes.push(old.clone());
+                }
+            }
             for cape in &mut capes {
                 cape.worn = who.capes.iter().any(|old| old.id == cape.id && old.worn);
             }
         }
+        let pictures: Vec<_> = capes.iter().map(|cape| cape.picture.clone()).collect();
         if who.capes != capes {
             who.capes = capes;
             who.only_theirs(&self.store);
             self.keep_settings();
         }
+        // Publish names immediately. Only the pictures depend on the
+        // texture service, and its completion must never replay a profile.
+        if !pictures.is_empty() {
+            self.ask(Ask::CapePictures(id.to_owned(), pictures));
+        } else if self.me().member.as_deref() == Some(id) {
+            self.cape_result(id, true, window, cx);
+        }
         if self.me().member.as_deref() == Some(id) {
-            self.drawn.try_again();
             self.draw_looks(cx);
-            self.figure.update(cx, |figure, cx| figure.look_again(cx));
             self.dress(cx);
         }
+    }
+
+    pub(super) fn reload_cape_pictures(&self, cx: &mut Context<Self>) {
+        self.drawn.try_again();
+        self.draw_looks(cx);
+        self.figure.update(cx, |figure, cx| figure.look_again(cx));
+        self.dress(cx);
     }
 
     /// Asks for what there is to wear, with the capes anyone here owns.

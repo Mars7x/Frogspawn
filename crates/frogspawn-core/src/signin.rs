@@ -447,7 +447,12 @@ impl Door {
     }
 
     fn get(&self, path: &str, token: &str) -> Result<(u16, Value)> {
-        let request = self.agent.get(format!("{}{path}", self.places.game));
+        // Capes can be awarded between launches while a pass is still valid.
+        // Revalidate profile data independently of the immutable texture cache.
+        let request = self
+            .agent
+            .get(format!("{}{path}", self.places.game))
+            .header("Cache-Control", "no-cache");
         now_or_later(
             request
                 .header("Authorization", format!("Bearer {token}"))
@@ -517,10 +522,28 @@ fn changed(what: &str, (status, said): (u16, Value)) -> Result<()> {
 fn owned(who: &Value) -> Vec<Owned> {
     let capes = who["capes"].as_array().into_iter().flatten();
     let each = capes.filter_map(|cape| {
+        let id = cape["id"].as_str()?.trim();
+        let url = cape["url"]
+            .as_str()?
+            .split(['?', '#'])
+            .next()?
+            .trim_end_matches('/');
+        let picture = url.rsplit('/').next()?;
+        if id.is_empty() || !crate::skins::texture_id(picture) {
+            return None;
+        }
+        // An award may arrive before it has a display alias. Never reject
+        // the player's entire wardrobe because this cosmetic field is absent.
+        let name = ["alias", "name"]
+            .into_iter()
+            .filter_map(|key| cape[key].as_str())
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or("Cape");
         Some(Owned {
-            id: cape["id"].as_str()?.to_owned(),
-            name: cape["alias"].as_str()?.to_owned(),
-            picture: cape["url"].as_str()?.rsplit('/').next()?.to_owned(),
+            id: id.to_owned(),
+            name: name.to_owned(),
+            picture: picture.to_owned(),
             worn: cape["state"] == "ACTIVE",
         })
     });
@@ -791,6 +814,10 @@ mod tests {
         let newly_owned = json!({"id": ID, "capes": [{
             "id":"winter","alias":"Winter Wings","state":"INACTIVE",
             "url":"https://textures.minecraft.net/texture/abc"
+        },{
+            "id":"summer","name":"Summer","url": "https://textures.minecraft.net/texture/def?version=2"
+        },{
+            "id":"autumn","url":"https://textures.minecraft.net/texture/abc123/"
         }]});
         let (wardrobe, _) = answering(&[
             ("/minecraft/profile", 200, newly_owned),
@@ -804,6 +831,10 @@ mod tests {
         let wings = wardrobe.capes(&store, &member).unwrap();
         assert_eq!(wings[0].name, "Winter Wings");
         assert!(!wings[0].worn);
+        assert_eq!(wings[1].name, "Summer");
+        assert_eq!(wings[1].picture, "def");
+        assert_eq!(wings[2].name, "Cape");
+        assert_eq!(wings[2].picture, "abc123");
         assert!(wardrobe.capes(&store, &member).is_err());
         assert!(wardrobe.capes(&store, &member).is_err());
 
