@@ -70,7 +70,6 @@ impl Launcher {
         let of = one.id.clone();
         let button = format!("add-{id}");
         let add = self.button(
-            button.clone(),
             Button::new(button)
                 .size(ButtonSize::Small)
                 .icon("list-add")
@@ -192,7 +191,6 @@ impl Launcher {
         let page = Page::Project(Some(one.id.clone()), key.clone());
         let about = format!("about-{key}");
         let about = self.button(
-            about.clone(),
             Button::new(about)
                 .flat()
                 .quiet()
@@ -212,7 +210,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(space::S))
-            .children(free.then(|| self.remove_button(one, added, style, cx)))
+            .children((free && !self.phone).then(|| self.remove_button(one, added, style, cx)))
             .child(about);
         let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
         let mut row = RadioRow::new(

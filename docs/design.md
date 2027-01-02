@@ -15,8 +15,34 @@
 | `src` | The window |
 
 The window follows [Skaera's design guidelines](https://github.com/Mars7x/Skaera/blob/main/docs/hig.md).
-Only the pictures of blocks and the game's own picture are drawn by hand.
-A test checks that: `src/by_hand.rs`.
+
+## Where the launcher draws its own content
+
+The launcher uses Skaera for buttons, focus rings, input labels, scroll areas,
+context menus and media controls. The following exceptions cover only the content
+named here. Each drawing site records its purpose for the check in `src/by_hand.rs`.
+
+- **Game artwork** includes installation blocks and their lighting, the backgrounds
+  behind them, world and server pictures, mod thumbnails and skin or cape textures.
+  Skaera's PictureCard still owns each card's controls.
+- **The skin preview** renders a rotating model and handles dragging that changes its
+  pose. The controls around the stage are Skaera widgets.
+- **The game** draws its own frames and receives game input. The launcher keeps
+  window controls and prompts in Skaera.
+- **Statistics** use inset tiles for numbers and illustrations. They have no actions.
+  A tile that gains controls should use the corresponding Skaera group or card.
+
+Only the large Play or Launch action over artwork uses a pill. Smaller world,
+server and installation buttons use the standard compact corners. The Cancel
+button shown during launch stops an operation over artwork, so it retains its
+high-contrast fill. A form's Cancel belongs in the shared form header.
+
+The screenshot gallery combines date headings, a wide lead image and rows of
+thumbnails. Up and Down follow the nearest image in the next visual row, even
+across a date boundary. Skaera supplies the grid, the focus ring and scroll reveal.
+Source filters use wrapping buttons because installation names can be arbitrarily
+long. The viewer uses Skaera picture gestures, Pager and Filmstrip. Keep file
+identity, deletion and the selected installation in the launcher.
 
 ## Files
 

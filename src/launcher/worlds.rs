@@ -226,10 +226,9 @@ impl Launcher {
             .into_any_element()
     }
 
-    /// The button that plays `spot`, under the name `id`.
+    /// The button that plays `spot`.
     pub(super) fn play_spot(
         &self,
-        id: String,
         button: Button,
         one: &Installation,
         spot: &Spot,
@@ -241,8 +240,7 @@ impl Launcher {
         let opens = matches!(spot, Spot::Server(_)) || self.holds_of(&one.id).opens;
         let does = if opens { "Play" } else { "Launch" };
         self.button(
-            id,
-            button.pill().label(does),
+            button.label(does),
             style,
             cx,
             move |launcher, window, cx| launcher.play_at(&of, place.clone(), window, cx),
@@ -254,7 +252,6 @@ impl Launcher {
     pub(super) fn holds_pane(&self, one: &Installation, style: &Style, cx: &Context<Self>) -> Div {
         let id = one.id.clone();
         let add = self.button(
-            "add-world-file",
             Button::new("add-world-file")
                 .size(ButtonSize::Small)
                 .icon("folder")
@@ -286,10 +283,14 @@ impl Launcher {
             };
             let play = plays.then(|| {
                 let id = format!("play-row-{key}");
-                let button = Button::new(id.clone()).size(ButtonSize::Small);
-                div()
-                    .block_mouse_except_scroll()
-                    .child(self.play_spot(id, button, one, &spot, style, cx))
+                let button = Button::new(id).size(ButtonSize::Small);
+                div().block_mouse_except_scroll().child(self.play_spot(
+                    button,
+                    one,
+                    &spot,
+                    &style.on_card_button(),
+                    cx,
+                ))
             });
             let shown = div()
                 .relative()
@@ -469,7 +470,7 @@ impl Launcher {
                 .size(ButtonSize::Small)
                 .label("Back up now")
                 .disabled(!free || backs_up);
-            self.button("back-up", button, style, cx, move |launcher, _, cx| {
+            self.button(button, style, cx, move |launcher, _, cx| {
                 if launcher.can_change(&of.id, cx) {
                     launcher.alter(&of, Change::BackUp(world.clone()));
                 }
@@ -478,17 +479,22 @@ impl Launcher {
         let rows = held.backups.iter().enumerate().map(|(at, backup)| {
             let (of, world, back) = (one.id.clone(), world.clone(), backup.clone());
             let id = format!("go-back-{at}");
-            let button = Button::new(id.clone())
+            let button = Button::new(id)
                 .size(ButtonSize::Small)
                 .label("Go back to this")
                 .disabled(!free);
-            let button = self.button(id, button, style, cx, move |launcher, window, cx| {
-                if !launcher.can_change(&of, cx) {
-                    return;
-                }
-                let open = Open::GoBack(of.clone(), world.clone(), back.clone());
-                launcher.show_dialog(open, window, cx);
-            });
+            let button = self.button(
+                button,
+                &style.on_card_button(),
+                cx,
+                move |launcher, window, cx| {
+                    if !launcher.can_change(&of, cx) {
+                        return;
+                    }
+                    let open = Open::GoBack(of.clone(), world.clone(), back.clone());
+                    launcher.show_dialog(open, window, cx);
+                },
+            );
             ActionRow::new(capital(&format!(
                 "{}, {}",
                 day_of(backup.made),
@@ -591,7 +597,7 @@ impl Launcher {
             .icon("edit-copy")
             .label("Copy the address");
         let copied = address.clone();
-        let copy = self.button("copy-address", button, style, cx, move |launcher, _, cx| {
+        let copy = self.button(button, style, cx, move |launcher, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
             launcher.say("Address copied", cx);
         });
@@ -640,7 +646,7 @@ impl Launcher {
             .label(label);
         div()
             .flex()
-            .child(self.button(id, button, style, cx, act))
+            .child(self.button(button, style, cx, act))
             .into_any_element()
     }
 

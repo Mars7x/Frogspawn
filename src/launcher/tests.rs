@@ -3061,6 +3061,21 @@ fn desktop_strip_and_focus_view(cx: &mut TestAppContext) {
 }
 
 #[skaera::test]
+fn gallery_keyboard_menu_targets_the_current_capture(cx: &mut TestAppContext) {
+    let (mut tried, shots) = gallery(cx, 1050., 2);
+    tried.press("right");
+    tried.press("shift-f10");
+    assert!(tried.window.debug_bounds("capture-menu-ask-shot").is_some());
+    tried.press("escape");
+    assert!(shots.iter().all(|shot| shot.path.exists()));
+    tried.press("enter");
+    assert_eq!(
+        tried.has(|app| app.open.clone()),
+        Some(Open::Screenshot(shots[1].path.clone()))
+    );
+}
+
+#[skaera::test]
 fn gallery_delete_requires_explicit_confirmation(cx: &mut TestAppContext) {
     let (mut tried, shots) = gallery(cx, 1050., 2);
     tried.press("delete");

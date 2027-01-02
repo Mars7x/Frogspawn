@@ -58,7 +58,7 @@ use skaera::widgets::focus::{FocusPlace, Ring};
 use skaera::widgets::motion::{self, Presence, layer};
 use skaera::widgets::navigation::SwipeState;
 use skaera::widgets::navigation::breakpoints;
-use skaera::widgets::style::{radius, text};
+use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::toast::{ToastAction, ToastId};
 use skaera::widgets::{
     Button, LazyRows, NavigationView, ScrollBar, ScrolledWindow, Style, TextInput, TextInputEvent,
@@ -1680,19 +1680,15 @@ impl Launcher {
     /// `button` with what it does and the focus ring round it.
     fn button(
         &self,
-        id: impl Into<SharedString>,
         button: Button,
         style: &Style,
         cx: &Context<Self>,
         act: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
     ) -> Stateful<Div> {
         let act = Self::act(cx, act);
-        let corners = button.radius();
-        let button = button
+        button
             .on_click(move |_, window, cx| act(window, cx))
-            .build(style);
-        self.ring
-            .control(button, skaera::ElementId::Name(id.into()), corners, cx)
+            .build_with_ring(style, &self.ring, cx)
     }
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1924,27 +1920,19 @@ impl Scroller {
         inside: impl IntoElement,
         style: &Style,
     ) -> Stateful<Div> {
-        div()
-            .id((id, 0usize))
-            .max_h(px(most))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(self.area(id).child(inside).build(style)),
-            )
+        self.area(id).max_height(most).child(inside).build(style)
     }
 }
 
 /// The room beside a page's edges, and how wide what's in it gets. The edges
 /// close in little by little, so nothing jumps as a window's resized.
 fn page_room(room: f32, most: f32) -> (f32, f32) {
-    let side = (16. + (room - 550.) * 0.12).clamp(16., 28.).round();
-    (side, (room - 2. * side).min(most))
+    // Keep the exact width used for virtualized rows. Clamp's easing
+    // would change the number of columns before the list is measured.
+    let side = (space::L + (room - 550.) * 0.12)
+        .clamp(space::L, space::L + space::M)
+        .round();
+    (side, (room - 2. * side).max(0.).min(most))
 }
 
 /// What a page showed when it was recorded: how much had been heard by then,

@@ -158,7 +158,7 @@ impl Launcher {
                 .primary()
                 .size(ButtonSize::Large)
                 .label(label);
-            self.button("sign-in", button, style, cx, |launcher, _, _| {
+            self.button(button, style, cx, |launcher, _, _| {
                 launcher.sign_in();
             })
             .debug_selector(|| "sign-in-button".into())
@@ -173,20 +173,19 @@ impl Launcher {
                         continue;
                     }
                     let key = format!("play-as-{at}");
-                    let button = Button::new(key.clone())
+                    let button = Button::new(key)
                         .size(ButtonSize::Large)
                         .label(format!("Play as {}", who.name));
-                    let button =
-                        self.button(key, button, style, cx, move |launcher, window, cx| {
-                            let Some(Open::Again(id, place)) = launcher.open.clone() else {
-                                return;
-                            };
-                            launcher.settings.me = at;
-                            launcher.dressed_anew(None, cx);
-                            launcher.close_dialog();
-                            // The usual launch path checks this profile’s own pass.
-                            launcher.play_at(&id, place, window, cx);
-                        });
+                    let button = self.button(button, style, cx, move |launcher, window, cx| {
+                        let Some(Open::Again(id, place)) = launcher.open.clone() else {
+                            return;
+                        };
+                        launcher.settings.me = at;
+                        launcher.dressed_anew(None, cx);
+                        launcher.close_dialog();
+                        // The usual launch path checks this profile’s own pass.
+                        launcher.play_at(&id, place, window, cx);
+                    });
                     buttons.push(button.into_any_element());
                 }
                 let rust = matches!(&self.open, Some(Open::Again(id, _)) if self.one(id).is_some_and(|one| one.horizon));
@@ -218,10 +217,9 @@ impl Launcher {
                 let add = Button::new("welcome-offline")
                     .size(ButtonSize::Large)
                     .label("Add an offline account");
-                let offline =
-                    self.button("welcome-offline", add, style, cx, |launcher, window, cx| {
-                        launcher.show_dialog(Open::OfflineAccount, window, cx);
-                    });
+                let offline = self.button(add, style, cx, |launcher, window, cx| {
+                    launcher.show_dialog(Open::OfflineAccount, window, cx);
+                });
                 (
                     vec![words("Play offline or sign in with Microsoft.".into())],
                     vec![
@@ -245,14 +243,14 @@ impl Launcher {
                     .icon("external-link")
                     .label("Open Microsoft’s page");
                 let page = code.page.clone();
-                let open = self.button("open-microsoft", open, style, cx, move |_, _, cx| {
+                let open = self.button(open, style, cx, move |_, _, cx| {
                     cx.open_url(&page);
                 });
                 let copy = Button::new("copy-code")
                     .size(ButtonSize::Large)
                     .label("Copy code");
                 let copied = code.code.clone();
-                let copy = self.button("copy-code", copy, style, cx, move |launcher, _, cx| {
+                let copy = self.button(copy, style, cx, move |launcher, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                     launcher.say("Code copied", cx);
                 });
@@ -282,7 +280,7 @@ impl Launcher {
                         .size(ButtonSize::Large)
                         .icon("external-link")
                         .label("Get Minecraft");
-                    let get = self.button("get-minecraft", get, style, cx, |_, _, cx| {
+                    let get = self.button(get, style, cx, |_, _, cx| {
                         cx.open_url(GET_IT);
                     });
                     buttons.push(get.into_any_element());
@@ -371,11 +369,9 @@ impl Launcher {
                 .size(ButtonSize::Icon)
                 .icon("go-previous")
                 .label("Back");
-            header = header.back(
-                self.button("sign-in-back", back, style, cx, |launcher, _, _| {
-                    launcher.sign_in_back();
-                }),
-            );
+            header = header.back(self.button(back, style, cx, |launcher, _, _| {
+                launcher.sign_in_back();
+            }));
         }
         let (said, buttons) = self.signing_parts(style, cx);
         let words = match &self.signing {

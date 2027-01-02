@@ -104,7 +104,7 @@ impl Launcher {
         let details = Button::new("details")
             .size(ButtonSize::Small)
             .label("Details");
-        let details = self.button("details", details, style, cx, |launcher, window, cx| {
+        let details = self.button(details, style, cx, |launcher, window, cx| {
             launcher.show_dialog(Open::Report, window, cx);
         });
         let dialog = AlertDialog::new("crashed", "Minecraft stopped")
@@ -196,7 +196,7 @@ impl Launcher {
             .unwrap_or_else(|| "The game said nothing.".to_owned());
         let copied = report.clone();
         let copy = Button::new("copy-report").icon("edit-copy").label("Copy");
-        let copy = self.button("copy-report", copy, style, cx, move |launcher, _, cx| {
+        let copy = self.button(copy, style, cx, move |launcher, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
             launcher.say("Copied", cx);
         });

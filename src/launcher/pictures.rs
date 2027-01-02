@@ -18,7 +18,7 @@ use skaera::{
     AnyElement, ClipboardItem, Context, FontWeight, Image, ImageFormat, ObjectFit, Window, div,
     img, prelude::*, px,
 };
-use skaera::{Bounds, KeyDownEvent, Pixels, canvas, point, size};
+use skaera::{Bounds, KeyDownEvent, Pixels, point, size};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -28,11 +28,19 @@ pub(super) enum ViewerPopup {
     Delete,
 }
 
+// Both confirmation presentations share their commands and safe default.
+const CANCEL_ID: &str = "shot-cancel";
+const DELETE_ID: &str = "shot-delete";
+const CANCEL: &str = "Cancel";
+const DELETE: &str = "Delete";
+const DELETE_PROMPT: &str = "Delete screenshot?";
+
 #[derive(Clone)]
 pub(super) struct Target {
     shot: Screenshot,
     bounds: Bounds<Pixels>,
     confirm: bool,
+    keyboard: bool,
     open: bool,
 }
 
@@ -265,6 +273,7 @@ impl Launcher {
                                     shot: target.clone(),
                                     bounds,
                                     confirm: false,
+                                    keyboard: req.keyboard,
                                     open: true,
                                 });
                                 cx.notify();
@@ -289,18 +298,10 @@ impl Launcher {
                                         ObjectFit::Cover
                                     }),
                                 )
-                                // nothing-custom: game, only measures the capture for its keyboard menu.
-                                .child(
-                                    canvas(
-                                        move |mut bounds, _, _| {
-                                            bounds.size.height = px(tall);
-                                            record.borrow_mut().insert(at, bounds);
-                                        },
-                                        |_, _, _, _| {},
-                                    )
-                                    .absolute()
-                                    .inset_0(),
-                                )
+                                .child(skaera::widgets::menu::measure_bounds(move |mut bounds| {
+                                    bounds.size.height = px(tall);
+                                    record.borrow_mut().insert(at, bounds);
+                                }))
                                 .when(!single, |tile| {
                                     tile.child(
                                         div()
@@ -382,7 +383,6 @@ impl Launcher {
                     .child(self.copy_button(&shots[0].path, false, style, cx))
                     .child(
                         self.button(
-                            "expand-shot",
                             Button::new("expand-shot")
                                 .touch(self.phone)
                                 .flat()
@@ -492,7 +492,6 @@ impl Launcher {
             let button = format!("shots-of-{}", id.as_deref().unwrap_or_default());
             let chosen = self.shots_of == id;
             self.button(
-                button.clone(),
                 Button::new(button)
                     .size(ButtonSize::Medium)
                     .label(name)
@@ -509,7 +508,15 @@ impl Launcher {
             )
         });
         Some(motion::turn_grid_heading(
-            div().flex().flex_wrap().gap(px(space::S)).children(choices),
+            div()
+                .id("shot-sources")
+                .role(skaera::Role::Group)
+                .aria_label("Filter by installation")
+                .max_w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(space::S))
+                .children(choices),
         ))
     }
 
@@ -530,7 +537,7 @@ impl Launcher {
         } else {
             copy.size(ButtonSize::Medium)
         };
-        self.button("copy-shot", copy, style, cx, move |_, _, cx| {
+        self.button(copy, style, cx, move |_, _, cx| {
             Self::copy_shot(copied.clone(), cx)
         })
     }
@@ -595,45 +602,49 @@ impl Launcher {
         self.heard += 1;
     }
 
+    fn dismiss_confirmation(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.cancel_delete();
+    }
+
+    fn delete_action(shot: Screenshot) -> impl Fn(&mut Self, &mut Window, &mut Context<Self>) {
+        move |app, w, cx| app.delete_capture(&shot, w, cx)
+    }
+
     fn confirm_menu(&self, shot: Screenshot, cx: &Context<Self>) -> Menu {
         Menu::new().section(
-            Some("Delete screenshot?"),
+            Some(DELETE_PROMPT),
             Menu::new()
                 .item(
-                    MenuItem::new("shot-cancel", "Cancel")
+                    MenuItem::new(CANCEL_ID, CANCEL)
                         .default(true)
-                        .on_activate(Self::act(cx, |app, _, _| app.cancel_delete())),
+                        .on_activate(Self::act(cx, Self::dismiss_confirmation)),
                 )
                 .item(
-                    MenuItem::new("shot-delete", "Delete")
+                    MenuItem::new(DELETE_ID, DELETE)
                         .destructive(true)
-                        .on_activate(Self::act(cx, move |app, w, cx| {
-                            app.delete_capture(&shot, w, cx)
-                        })),
+                        .on_activate(Self::act(cx, Self::delete_action(shot))),
                 ),
         )
     }
 
     fn confirmation(&self, shot: Screenshot, style: &Style, cx: &Context<Self>) -> Popover {
         let cancel = self.button(
-            "shot-cancel",
-            Button::new("shot-cancel").label("Cancel"),
+            Button::new(CANCEL_ID).label(CANCEL),
             style,
             cx,
-            |app, _, _| app.cancel_delete(),
+            Self::dismiss_confirmation,
         );
         let delete = self.button(
-            "shot-delete",
-            Button::new("shot-delete").label("Delete").destructive(),
+            Button::new(DELETE_ID).label(DELETE).destructive(),
             style,
             cx,
-            move |app, w, cx| app.delete_capture(&shot, w, cx),
+            Self::delete_action(shot),
         );
         Popover::new("confirm-shot")
             .width(238.)
-            .label("Delete screenshot?")
-            .initial_focus(&self.ring.handle("shot-cancel".into(), cx))
-            .on_close(Self::act(cx, |app, _, _| app.cancel_delete()))
+            .label(DELETE_PROMPT)
+            .initial_focus(&self.ring.handle(CANCEL_ID.into(), cx))
+            .on_close(Self::act(cx, Self::dismiss_confirmation))
             .child(
                 div()
                     .flex()
@@ -641,11 +652,7 @@ impl Launcher {
                     .p(px(12.))
                     .gap(px(12.))
                     .items_center()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Delete screenshot?"),
-                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(DELETE_PROMPT))
                     .child(div().flex().gap(px(8.)).child(cancel).child(delete)),
             )
     }
@@ -655,6 +662,7 @@ impl Launcher {
             shot,
             bounds,
             confirm,
+            keyboard,
             open,
         } = self.shot_menu.clone()?;
         if confirm && !self.phone {
@@ -687,6 +695,7 @@ impl Launcher {
                         shot: shot.clone(),
                         bounds,
                         confirm: true,
+                        keyboard,
                         open: true,
                     });
                 })))
@@ -694,7 +703,7 @@ impl Launcher {
         };
         let popup = PopoverMenu::new("capture-menu", menu)
             .anchor(bounds)
-            .keyboard(confirm)
+            .keyboard(keyboard)
             .touch(self.phone)
             .open(open)
             .on_close(Self::act(cx, move |app, _, _| {
@@ -749,9 +758,10 @@ impl Launcher {
             }
             return true;
         }
+        let menu = skaera::widgets::menu::context::is_menu_key(&event.keystroke);
         if self.open.is_some()
             || !self.shots_focus.is_focused(window)
-            || event.keystroke.modifiers.modified()
+            || (!menu && event.keystroke.modifiers.modified())
         {
             return false;
         }
@@ -761,7 +771,10 @@ impl Launcher {
         }
         let at = self.shots_at.min(count - 1);
         match key {
-            "delete" => {
+            _ if menu || key == "delete" => {
+                if event.is_held {
+                    return true;
+                }
                 let Some(shot) = self.shot_at(at).cloned() else {
                     return false;
                 };
@@ -771,7 +784,8 @@ impl Launcher {
                 self.shot_menu = Some(Target {
                     shot,
                     bounds,
-                    confirm: true,
+                    confirm: !menu,
+                    keyboard: true,
                     open: true,
                 });
             }
@@ -811,12 +825,14 @@ impl Launcher {
                     let scroll = &self.shots_scroll.0;
                     let base = scroll.bounds().top() + scroll.offset().y;
                     let foot = if self.phone { 80. } else { 0. };
-                    if let Some(to) = skaera::widgets::collections::reveal_offset(
-                        scroll,
-                        f32::from(b.top() - base),
-                        f32::from(b.bottom() - base) + foot,
-                    ) {
-                        scroll.set_offset(point(px(0.), px(to)));
+                    let top = f32::from(b.top() - base);
+                    let bottom = f32::from(b.bottom() - base) + foot;
+                    if cx.animations_enabled() {
+                        skaera::widgets::collections::reveal(scroll, top, bottom);
+                    } else if let Some(to) =
+                        skaera::widgets::collections::reveal_offset(scroll, top, bottom)
+                    {
+                        scroll.set_offset(point(scroll.offset().x, px(to)));
                     }
                 }
                 self.heard += 1;
@@ -851,7 +867,6 @@ impl Launcher {
         let detail = subtitle(shot, source.as_deref());
         let zoomed = self.viewer.zoomed();
         let zoom = self.button(
-            "zoom-shot",
             Button::new("zoom-shot")
                 .touch(self.phone)
                 .flat()
@@ -1076,7 +1091,6 @@ impl Launcher {
                             .child(
                                 div().flex().flex_none().w(px(48.)).child(
                                     self.button(
-                                        "close-shot",
                                         Button::new("close-shot")
                                             .flat()
                                             .size(ButtonSize::Icon)

@@ -1,6 +1,6 @@
 //! What opens over the page.
 
-use super::home::{clock, day_of, small_picture};
+use super::home::{clock, day_of, small, small_picture};
 use super::worlds::mode_words;
 use super::{Launcher, MODES, Open, Page, Versions};
 use crate::blocks::{self, Block};
@@ -14,10 +14,11 @@ use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_d
 use skaera::widgets::dialog::{self, is_sheet};
 use skaera::widgets::feedback::warning;
 use skaera::widgets::icons::icon;
+use skaera::widgets::input::label_above;
 use skaera::widgets::motion::{OpeningRows, Phase};
 use skaera::widgets::navigation::breakpoints;
 use skaera::widgets::preferences::{ROW_HEIGHT, parted};
-use skaera::widgets::style::{space, text};
+use skaera::widgets::style::space;
 use skaera::widgets::{
     ActionRow, AlertDialog, Button, ButtonSize, Dialog, Entry, GridLayout, GridView, Item,
     LazyLayout, Menu, MenuButton, MenuItem, PreferencesGroup, RadioRow, ResponseAppearance,
@@ -180,7 +181,7 @@ impl Launcher {
                 let wait = (versions && costs.is_some() && left_out).then(|| {
                     let id = id.clone();
                     let button = Button::new("wait").label("Tell me when everything works");
-                    let button = self.button("wait", button, style, cx, move |launcher, _, cx| {
+                    let button = self.button(button, style, cx, move |launcher, _, cx| {
                         let version = launcher.version.clone();
                         launcher.close_dialog();
                         launcher.pane = super::Pane::Mods;
@@ -315,9 +316,9 @@ impl Launcher {
                             .flex()
                             .flex_col()
                             .gap(px(space::S))
-                            .child(label(format!("{verb} “{}” to", name.unwrap_or_default())))
+                            .child(label_above(format!("{verb} “{}” to", name.unwrap_or_default()).into(), style))
                             .child(PreferencesGroup::new().rows(rows).build(style))
-                            .child(label(detail.to_owned())),
+                            .child(label_above(detail.to_owned().into(), style)),
                     )
                     .into_any_element()
             }
@@ -512,7 +513,7 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .child(label("Game mode"))
+            .child(label_above("Game mode".into(), style))
             .child(toggles)
     }
 
@@ -546,7 +547,7 @@ impl Launcher {
             .menu(menu)
             .menu_label("Play it with")
             .focus_ring(&self.ring)
-            .build(style, window, cx);
+            .build(&style.on_card_button(), window, cx);
         let row = ActionRow::new("Play it with").suffix(button).build(style);
         PreferencesGroup::new().row(row).build(style)
     }
@@ -829,7 +830,7 @@ impl Launcher {
                 let button = Button::new("ask-again")
                     .size(ButtonSize::Small)
                     .label("Try again");
-                let again = self.button("ask-again", button, style, cx, |launcher, _, _| {
+                let again = self.button(button, style, cx, |launcher, _, _| {
                     launcher.versions = Versions::Asked;
                     launcher.ask(crate::work::Ask::Versions);
                 });
@@ -866,7 +867,7 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .child(label("Version"))
+            .child(label_above("Version".into(), style))
             .child(
                 self.versions_scroll
                     .hold("versions", 260., rows, style)
@@ -964,7 +965,7 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .child(label("Block"))
+            .child(label_above("Block".into(), style))
             // The field grows into any room there is, and this keeps it off the grid's.
             .child(div().flex_none().flex().child(search))
             .children(nothing)
@@ -983,19 +984,7 @@ fn tile(block: &Block, plain: Hsla) -> Div {
     }
 }
 
-/// What's above a choice, as a field's own label looks.
-fn label(words: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(text::CAPTION.px())
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(words.into())
-}
-
 /// What a choice says of itself, at its end.
 fn muted(words: String, style: &Style) -> Div {
-    div()
-        .text_size(text::SECONDARY.px())
-        .font_weight(FontWeight::NORMAL)
-        .text_color(style.muted)
-        .child(words)
+    small(style).child(words)
 }

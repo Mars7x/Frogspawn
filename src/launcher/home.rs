@@ -98,7 +98,6 @@ impl Launcher {
         let page = self.tab_page("home", room, style, window, cx);
         let Some(first) = self.all.first().cloned() else {
             let add = self.button(
-                "first-installation",
                 Button::new("first-installation")
                     .primary()
                     .size(ButtonSize::Large)
@@ -282,7 +281,7 @@ impl Launcher {
                 Open::Add => button.shortcut("ctrl-n"),
                 _ => button,
             };
-            self.button(id, button, style, cx, move |launcher, window, cx| {
+            self.button(button, style, cx, move |launcher, window, cx| {
                 launcher.show_dialog(open.clone(), window, cx);
             })
         };
@@ -416,8 +415,8 @@ impl Launcher {
             true => ("hero-spot", "play-spot", "land"),
             false => ("hero-its", "play-its", "land-its"),
         };
-        let button = hero_button(play, style).icon("play");
-        let action = self.play_spot(play.to_owned(), button, one, spot, style, cx);
+        let button = hero_button(play, style).pill().icon("play");
+        let action = self.play_spot(button, one, spot, style, cx);
         let drawn = match spot {
             Spot::World(held) => held.drawn.clone(),
             Spot::Server(_) => None,
@@ -490,8 +489,8 @@ impl Launcher {
     ) -> AnyElement {
         let key = format!("{}-{}", one.id, spot.key());
         let id = format!("play-{key}");
-        let button = Button::new(id.clone()).size(ButtonSize::Medium);
-        let play = self.play_spot(id, button, one, spot, &PictureCard::inside(style), cx);
+        let button = card_button(id);
+        let play = self.play_spot(button, one, spot, &PictureCard::inside(style), cx);
         let line = small(style).child(self.spot_line(one, one.name.clone()));
         self.card_frame(
             &key,
@@ -695,7 +694,6 @@ impl Launcher {
                 let name = if opens { "play-last" } else { "play-this" };
                 let button = self.hero_play(name, one, style);
                 self.button(
-                    name,
                     button,
                     style,
                     cx,
@@ -815,10 +813,7 @@ impl Launcher {
         };
         let button = (!self.getting.contains_key(&one.id)).then(|| match large {
             true => self.hero_play("was-large", one, style).build(style),
-            false => Button::new("was-small")
-                .pill()
-                .size(ButtonSize::Medium)
-                .label("Launch")
+            false => installation_button("was-small", self.stopped.contains_key(&one.id))
                 .build(&PictureCard::inside(style)),
         });
         let name = div()
@@ -868,12 +863,8 @@ impl Launcher {
         let action = (!self.getting.contains_key(&id)).then(|| {
             let name = format!("launch-{id}");
             let id = id.clone();
-            let words = if stopped { "Try again" } else { "Launch" };
-            let button = Button::new(name.clone())
-                .size(ButtonSize::Medium)
-                .label(words);
+            let button = installation_button(name, stopped);
             self.button(
-                name,
                 button,
                 &PictureCard::inside(style),
                 cx,
@@ -962,6 +953,15 @@ impl Launcher {
             .child(card.build(style, cx))
             .into_any_element()
     }
+}
+
+/// Worlds and installations use the same compact action on a card.
+fn card_button(id: impl Into<SharedString>) -> Button {
+    Button::new(id).size(ButtonSize::Medium)
+}
+
+fn installation_button(id: impl Into<SharedString>, stopped: bool) -> Button {
+    card_button(id).label(if stopped { "Try again" } else { "Launch" })
 }
 
 /// The button on the large card.
@@ -1069,6 +1069,18 @@ fn day_words(then: &ZonedDateTime, now: &ZonedDateTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_launch_actions_match_world_cards_even_during_growth() {
+        let world = card_button("world").label("Play");
+        assert_eq!(world.radius(), radius::COMPACT);
+        for stopped in [false, true] {
+            assert_eq!(
+                installation_button("was-small", stopped).radius(),
+                world.radius()
+            );
+        }
+    }
 
     #[test]
     fn days_are_said_as_people_say_them() {

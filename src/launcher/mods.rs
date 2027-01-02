@@ -16,11 +16,11 @@ use skaera::widgets::icons::icon;
 use skaera::widgets::motion::{self, OpeningRows, Places, reveal_still};
 use skaera::widgets::preferences::{parted, row_grip};
 use skaera::widgets::progress::FINISH;
-use skaera::widgets::style::{radius, space, text};
+use skaera::widgets::style::{space, text};
 use skaera::widgets::{
-    ActionRow, Banner, BannerKind, Button, ButtonSize, Fitting, LazyLayout, Menu, MenuButton,
-    MenuItem, NavigationPage, PictureCard, PreferencesGroup, ProgressBar, SearchEntry, Spinner,
-    StatusPage, Style, Switch, Toggle, ToggleGroup,
+    ActionRow, Banner, BannerKind, Button, ButtonSize, LazyLayout, Menu, MenuButton, MenuItem,
+    NavigationPage, PictureCard, PreferencesGroup, ProgressBar, SearchEntry, Spinner, StatusPage,
+    Style, Switch, Toggle, ToggleGroup,
 };
 use skaera::{
     AnyElement, Context, Div, ElementId, FileType, FontWeight, ObjectFit, PathPromptOptions,
@@ -607,7 +607,6 @@ impl Launcher {
                 });
             let id = one.id.clone();
             let file = self.button(
-                "add-file",
                 Button::new("add-file")
                     .size(ButtonSize::Medium)
                     .icon("folder")
@@ -629,7 +628,6 @@ impl Launcher {
             let each = ABOUT.iter().map(|(name, about)| {
                 let id = format!("about-{name}");
                 self.button(
-                    id.clone(),
                     Button::new(id)
                         .size(ButtonSize::Medium)
                         .label(*name)
@@ -680,7 +678,6 @@ impl Launcher {
             }
             Some(Err(why)) => {
                 let again = self.button(
-                    "seek-again",
                     Button::new("seek-again").label("Try again"),
                     style,
                     cx,
@@ -751,7 +748,7 @@ impl Launcher {
             let button = Button::new("show-more")
                 .label("Show more")
                 .busy(self.finds.more);
-            let button = self.button("show-more", button, style, cx, |launcher, _, _| {
+            let button = self.button(button, style, cx, |launcher, _, _| {
                 let Some(Ok(results)) = &launcher.finds.results else {
                     return;
                 };
@@ -916,9 +913,16 @@ impl Launcher {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = format!("add-{project}");
+        // Reserve the compact Add action's footprint as work starts and ends.
+        // Longer actions (Install anyway, Try again) can still take more room.
+        let (height, padding) = ButtonSize::Small.metrics(false);
+        let width = px(height + 2. * padding);
         let there = |shown| {
             let words = div()
+                .min_w(width)
+                .h(px(height))
                 .flex()
+                .justify_center()
                 .items_center()
                 .gap(px(space::XS))
                 .text_size(text::SECONDARY.px())
@@ -939,20 +943,22 @@ impl Launcher {
                 .build(style);
             // It fades in where its bar was.
             let next = div().absolute().right_0().child(there(false));
-            let place = div().relative().flex().items_center();
-            place
-                .child(div().w(px(56.)).child(bar))
+            div()
+                .relative()
+                .h(px(height))
+                .w(width)
+                .flex()
+                .items_center()
+                .child(div().w_full().child(bar))
                 .child(next)
                 .into_any_element()
         };
         if let Some(job) = self.job(of, project) {
             let number = job.number;
             if job.failed.is_some() {
-                let button = Button::new(id.clone())
-                    .size(ButtonSize::Small)
-                    .label("Try again");
+                let button = Button::new(id).size(ButtonSize::Small).label("Try again");
                 return self
-                    .button(id, button, style, cx, move |launcher, _, cx| {
+                    .button(button, style, cx, move |launcher, _, cx| {
                         launcher.again(number, cx);
                     })
                     .into_any_element();
@@ -972,16 +978,14 @@ impl Launcher {
         } else {
             "Add"
         };
-        let button = Button::new(id.clone())
-            .size(ButtonSize::Small)
-            .label(action);
+        let button = Button::new(id).size(ButtonSize::Small).label(action);
         let spoken = if action == "Add" {
             format!("Add {name}")
         } else {
             format!("Install {name} anyway")
         };
         let (of, project, name) = (of.map(str::to_owned), project.to_owned(), name.to_owned());
-        self.button(id, button, style, cx, move |launcher, _, cx| {
+        self.button(button, style, cx, move |launcher, _, cx| {
             let Some(id) = &of else {
                 let wanted = Wanted::Project(project.clone());
                 launcher.begin_pack(Some(project.clone()), wanted, name.clone(), cx);
@@ -998,6 +1002,7 @@ impl Launcher {
             };
             launcher.begin(&one, name.clone(), task, cx);
         })
+        .min_w(width)
         .aria_label(spoken)
         .into_any_element()
     }
@@ -1082,7 +1087,6 @@ impl Launcher {
         let holds = self.holds_of(&one.id);
         let id = one.id.clone();
         let add = self.button(
-            "add-mods",
             Button::new("add-mods")
                 .size(ButtonSize::Small)
                 .icon("list-add")
@@ -1298,7 +1302,8 @@ impl Launcher {
         // Those asked for as its game closes are made once it has.
         let free = !self.busy(&one.id);
         let ends = ((!needed || !added.on) && free).then(|| {
-            let remove = (!needed).then(|| self.remove_button(one, added, style, cx));
+            let remove =
+                (!needed && !self.phone).then(|| self.remove_button(one, added, style, cx));
             let id = format!("turn-{key}");
             let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
             let launcher = cx.entity().downgrade();
@@ -1314,7 +1319,7 @@ impl Launcher {
             let switch = self.ring.control(
                 switch,
                 skaera::ElementId::Name(id.into()),
-                radius::BUTTON,
+                Switch::RADIUS,
                 cx,
             );
             div()
@@ -1354,9 +1359,7 @@ impl Launcher {
     ) -> impl IntoElement + use<> {
         let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
         let id = format!("remove-{}", self.key_among(&one.id, added));
-        let fits = ElementId::Name(format!("{id}-fits").into());
-        let button = self.button(
-            id.clone(),
+        self.button(
             Button::new(id)
                 .flat()
                 .size(ButtonSize::Icon)
@@ -1365,14 +1368,7 @@ impl Launcher {
             style,
             cx,
             move |launcher, _, _| launcher.alter(&of, Change::RemoveMod(sort, file.clone())),
-        );
-        // It shrinks away as a window gets that narrow, and its gap with it.
-        let room = div().flex().flex_none();
-        let room = match self.phone {
-            true => room.w_0().mr(px(-space::S)),
-            false => room.w(px(ButtonSize::Icon.metrics(false).0)),
-        };
-        room.child(Fitting::new(fits, 0.).at_end().item("remove", 0, button))
+        )
     }
 
     /// Shown at once, before it's done.
@@ -1526,16 +1522,10 @@ impl Launcher {
             }
             let (of, sort, file) = (one.clone(), added.sort, added.file.clone());
             let button = Button::new("remove-it").label("Remove");
-            let button = self.button(
-                "remove-it",
-                button,
-                style,
-                cx,
-                move |launcher, window, _| {
-                    launcher.back(window);
-                    launcher.alter(&of, Change::RemoveMod(sort, file.clone()));
-                },
-            );
+            let button = self.button(button, style, cx, move |launcher, window, _| {
+                launcher.back(window);
+                launcher.alter(&of, Change::RemoveMod(sort, file.clone()));
+            });
             return Some(button.into_any_element());
         }
         let project = &about?.project;
@@ -1620,12 +1610,11 @@ impl Launcher {
                     let retry = Button::new("retry-versions")
                         .size(ButtonSize::Small)
                         .label("Retry");
-                    let button =
-                        self.button("retry-versions", retry, style, cx, move |launcher, _, _| {
-                            launcher.abouts.insert(key.clone(), None);
-                            launcher.heard += 1;
-                            launcher.ask(Ask::About(key.clone()));
-                        });
+                    let button = self.button(retry, style, cx, move |launcher, _, _| {
+                        launcher.abouts.insert(key.clone(), None);
+                        launcher.heard += 1;
+                        launcher.ask(Ask::About(key.clone()));
+                    });
                     parts.push(
                         ActionRow::new("No versions available")
                             .suffix(button)
@@ -1659,6 +1648,7 @@ impl Launcher {
                         .label(selected.version_number.clone())
                         .menu(Menu::new().items(choices))
                         .menu_label("Choose a version")
+                        .palette(&style.on_card_button())
                         .focus_ring(&self.ring);
                     let row = ActionRow::new("Version")
                         .subtitle(file_description(selected, &one.version))

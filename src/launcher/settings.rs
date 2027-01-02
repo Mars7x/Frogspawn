@@ -219,11 +219,15 @@ impl Launcher {
             .disabled(self.is_busy());
         let unused = match nothing {
             true => unused,
-            false => unused.suffix(self.button("clear", clear, style, cx, |launcher, _, _| {
-                if !launcher.is_busy() {
-                    launcher.measure(true);
-                }
-            })),
+            false => {
+                unused.suffix(
+                    self.button(clear, &style.on_card_button(), cx, |launcher, _, _| {
+                        if !launcher.is_busy() {
+                            launcher.measure(true);
+                        }
+                    }),
+                )
+            }
         };
         let whole = PreferencesGroup::new().rows([
             row("Free", *free),

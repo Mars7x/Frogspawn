@@ -6,9 +6,15 @@ What changed in Frogspawn, newest first.
 
 ### Changed
 
+- Small Play buttons on worlds and servers now match installation buttons. The large Play button stays pill-shaped.
+- Use Shift+F10 or the Menu key on a screenshot to open its actions.
+
 - Menus and floating actions use solid backgrounds. Floating view tabs keep their blur.
 
 ### Fixed
+
+- The installation action keeps its shape and label during transitions.
+- The mod switch focus ring follows the track, and narrow layouts skip hidden Remove buttons.
 
 - The highlight on a notification’s close button now follows the circular countdown.
 

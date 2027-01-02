@@ -157,7 +157,6 @@ impl Launcher {
         action: impl Fn(&mut Launcher, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         self.button(
-            "cancel-start",
             Button::new("cancel-start")
                 .white()
                 .size(ButtonSize::Large)

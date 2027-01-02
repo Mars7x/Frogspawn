@@ -774,7 +774,6 @@ impl Launcher {
             // As it was until it's gone.
             let closing = game.then != Then::Nothing;
             let back = self.button(
-                "exit",
                 Button::new("exit")
                     .size(ButtonSize::Small)
                     .label(match closing {
@@ -789,7 +788,6 @@ impl Launcher {
             let name = self.name_of(game).unwrap_or(name);
             let full = window.is_fullscreen();
             let screen = self.button(
-                "full-screen",
                 Button::new("full-screen")
                     .flat()
                     .size(ButtonSize::Icon)

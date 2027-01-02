@@ -227,7 +227,7 @@ impl Launcher {
             let button = Button::new("stop-all")
                 .size(ButtonSize::Small)
                 .label("Stop all");
-            let button = self.button("stop-all", button, &raised, cx, |launcher, _, _| {
+            let button = self.button(button, &raised, cx, |launcher, _, _| {
                 for one in launcher.downloads() {
                     launcher.stop(&one.which);
                 }

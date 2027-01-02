@@ -1138,7 +1138,7 @@ impl Launcher {
             .size(ButtonSize::Small)
             .icon("list-add")
             .label("Add");
-        let button = self.button(add, button, style, cx, move |launcher, window, cx| {
+        let button = self.button(button, style, cx, move |launcher, window, cx| {
             launcher.pick_look(kind, window, cx);
         });
         div()
@@ -1219,7 +1219,7 @@ impl Launcher {
             .menu(menu)
             .menu_label("Others see")
             .focus_ring(&self.ring)
-            .build(style, window, cx);
+            .build(&style.on_card_button(), window, cx);
         let row = ActionRow::new("Others see").suffix(button).build(style);
         PreferencesGroup::new()
             .row(row)
@@ -1324,17 +1324,9 @@ impl Launcher {
                     .id(("appearance", at))
                     .debug_selector(move || format!("{id}-custom-{at}"))
                     .relative()
-                    .child(
-                        // nothing-custom: game, measures the appearance tile for keyboard menus. Draws nothing.
-                        canvas(
-                            move |bounds, _, _| {
-                                positions.borrow_mut().insert(at, bounds.center());
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    );
+                    .child(skaera::widgets::menu::measure_bounds(move |bounds| {
+                        positions.borrow_mut().insert(at, bounds.center());
+                    }));
                 let area = ContextMenuArea::new(("custom", at))
                     .size_full()
                     .on_request(move |request, _, cx| {
@@ -1343,7 +1335,7 @@ impl Launcher {
                                 kind,
                                 id: item.clone(),
                                 position: request.position,
-                                keyboard: false,
+                                keyboard: request.keyboard,
                                 open: true,
                             });
                             cx.notify();
@@ -1391,8 +1383,7 @@ impl Launcher {
             .on_key_down(
                 cx.listener(move |launcher, event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
-                    let menu = skaera::widgets::menu::context::is_menu_key(key)
-                        || (key.key == "f10" && key.modifiers.shift);
+                    let menu = skaera::widgets::menu::context::is_menu_key(key);
                     let remove = key.key == "delete" && !key.modifiers.modified();
                     if !menu && !remove {
                         return;
