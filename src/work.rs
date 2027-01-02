@@ -9,19 +9,15 @@ use crate::play;
 use crate::screenshots::{self, Screenshot};
 use crate::settings::Account;
 use async_channel::{Receiver, Sender};
-#[cfg(target_os = "linux")]
 use frogspawn_core::controls;
 use frogspawn_core::crash::{self, Crash};
 use frogspawn_core::fetch::{Fetcher, Progress};
 use frogspawn_core::installation::{self, Installation};
-#[cfg(target_os = "linux")]
 use frogspawn_core::launch::Place;
 use frogspawn_core::loader::{Loader, Offered};
-#[cfg(target_os = "linux")]
 use frogspawn_core::looks;
 use frogspawn_core::modrinth::{self, Search};
 use frogspawn_core::mods::Added;
-#[cfg(target_os = "linux")]
 use frogspawn_core::numbers;
 use frogspawn_core::packs::{self, Coming, Source};
 use frogspawn_core::prepare::{left, manifest, prepare};
@@ -30,14 +26,11 @@ use frogspawn_core::skins::{self, Kind};
 use frogspawn_core::storage::{self, Storage};
 use frogspawn_core::store::{Store, write};
 use frogspawn_core::{Arch, Error, java};
-#[cfg(target_os = "linux")]
 use frogspawn_sound::{May, Sense};
-#[cfg(target_os = "linux")]
 use frogspawn_stage::{Desktop, Event, Mode, Stage};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
@@ -75,13 +68,6 @@ pub enum Ask {
     Versions,
     /// All an installation needs, downloaded.
     GetReady(Installation, Arc<Progress>),
-    #[cfg(target_os = "ios")]
-    Play {
-        installation: Installation,
-        ticket: Arc<Progress>,
-        account: Account,
-    },
-    #[cfg(target_os = "linux")]
     Play {
         installation: Installation,
         /// With the keys as they were last set, in whichever it was.
@@ -161,32 +147,17 @@ pub enum News {
     /// An installation is ready to play, or why not.
     Ready(String, Result<(), Stopped>),
     /// Export of Minecraft resources for this launch.
-    #[cfg(target_os = "ios")]
-    Launch(
-        Arc<Progress>,
-        Installation,
-        Account,
-        Result<frogspawn_ios::Profile, String>,
-    ),
-    #[cfg(target_os = "ios")]
-    Returned(i32, i32),
-    #[cfg(target_os = "linux")]
     Preparing(Arc<Progress>, f32),
     /// The game's display is open.
-    #[cfg(target_os = "linux")]
     Opened(Arc<Progress>, Stage),
     /// The game wants this, and may not have it.
-    #[cfg(target_os = "linux")]
     Wants(Arc<Progress>, Sense),
     /// The game would have the desktop open this link.
-    #[cfg(target_os = "linux")]
     Link(Arc<Progress>, String),
     /// Something from the running game.
-    #[cfg(target_os = "linux")]
     Game(Arc<Progress>, Event),
     /// It ended, by itself or as asked: whether it went well. Which one is
     /// told by its progress.
-    #[cfg(target_os = "linux")]
     Ended(Arc<Progress>, Result<bool, String>),
     Screenshots(Vec<Screenshot>),
     /// More blocks have their small pictures.
@@ -229,7 +200,6 @@ pub enum News {
     ),
     SignIn(Arc<Progress>, Step),
     /// Microsoft wants them to sign in again before they play.
-    #[cfg(target_os = "linux")]
     SignedOut,
     /// A change couldn't be kept, and why.
     NotKept(String),
@@ -241,24 +211,10 @@ pub enum News {
 pub fn start(store: Store) -> (Sender<Ask>, Receiver<News>, First) {
     let (ask, asked) = async_channel::unbounded();
     let (tell, news) = async_channel::unbounded();
-    #[cfg(target_os = "ios")]
-    {
-        let channel = tell.clone();
-        frogspawn_ios::on_return(move |fps, thermal| {
-            let _ = channel.try_send(News::Returned(fps, thermal));
-        });
-    }
     frogspawn_core::mods::undo_unfinished(&store);
     let first = First::read(&store, &tell);
-    #[cfg(target_os = "ios")]
-    away("resource cache", || {
-        if let Err(error) = frogspawn_ios::preserve_resources() {
-            log::warn!("Couldn’t cache bundled resources for later updates: {error}");
-        }
-    });
     away("work", move || {
         // Before anything can be played.
-        #[cfg(target_os = "linux")]
         if let Err(error) = java::put_renewed(&store) {
             log::warn!("Java stays as it is: {error}");
         }
@@ -371,7 +327,6 @@ fn in_line(store: &Store, tell: &Sender<News>) -> Sender<Ask> {
         while let Ok(ask) = asked.recv_blocking() {
             match ask {
                 Ask::Kept(done) => drop(done),
-                #[cfg(target_os = "linux")]
                 ask @ Ask::Play { .. } => {
                     let (store, tell) = (store.clone(), tell.clone());
                     away("game", move || answer(&store, ask, &tell));
@@ -394,7 +349,7 @@ impl First {
         let (store_of, late_to) = (store.clone(), tell.clone());
         away("first", move || {
             let began = Instant::now();
-            let all = crate::installations(&store_of).unwrap_or_default();
+            let all = installation::list(&store_of).unwrap_or_default();
             let holds = holds::all(&store_of, all, holds::saved_player(&store_of).as_deref());
             log::debug!("What’s in them read in {:?}", began.elapsed());
             // Too late for the first page: it's told as any other.
@@ -528,19 +483,6 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             }
             News::Ready(one.id, done.map(|_| ()).map_err(stopped))
         }
-        #[cfg(target_os = "ios")]
-        Ask::Play {
-            installation,
-            ticket,
-            account,
-        } => {
-            if ticket.check().is_err() {
-                return;
-            }
-            let profile = crate::horizon::prepare_game(store, &account);
-            News::Launch(ticket, installation, account, profile)
-        }
-        #[cfg(target_os = "linux")]
         Ask::Play {
             installation,
             carry,
@@ -590,11 +532,7 @@ fn answer(store: &Store, ask: Ask, tell: &Sender<News>) {
             });
             make_blocks_ready(tell);
             let _ = tell.try_send(own_looks(store));
-            #[cfg(target_os = "linux")]
-            let unpack = skins::unpack(store);
-            #[cfg(target_os = "ios")]
-            let unpack = crate::horizon::load_skins(store);
-            if let Err(error) = unpack {
+            if let Err(error) = skins::unpack(store) {
                 log::info!("The game’s skins aren’t here: {error}");
             }
             let _ = tell.try_send(own_looks(store));
@@ -969,7 +907,6 @@ fn local_texture(mut skin: image::RgbaImage, slim: bool, model: bool) -> Option<
 
 /// Runs the game to its end, telling how it goes.
 #[allow(clippy::too_many_arguments)]
-#[cfg(target_os = "linux")]
 fn game(
     store: &Store,
     one: &Installation,

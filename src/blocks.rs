@@ -60,7 +60,7 @@ pub fn look(store: &Store, waits: impl Fn()) {
     static LOOKING: Mutex<()> = Mutex::new(());
     let _one = LOOKING.lock().unwrap_or_else(PoisonError::into_inner);
     let began = Instant::now();
-    if cfg!(target_os = "linux") && REAL.get().is_none() {
+    if REAL.get().is_none() {
         // Our drawings do for as long as the newest version is fetched.
         let meanwhile = || {
             let _ = LOOKED.set(());
@@ -230,14 +230,6 @@ pub fn load(path: &str) -> std::io::Result<Vec<u8>> {
 
 /// Where Frogspawn's own files are: beside the app, or in this checkout for
 /// a copy run from it.
-#[cfg(target_os = "ios")]
-fn data() -> PathBuf {
-    std::env::current_exe()
-        .expect("iOS bundle executable")
-        .with_file_name("data")
-}
-
-#[cfg(target_os = "linux")]
 fn data() -> PathBuf {
     let installed = PathBuf::from("/app/share/frogspawn");
     match installed.exists() {

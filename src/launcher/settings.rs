@@ -19,14 +19,12 @@ use skaera::{AnyElement, Context, Window, div, prelude::*, px};
 const PAGES: &[(&str, &str, &str)] = &[
     ("set-general", "General", "settings"),
     ("set-backups", "Backups", "history"),
-    #[cfg(target_os = "linux")]
     ("set-downloads", "Downloads", "download"),
     ("set-storage", "Storage", "drive"),
 ];
 const STORAGE: usize = PAGES.len() - 1;
 
 const KEEPS: [(usize, &str); 3] = [(5, "5"), (10, "10"), (20, "20")];
-#[cfg(target_os = "linux")]
 const LIMITS: [(Option<u32>, &str); 3] = [(None, "None"), (Some(5), "5 MB/s"), (Some(1), "1 MB/s")];
 
 /// Downloads as fast as these say.
@@ -69,7 +67,6 @@ impl Launcher {
         let page = match self.settings_page {
             0 => self.general(style, cx),
             1 => self.backups_kept(style, cx),
-            #[cfg(target_os = "linux")]
             2 => self.speed(style, cx),
             _ => self.storage(style, cx),
         };
@@ -83,7 +80,11 @@ impl Launcher {
             .build(style);
         let shut = Self::act(cx, |launcher, _, _| launcher.close_dialog());
         PreferencesDialog::new("settings", "Settings")
-            .pages(PAGES.iter().map(|&(id, title, icon)| PageTab::new(id, title, icon)))
+            .pages(
+                PAGES
+                    .iter()
+                    .map(|&(id, title, icon)| PageTab::new(id, title, icon)),
+            )
             .shown(self.settings_page)
             .sheet(is_sheet(window))
             .scroll(&self.settings_scroll.0)
@@ -154,25 +155,6 @@ impl Launcher {
             .into_any_element()
     }
 
-    #[cfg(target_os = "ios")]
-    fn general(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
-        let distance = self.one_of(
-            "distance",
-            "Render distance",
-            &[(6, "6"), (12, "12"), (18, "18")],
-            self.settings.distance,
-            style,
-            cx,
-            |s, value| s.distance = value,
-        );
-        vec![
-            PreferencesGroup::new()
-                .row(distance)
-                .build(style)
-                .into_any_element(),
-        ]
-    }
-    #[cfg(target_os = "linux")]
     fn general(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = &self.settings;
         let full = "Play in full screen";
@@ -195,13 +177,10 @@ impl Launcher {
         let keep = self.one_of("keep", title, &KEEPS, now.keep, style, cx, |all, keep| {
             all.keep = keep;
         });
-        let group = PreferencesGroup::new()
-            .rows(cfg!(target_os = "linux").then_some(after))
-            .row(keep);
+        let group = PreferencesGroup::new().rows([after, keep]);
         vec![group.build(style).into_any_element()]
     }
 
-    #[cfg(target_os = "linux")]
     fn speed(&self, style: &Style, cx: &Context<Self>) -> Vec<AnyElement> {
         let now = &self.settings;
         let most = self.one_of(

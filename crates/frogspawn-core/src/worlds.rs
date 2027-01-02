@@ -796,12 +796,9 @@ fn unpack(file: &Path, to: &Path) -> Result<()> {
         }
     }
     // All of it's on the disk before it takes the place of anything.
-    #[cfg(target_os = "linux")]
     {
         rustix::fs::syncfs(File::open(to)?).map_err(std::io::Error::from)?;
     }
-    #[cfg(target_os = "ios")]
-    File::open(to)?.sync_all()?;
     Ok(())
 }
 

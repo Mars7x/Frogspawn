@@ -1,4 +1,4 @@
-//! One launch surface for the desktop stage and embedded iPhone runtime.
+//! Launch animation, progress and cancellation for both game editions.
 use super::grow::Origin;
 use super::stands::{in_middle, lit};
 use super::worlds::full_picture;
@@ -113,16 +113,12 @@ impl Launcher {
     /// Keep the last known bounds for the return, even if a resize or rotation
     /// temporarily removes the source picture from the page.
     pub(super) fn follow_origin(&mut self) {
-        let game = self.game.as_ref();
-        #[cfg(target_os = "linux")]
-        let game = game.or(self.gone.as_ref());
+        let game = self.game.as_ref().or(self.gone.as_ref());
         let Some(origin) = game.and_then(|game| game.card.origin.as_ref()) else {
             return;
         };
         let (at, looks) = (self.origin_at(origin), self.looks_now(origin));
-        let game = self.game.as_mut();
-        #[cfg(target_os = "linux")]
-        let game = game.or(self.gone.as_mut());
+        let game = self.game.as_mut().or(self.gone.as_mut());
         if let Some(game) = game {
             let card = &mut game.card;
             card.was = at.or(card.was);
@@ -315,37 +311,6 @@ impl<'a> Frame<'a> {
             .child(content)
             .into_any_element()
     }
-}
-
-#[cfg(any(target_os = "ios", test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Phase {
-    Preparing,
-    Running,
-    Cancelling,
-    Returning,
-}
-
-#[cfg(any(target_os = "ios", test))]
-impl Phase {
-    pub(super) fn cancel(&mut self) {
-        *self = match *self {
-            Self::Preparing => Self::Returning,
-            Self::Running => Self::Cancelling,
-            other => other,
-        }
-    }
-}
-
-#[test]
-fn only_a_running_game_needs_to_finish_closing_before_returning() {
-    let mut phase = Phase::Preparing;
-    phase.cancel();
-    assert_eq!(phase, Phase::Returning);
-    let mut phase = Phase::Running;
-    phase.cancel();
-    phase.cancel();
-    assert_eq!(phase, Phase::Cancelling);
 }
 
 #[test]

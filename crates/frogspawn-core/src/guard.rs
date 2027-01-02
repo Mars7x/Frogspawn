@@ -7,7 +7,6 @@ use rustix::fs::{CWD, Dir, FileType, Mode, OFlags, fstat, mkdirat, openat};
 use rustix::io::Errno;
 use std::fs::File;
 use std::io::Read;
-#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
@@ -70,16 +69,8 @@ fn within<'a>(root: &Path, path: &'a Path) -> Result<&'a Path> {
     path.strip_prefix(root).map_err(|_| no_place(path))
 }
 
-#[cfg(target_os = "linux")]
 fn folder_path(folder: &OwnedFd) -> Result<PathBuf> {
     Ok(Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string()))
-}
-
-// Darwin has no procfs. Resolve only after the directory walk with NOFOLLOW.
-#[cfg(target_os = "ios")]
-fn folder_path(folder: &OwnedFd) -> Result<PathBuf> {
-    let path = rustix::fs::getpath(folder).map_err(std::io::Error::from)?;
-    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(path.as_bytes())))
 }
 
 fn place(root: &Path, path: &Path, make: bool) -> Result<Place> {

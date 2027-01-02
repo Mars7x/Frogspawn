@@ -199,7 +199,6 @@ mod tests {
 
 /// Observe completed PNG writes while the Java process is alive. No history
 /// lookup: opening another world in the same process must not relabel a shot.
-#[cfg(target_os = "linux")]
 pub fn watch<'a>(
     store: &'a Store,
     one: &'a installation::Installation,

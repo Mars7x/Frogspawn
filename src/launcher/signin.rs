@@ -446,7 +446,6 @@ impl Launcher {
     }
 
     /// Microsoft wants to know again who they are, before `place` opens.
-    #[cfg(target_os = "linux")]
     pub(super) fn signed_out(&mut self) {
         let game = self.game.as_mut().and_then(|game| {
             let new = game.wont_begin();

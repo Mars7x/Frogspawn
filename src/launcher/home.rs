@@ -147,7 +147,6 @@ impl Launcher {
         spots: &[(Installation, Spot)],
         first: &Installation,
     ) -> Option<(&String, &Place)> {
-        #[cfg(target_os = "linux")]
         if let Some(game) = self.open_game() {
             return Some((&game.id, &game.place));
         }
@@ -292,7 +291,10 @@ impl Launcher {
             .next()
             .is_some()
             .then(|| more("new-world", "New world", Open::NewWorld));
-        let new_server = (cfg!(target_os = "linux") && self.ready().next().is_some())
+        let new_server = self
+            .ready()
+            .next()
+            .is_some()
             .then(|| more("add-server", "Add server", Open::AddServer));
         let news = [new_world, new_server].into_iter().flatten();
         let add = more("new-installation", "New installation", Open::Add);
@@ -532,7 +534,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> NavigationPage {
-        let foot = cfg!(target_os = "ios") || switcher_at_foot(room);
+        let foot = switcher_at_foot(room);
         let accounts = self.accounts(style, window, cx);
         let tab = |name: &'static str, icon| ViewSwitcherItem::new(name, name).icon(icon);
         let (play, shots) = (tab("Play", "play"), tab("Screenshots", "image"));
@@ -543,10 +545,7 @@ impl Launcher {
             cx.notify();
         });
         let corners = if foot { radius::PILL } else { radius::TAB };
-        let ring = |at: usize, tab| {
-            self.ring
-                .control(tab, ("tab", at).into(), corners, cx)
-        };
+        let ring = |at: usize, tab| self.ring.control(tab, ("tab", at).into(), corners, cx);
         let mut header = self.header("tabs-header", cx).start(accounts);
         let mut page = NavigationPage::new("tabs", title).background(style.main);
         if foot {
@@ -596,14 +595,10 @@ impl Launcher {
 
     /// A page's header, whose Close asks first with a game open.
     pub(super) fn header(&self, id: &'static str, cx: &Context<Self>) -> HeaderBar {
-        let bar = HeaderBar::new(id)
+        HeaderBar::new(id)
             // In a narrow window its title goes right up to what's beside it.
-            .gap(px(space::M));
-        if cfg!(target_os = "ios") {
-            bar
-        } else {
-            bar.on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
-        }
+            .gap(px(space::M))
+            .on_close(Self::act(cx, |launcher, _, cx| launcher.quit(cx)))
     }
 
     fn main_menu(&self, cx: &mut Context<Self>) -> MenuButton {

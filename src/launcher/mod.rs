@@ -7,12 +7,9 @@
 mod crash;
 mod dialogs;
 mod downloads;
-#[cfg(target_os = "linux")]
 mod game;
 mod grow;
 mod home;
-#[cfg(target_os = "ios")]
-mod ios;
 mod loading;
 mod looks;
 mod mods;
@@ -49,13 +46,9 @@ use frogspawn_core::storage::Storage;
 use frogspawn_core::store::Store;
 use frogspawn_core::version::is_snapshot;
 use frogspawn_core::worlds::{Backup, Mode, Server, is_address};
-#[cfg(target_os = "linux")]
 use frogspawn_sound::Sense;
-#[cfg(target_os = "linux")]
 use game::Game;
 use grow::Places;
-#[cfg(target_os = "ios")]
-use ios::Launch as Game;
 use mods::{Arrived, Finds, Job};
 #[cfg(test)]
 pub use numbers::icons;
@@ -153,17 +146,14 @@ enum Open {
     /// Microsoft signed them out: this is played once they're back.
     Again(String, Place),
     /// The window was closed with a game open.
-    #[cfg(target_os = "linux")]
     Leave,
     /// The game that was open stopped by itself.
     Crashed,
     /// What it said as it did.
     Report,
     /// The game doesn't answer.
-    #[cfg(target_os = "linux")]
     Frozen,
     /// Whether the open game may use this.
-    #[cfg(target_os = "linux")]
     Uses(Sense),
     /// An installation to send, by its id.
     Send(String),
@@ -212,8 +202,6 @@ struct PendingChange {
 }
 
 pub struct Launcher {
-    #[cfg(target_os = "ios")]
-    runtime: Option<crate::horizon::Runtime>,
     /// How much news there has been.
     heard: u64,
     store: Store,
@@ -336,7 +324,6 @@ pub struct Launcher {
     swipe: SwipeState,
     game: Option<Game>,
     /// The one that's closed, on its way back into the page.
-    #[cfg(target_os = "linux")]
     gone: Option<Game>,
     /// What was played last since the launcher opened, and when it closed.
     played: Option<(String, Place, u64)>,
@@ -449,7 +436,6 @@ impl Launcher {
                     {
                         return;
                     }
-                    #[cfg(target_os = "linux")]
                     let Some(news) = launcher.next_picture(news, window) else {
                         return;
                     };
@@ -464,7 +450,6 @@ impl Launcher {
             }
         })
         .detach();
-        #[cfg(target_os = "linux")]
         {
             let launcher = cx.entity().downgrade();
             window.on_window_should_close(cx, move |_, cx| {
@@ -477,7 +462,6 @@ impl Launcher {
             });
         }
         cx.observe_window_activation(window, |launcher, window, cx| {
-            #[cfg(target_os = "linux")]
             launcher.tell_focus(window);
             launcher.cape_focus(window.is_window_active(), cx);
         })
@@ -487,8 +471,6 @@ impl Launcher {
         let surface = cx.focus_handle();
         window.focus(&surface);
         let mut launcher = Launcher {
-            #[cfg(target_os = "ios")]
-            runtime: None,
             settings: Settings::read(&store),
             all: Vec::new(),
             versions: Versions::Asked,
@@ -567,7 +549,6 @@ impl Launcher {
             quitting: false,
             swipe: SwipeState::default(),
             game: None,
-            #[cfg(target_os = "linux")]
             gone: None,
             played: None,
             open: None,
@@ -604,15 +585,7 @@ impl Launcher {
             horizon_available: crate::horizon::available(),
             store,
         };
-        #[cfg(target_os = "ios")]
-        if launcher.settings.accounts.is_empty() {
-            launcher
-                .settings
-                .accounts
-                .push(crate::settings::Account::default());
-            launcher.settings.me = 0;
-        }
-        match crate::installations(&launcher.store) {
+        match installation::list(&launcher.store) {
             Ok(all) => launcher.all = all,
             Err(error) => launcher.fail("Your installations can’t be read", error, cx),
         }
@@ -621,7 +594,6 @@ impl Launcher {
         cx.observe_window_appearance(window, |_, window, cx| Style::follow_window(window, cx))
             .detach();
         cx.observe_global::<Style>(|_, cx| cx.notify()).detach();
-        #[cfg(target_os = "linux")]
         launcher.ask(Ask::Versions);
         if let Some(holds) = holds {
             launcher.hear(News::Holds(holds), window, cx);
@@ -665,7 +637,6 @@ impl Launcher {
 
     /// The game that's open, once it shows itself: until then the page it was
     /// opened from stays as it was, for Cancel to go back to.
-    #[cfg(target_os = "linux")]
     fn open_game(&self) -> Option<&Game> {
         self.game.as_ref().filter(|game| !game.is_starting())
     }
@@ -742,11 +713,7 @@ impl Launcher {
         }
         // What the game asks for is asked while it's played, and the rest
         // once it isn't.
-        #[cfg(target_os = "linux")]
         let plays = self.game.is_some();
-        #[cfg(target_os = "ios")]
-        let next = Some(0);
-        #[cfg(target_os = "linux")]
         let next = self
             .waiting
             .iter()
@@ -842,30 +809,6 @@ impl Launcher {
             News::Sent(Err(why)) => self.fail("It couldn’t be opened", why, cx),
             News::Crash(id, crash) => self.explain(&id, crash, window, cx),
             News::Storage(kept, free) => self.kept = Some((kept, free)),
-            #[cfg(target_os = "ios")]
-            News::Returned(fps, thermal) => {
-                if fps > 0 {
-                    let state = match thermal {
-                        0 => "nominal",
-                        1 => "fair",
-                        2 => "serious",
-                        3 => "critical",
-                        _ => "unknown",
-                    };
-                    let toast = Toast::new(format!("{fps} FPS average"))
-                        .detail(format!("Thermal state at exit: {state}"));
-                    self.toasts.update(cx, |toasts, cx| toasts.queue(toast, cx));
-                }
-                if let Some(id) = self.returned(window, cx) {
-                    self.after_game(&id, None);
-                }
-                cx.notify();
-            }
-            #[cfg(target_os = "ios")]
-            News::Launch(ticket, one, account, profile) => {
-                self.prepared(ticket, one, account, profile, cx);
-            }
-            #[cfg(target_os = "linux")]
             News::Preparing(which, fraction) => {
                 if self.is_open(&which)
                     && let Some(game) = self.game.as_mut()
@@ -873,20 +816,14 @@ impl Launcher {
                     game.preparing = Some(fraction);
                 }
             }
-            #[cfg(target_os = "linux")]
             News::Opened(which, stage) if self.is_open(&which) => self.opened(stage, window),
-            #[cfg(target_os = "linux")]
             News::Wants(which, sense) if self.is_open(&which) => self.wants(sense),
-            #[cfg(target_os = "linux")]
             News::Link(which, link) if self.is_open(&which) => self.follow_link(&link, cx),
-            #[cfg(target_os = "linux")]
             News::Game(which, event) if self.is_open(&which) => {
                 self.game_says(event, window, cx);
             }
             // Of a game that's over: another may be open by now.
-            #[cfg(target_os = "linux")]
             News::Opened(..) | News::Wants(..) | News::Link(..) | News::Game(..) => {}
-            #[cfg(target_os = "linux")]
             News::Ended(which, ended) => {
                 // One that was cancelled before it began is gone already.
                 if self.is_open(&which) {
@@ -969,7 +906,6 @@ impl Launcher {
                 }
             }
             News::SignIn(of, step) => self.signing_says(&of, step, window, cx),
-            #[cfg(target_os = "linux")]
             News::SignedOut => self.signed_out(),
             News::Capes(id, capes) => {
                 let requested = self.checking_capes.remove(&id);
@@ -1119,7 +1055,6 @@ impl Launcher {
                     let going = !launcher.getting.is_empty()
                         || !launcher.arrived.is_empty()
                         || launcher.jobs.iter().any(|job| job.failed.is_none());
-                    #[cfg(target_os = "linux")]
                     let going = going || launcher.game.as_ref().is_some_and(Game::is_starting);
                     launcher.watching.set(going);
                     going
@@ -1324,11 +1259,6 @@ impl Launcher {
     }
 
     fn show_dialog(&mut self, open: Open, _window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "ios")]
-        let open = match open {
-            Open::Add | Open::NewInstallation => Open::NewHorizon,
-            other => other,
-        };
         if matches!(open, Open::Screenshot(_)) {
             self.film.reset();
             self.viewer.reset();
@@ -1654,41 +1584,25 @@ impl Launcher {
         if let Some(one) = self.with.as_deref().and_then(|id| self.one(id)) {
             return Some(one.clone());
         }
-        #[cfg(target_os = "ios")]
-        {
-            match crate::horizon::make(&self.store, &self.all) {
-                Ok(one) => {
-                    self.all.insert(0, one.clone());
-                    Some(one)
-                }
-                Err(error) => {
-                    self.fail("It couldn’t be made", error, cx);
-                    None
-                }
+        let newest = match &self.versions {
+            Versions::Known(versions) => newest(versions),
+            _ => None,
+        };
+        let Some(newest) = newest else {
+            self.fail("It couldn’t be made", "The versions aren’t known yet.", cx);
+            return None;
+        };
+        let name = installation::free_name("Minecraft", &self.all);
+        match installation::make(&self.store, &name, free(&self.all), &newest) {
+            Ok(one) => {
+                self.keep(&one, cx);
+                self.all.insert(0, one.clone());
+                self.get_ready(&one.id, cx);
+                Some(one)
             }
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let newest = match &self.versions {
-                Versions::Known(versions) => newest(versions),
-                _ => None,
-            };
-            let Some(newest) = newest else {
-                self.fail("It couldn’t be made", "The versions aren’t known yet.", cx);
-                return None;
-            };
-            let name = installation::free_name("Minecraft", &self.all);
-            match installation::make(&self.store, &name, free(&self.all), &newest) {
-                Ok(one) => {
-                    self.keep(&one, cx);
-                    self.all.insert(0, one.clone());
-                    self.get_ready(&one.id, cx);
-                    Some(one)
-                }
-                Err(error) => {
-                    self.fail("It couldn’t be made", error, cx);
-                    None
-                }
+            Err(error) => {
+                self.fail("It couldn’t be made", error, cx);
+                None
             }
         }
     }
@@ -1727,11 +1641,6 @@ impl Launcher {
 
     /// Whether the window may close now. With a game open it asks first, and
     /// what's still being done is done first. Asked again, it may.
-    #[cfg(target_os = "ios")]
-    fn may_close(&mut self, _: &mut Context<Self>) -> bool {
-        true
-    }
-    #[cfg(target_os = "linux")]
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.game.is_none() {
             if self.quitting || !self.keeps_open() {
@@ -1787,21 +1696,12 @@ impl Launcher {
     }
 
     fn keys(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "ios")]
-        if self.game.is_some() {
-            if event.keystroke.key == "escape" {
-                self.cancel_launch(window, cx);
-            }
-            cx.stop_propagation();
-            return;
-        }
         if self.shot_keys(event, window, cx) {
             cx.stop_propagation();
             cx.notify();
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        #[cfg(target_os = "linux")]
         if game::fills(event) {
             window.toggle_fullscreen();
             cx.stop_propagation();
@@ -1813,9 +1713,6 @@ impl Launcher {
             "left" => modifiers.alt && !modifiers.control && !modifiers.shift,
             _ => false,
         };
-        #[cfg(target_os = "ios")]
-        let covered = false;
-        #[cfg(target_os = "linux")]
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
         if back && self.open.is_none() && !covered && !self.pages.is_empty() {
             self.back(window);
@@ -1882,7 +1779,7 @@ impl Render for Launcher {
             .take_if(|left| !motion::page_progress(left.since).1);
         drop(left);
         let leaving = self.left.clone().filter(|_| motion::animate(cx));
-        let phone = cfg!(target_os = "ios") || room < 550.;
+        let phone = room < 550.;
         if phone && self.shot_popup == Some(pictures::ViewerPopup::Info) {
             self.shot_popup = None;
         }
@@ -1923,16 +1820,11 @@ impl Render for Launcher {
             }));
         let raised = skaera::widgets::dialog::content_palette(&style);
         // Heard again once a dialog over the game has closed.
-        #[cfg(target_os = "linux")]
         self.tell_focus(window);
-        #[cfg(target_os = "linux")]
         self.hold(window, cx);
         let game = self.game_view(floating, &style, window, cx);
         // Block input while the game is shown. Stop painting the launcher
         // only once the game completely covers it.
-        #[cfg(target_os = "ios")]
-        let covered = game.is_some();
-        #[cfg(target_os = "linux")]
         let covered = self.game.as_ref().is_some_and(Game::is_shown);
         let unseen = self.game.as_ref().is_some_and(Game::covers_all);
         let under = div().absolute().inset_0().when(unseen, Div::invisible);

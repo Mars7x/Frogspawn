@@ -81,6 +81,16 @@ struct Parts {
     java: Option<File>,
 }
 
+fn asset_index(fetcher: &Fetcher, store: &Store, version: &Version) -> Result<AssetIndex> {
+    let index = &version.asset_index;
+    let list = store
+        .assets()
+        .join("indexes")
+        .join(inside(&format!("{}.json", index.id))?);
+    let assets = AssetIndex::read(&fetcher.kept(&index.url, &index.sha1, &list)?)?;
+    Ok(assets)
+}
+
 fn parts(
     fetcher: &Fetcher,
     store: &Store,
@@ -94,12 +104,7 @@ fn parts(
         .map(|loader| loader::describe(fetcher, store, loader, id, progress))
         .transpose()?;
     let plan = plan(&version, profile.as_ref(), store, arch)?;
-    let index = &version.asset_index;
-    let list = store
-        .assets()
-        .join("indexes")
-        .join(inside(&format!("{}.json", index.id))?);
-    let assets = AssetIndex::read(&fetcher.kept(&index.url, &index.sha1, &list)?)?;
+    let assets = asset_index(fetcher, store, &version)?;
     let mut files = assets.files(store)?;
     files.extend(plan.files.iter().cloned());
 

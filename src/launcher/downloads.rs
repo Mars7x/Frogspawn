@@ -154,12 +154,9 @@ impl Launcher {
 
     /// Has the desktop say `words`, where nobody's looking at the window.
     pub(super) fn tell_desktop(&self, words: String, window: &Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "ios")]
-        let _ = (words, cx);
         if !self.settings.tell || window.is_window_active() || cfg!(test) {
             return;
         }
-        #[cfg(target_os = "linux")]
         cx.background_executor()
             .spawn(async move {
                 if let Err(error) = skaera::portal::notify("download", &words, "").await {

@@ -913,7 +913,6 @@ dependencies = [
  "fastrand",
  "frogspawn-box",
  "frogspawn-core",
- "frogspawn-ios",
  "frogspawn-sound",
  "frogspawn-stage",
  "image",
@@ -959,7 +958,6 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "flate2",
- "frogspawn-ios",
  "log",
  "rustix",
  "serde",
@@ -975,14 +973,6 @@ name = "frogspawn-glfw"
 version = "2027.1.2"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "frogspawn-ios"
-version = "2027.1.2"
-dependencies = [
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

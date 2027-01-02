@@ -1,203 +1,30 @@
 //! Rust Edition via Horizon’s launcher API. The executable belongs to the app,
 //! never to an installation, a downloaded pack or an imported game folder.
-#[cfg(target_os = "linux")]
-mod desktop;
-#[cfg(target_os = "linux")]
-pub use desktop::*;
-
-pub const VERSION: &str = include_str!("../data/horizon-version.txt").trim_ascii();
-#[cfg(target_os = "ios")]
-pub fn available() -> bool {
-    true
-}
-
 use frogspawn_core::{
-    Result,
+    fetch::{Fetcher, Progress},
     installation::{self, Installation},
+    java,
     launch::Place,
-    store::Store,
+    plan::from_mojang,
+    prepare,
+    store::{Store, inside},
+    version::allowed,
 };
-use std::{ffi::OsString, path::Path};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-/// Construct the same Rust installation for the creation form and first launch.
-/// The caller persists it using the launcher queue or during library setup.
-pub fn installation(store: &Store, name: &str, all: &[Installation]) -> Result<Installation> {
+pub const CLIENT: &str = "/app/libexec/horizon-client";
+pub const VERSION: &str = include_str!("../data/horizon-version.txt").trim_ascii();
+
+pub fn installation(
+    store: &Store,
+    name: &str,
+    all: &[Installation],
+) -> frogspawn_core::Result<Installation> {
     let mut one = installation::make(store, name, crate::blocks::for_rust(all), VERSION)?;
     one.horizon = true;
     Ok(one)
-}
-
-#[cfg(any(target_os = "ios", test))]
-pub fn make(store: &Store, all: &[Installation]) -> Result<Installation> {
-    let name = installation::free_name("Rust Edition", all);
-    let one = installation(store, &name, all)?;
-    installation::save(store, &one)?;
-    Ok(one)
-}
-
-/// Keep the original preview's game folder on the same volume. Never
-/// replace an existing game, or recreate a library the user emptied.
-#[cfg(any(target_os = "ios", test))]
-pub fn prepare_library(store: &Store, preview: &std::path::Path) -> Result<()> {
-    let old = preview.join("game");
-    if store.installations().try_exists()? {
-        return Ok(());
-    }
-    let one = make(store, &[])?;
-    if old.is_dir() && !one.game_folder(store).try_exists()? {
-        std::fs::rename(old, one.game_folder(store))?;
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "ios")]
-pub fn load_skins(store: &Store) -> Result<()> {
-    let root = frogspawn_ios::resources().map_err(frogspawn_core::Error::Unknown)?;
-    frogspawn_core::skins::unpack_resources(store, &root)
-}
-
-#[test]
-fn mobile_library_reopens_the_original_game_and_only_creates_rust_installations() {
-    let tmp = tempfile::tempdir().unwrap();
-    let store = Store::new(tmp.path().join("Frogspawn"));
-    let preview = tmp.path().join("Rust Edition");
-    let saves = preview.join("game/saves/Lake");
-    std::fs::create_dir_all(&saves).unwrap();
-    std::fs::write(saves.join("level.dat"), b"original").unwrap();
-    prepare_library(&store, &preview).unwrap();
-    prepare_library(&store, &preview).unwrap();
-    let all = installation::list(&store).unwrap();
-    assert_eq!(all.len(), 1);
-    assert_eq!(
-        std::fs::read(all[0].game_folder(&store).join("saves/Lake/level.dat")).unwrap(),
-        b"original"
-    );
-    let other = make(&store, &all).unwrap();
-    assert_ne!(other.id, all[0].id);
-    let all = installation::list(&store).unwrap();
-    assert_eq!(all.len(), 2);
-    assert!(
-        all.iter()
-            .all(|one| one.horizon && one.version == VERSION && one.loader.is_none())
-    );
-}
-
-enum Host {
-    #[cfg(target_os = "linux")]
-    Desktop(i32, i32),
-    #[cfg(any(target_os = "ios", test))]
-    Embedded { distance: u8, local: bool },
-}
-
-/// Keep the session out of the command line. Both hosts use the same
-/// installation, resource layout and quick-play validation.
-fn launch_args(
-    one: &Installation,
-    store: &Store,
-    place: &Place,
-    resources: &Path,
-    host: Host,
-) -> std::result::Result<Vec<OsString>, &'static str> {
-    if !one.horizon || one.version != VERSION || one.loader.is_some() || one.pack.is_some() {
-        return Err("Horizon needs a compatible Rust Edition installation without Java mods.");
-    }
-    let game = one.game_folder(store);
-    let mut args: Vec<OsString> = vec![
-        "--resources".into(),
-        resources.into(),
-        "--game-dir".into(),
-        game.as_os_str().into(),
-        "--home".into(),
-        game.join(".horizon").into(),
-    ];
-    match host {
-        #[cfg(target_os = "linux")]
-        Host::Desktop(width, height) => args.extend([
-            "--width".into(),
-            width.to_string().into(),
-            "--height".into(),
-            height.to_string().into(),
-        ]),
-        #[cfg(any(target_os = "ios", test))]
-        Host::Embedded { distance, local } => {
-            if matches!(place, Place::Server(_)) {
-                return Err("Only local worlds can be opened on iPhone.");
-            }
-            args.extend([
-                "--render-distance".into(),
-                distance.clamp(2, 128).to_string().into(),
-            ]);
-            if local {
-                args.push("--developer-single-player".into());
-            }
-        }
-    }
-    match place {
-        Place::Title => {}
-        Place::World(folder) if Path::new(folder).file_name() == Some(folder.as_ref()) => {
-            args.extend(["--quickPlaySingleplayer".into(), folder.into()]);
-        }
-        Place::World(_) => return Err("The world must be in this installation."),
-        Place::Server(address) => args.extend(["--quickPlayMultiplayer".into(), address.into()]),
-    }
-    Ok(args)
-}
-
-#[cfg(target_os = "ios")]
-pub fn launch_embedded(
-    store: &Store,
-    one: &Installation,
-    place: &Place,
-    distance: u8,
-    profile: frogspawn_ios::Profile,
-) -> std::result::Result<(), String> {
-    let host = Host::Embedded {
-        distance,
-        local: profile.session.is_none(),
-    };
-    let args = launch_args(one, store, place, &profile.resources, host)?;
-    std::fs::create_dir_all(one.game_folder(store).join(".horizon")).map_err(|e| e.to_string())?;
-    let world = match place {
-        Place::World(name) => Some(name.as_str()),
-        _ => None,
-    };
-    frogspawn_ios::launch(args, world, profile)
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn embedded_and_desktop_launch_the_same_world() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::new(root.path());
-    let one = make(&store, &[]).unwrap();
-    let resources = resources(&store);
-    let world = Place::World("First World".into());
-    let desktop = arguments(&store, &one, &world, (800, 600)).unwrap();
-    let phone = |one: &Installation, place: &Place, local| {
-        launch_args(
-            one,
-            &store,
-            place,
-            &resources,
-            Host::Embedded {
-                distance: 12,
-                local,
-            },
-        )
-    };
-    let mobile = phone(&one, &world, false).unwrap();
-    assert_eq!(&mobile[..6], &desktop[..6]);
-    assert_eq!(&mobile[6..8], ["--render-distance", "12"]);
-    assert!(mobile.ends_with(&desktop[desktop.len() - 2..]));
-    assert!(!mobile.iter().any(|arg| arg == "--developer-single-player"));
-    let local = phone(&one, &Place::Title, true).unwrap();
-    assert!(local.iter().any(|arg| arg == "--developer-single-player"));
-    assert!(phone(&one, &Place::Server("localhost".into()), false).is_err());
-    assert!(phone(&one, &Place::World("../Other".into()), false).is_err());
-    let mut wrong = one;
-    wrong.version = "other".into();
-    assert!(phone(&wrong, &world, false).is_err());
-    assert!(arguments(&store, &wrong, &world, (800, 600)).is_err());
 }
 
 /// Horizon's Microsoft session format. The refresh token stays in Frogspawn.
@@ -210,69 +37,304 @@ pub fn session(player: &frogspawn_core::launch::Player) -> serde_json::Value {
     })
 }
 
-/// Horizon binds the process to one game directory, account and texture cache.
-#[cfg(any(target_os = "ios", test))]
-#[derive(PartialEq, Eq)]
-pub struct Runtime {
-    installation: String,
-    member: Option<String>,
-    skin: String,
-    cape: Option<String>,
-    slim: bool,
-    distance: u8,
+pub fn resources(store: &Store) -> PathBuf {
+    store
+        .shared()
+        .join("horizon")
+        .join(VERSION)
+        .join("resources")
 }
 
-#[cfg(any(target_os = "ios", test))]
-impl Runtime {
-    pub fn new(id: &str, account: &crate::settings::Account, distance: u8) -> Self {
-        Self {
-            installation: id.to_owned(),
-            member: account.member.clone(),
-            skin: account.skin.clone(),
-            cape: account.cape.clone(),
-            slim: account.slim,
-            distance,
+const PREPARE: &str = "/app/libexec/horizon-prepare";
+const BUNDLE: &str = "/app/share/frogspawn/horizon";
+
+pub fn available() -> bool {
+    bundled(Path::new(BUNDLE))
+        && [CLIENT, PREPARE]
+            .iter()
+            .all(|path| Path::new(path).is_file())
+}
+
+fn bundled(root: &Path) -> bool {
+    root.join("research-lock.json").is_file()
+        && root
+            .join("mods/horizon/src/test/java/dev/horizonlab/parity/PrepareWorker.java")
+            .is_file()
+}
+
+type Failure = Box<dyn std::error::Error>;
+
+/// Resources are shared by instances, never included in the application.
+pub fn ensure_resources(
+    store: &Store,
+    progress: &Progress,
+    report: impl Fn(f32) + Send,
+) -> Result<(), Failure> {
+    progress.check()?;
+    if !available() {
+        return Err("This build of Frogspawn doesn’t include Rust Edition.".into());
+    }
+    let output = resources(store);
+    if output.is_dir()
+        && Command::new(PREPARE)
+            .arg("--check")
+            .arg("--root")
+            .arg(BUNDLE)
+            .arg("--output")
+            .arg(&output)
+            .stdout(Stdio::null())
+            .status()?
+            .success()
+    {
+        return Ok(());
+    }
+
+    let fetcher = Fetcher::default();
+    let ready = prepare::prepare(&fetcher, store, VERSION, None, progress, &|step| {
+        crate::play::step(step, progress)
+    })?;
+    let version = &ready.version;
+    let folder = store.version(VERSION);
+    let server = folder.join("server.jar");
+    let mut additional = vec![from_mojang(
+        version
+            .downloads
+            .get("server")
+            .ok_or("Missing Minecraft server download.")?,
+        server.clone(),
+    )];
+    // The Java launcher substitutes native libraries on ARM. Horizon
+    // verifies the original Mojang artifacts against its own manifest.
+    for lib in &version.libraries {
+        if allowed(&lib.rules)
+            && let Some(file) = &lib.downloads.artifact
+        {
+            additional.push(from_mojang(
+                file,
+                store.libraries().join(inside(&file.path)?),
+            ));
         }
     }
+    fetcher.all(&additional, progress)?;
+    progress.check()?;
+    let scratch = tempfile::tempdir_in(store.shared())?;
+    let root = scratch.path();
+    for item in ["research-lock.json", "mods"] {
+        std::os::unix::fs::symlink(Path::new(BUNDLE).join(item), root.join(item))?;
+    }
+    // The standard bundle ships sources. Horizon compiles them against
+    // the player's verified files in scratch. Prepared worlds need no JDK.
+    let exporters = Path::new(BUNDLE).join("exporters");
+    let home = if exporters.join("manifest.json").is_file() {
+        std::os::unix::fs::symlink(exporters, root.join("exporters"))?;
+        store.java(version.java())
+    } else {
+        java::compiler(&fetcher, version.java(), root, progress)?
+    };
+    progress.check()?;
+    let mut prepare = Command::new(PREPARE);
+    prepare
+        .current_dir(root)
+        .args(["--prepare", "--complete", "--progress", "json", "--root"])
+        .arg(root)
+        .arg("--output")
+        .arg(&output)
+        .arg("--version-json")
+        .arg(folder.join("version.json"))
+        .arg("--client-jar")
+        .arg(folder.join("client.jar"))
+        .arg("--libraries-dir")
+        .arg(store.libraries())
+        .arg("--assets-dir")
+        .arg(store.assets())
+        .arg("--java-home")
+        .arg(home)
+        .arg("--server-jar")
+        .arg(server);
+    run_preparer(prepare, progress, report)
 }
 
-#[cfg(target_os = "ios")]
-pub fn prepare_game(
-    store: &Store,
-    account: &crate::settings::Account,
-) -> std::result::Result<frogspawn_ios::Profile, String> {
-    use frogspawn_core::{signin::Door, skins};
-    let resources = frogspawn_ios::resources()?;
-    let session = if let Some(member) = account.microsoft_member() {
-        let player = Door::open()
-            .player(store, &member)
-            .map_err(|e| e.to_string())?;
-        Some(session(&player).to_string())
-    } else {
-        None
-    };
-    Ok(frogspawn_ios::Profile {
-        resources,
-        session,
-        skin: skins::skin(store, &account.skin, account.slim),
-        cape: account
-            .cape
-            .as_deref()
-            .and_then(|id| skins::cape(store, id)),
-        slim: account.slim,
+fn run_preparer(
+    mut command: Command,
+    progress: &Progress,
+    report: impl Fn(f32) + Send,
+) -> Result<(), Failure> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+    progress.check()?;
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().expect("piped output");
+    std::thread::scope(|scope| {
+        let output = scope.spawn(move || {
+            let mut error = None;
+            report(0.);
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if let Some(fraction) = event["fraction"].as_f64() {
+                    report(fraction.clamp(0., 1.) as f32);
+                }
+                if let Some(message) = event["error"].as_str() {
+                    error = Some(message.to_owned());
+                }
+            }
+            error
+        });
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    let why = output
+                        .join()
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| status.to_string());
+                    Err(format!("Couldn’t prepare Rust Edition. {why}").into())
+                };
+            }
+            if let Err(cancelled) = progress.check() {
+                // Exporters launch Java children. Stop the whole private group
+                // before removing scratch space or retrying preparation.
+                if let Some(pid) = Pid::from_raw(child.id() as i32) {
+                    let _ = kill_process_group(pid, Signal::KILL);
+                }
+                child.wait()?;
+                return Err(cancelled.into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
     })
 }
 
-#[test]
-fn embedded_game_only_reuses_the_same_installation_player_and_appearance() {
-    let mut who = crate::settings::Account::default();
-    let runtime = Runtime::new("a", &who, 8);
-    assert!(runtime == Runtime::new("a", &who, 8));
-    assert!(runtime != Runtime::new("b", &who, 8));
-    assert!(runtime != Runtime::new("a", &who, 16));
-    who.slim = !who.slim;
-    assert!(runtime != Runtime::new("a", &who, 8));
-    who.slim = !who.slim;
-    who.member = Some("other".into());
-    assert!(runtime != Runtime::new("a", &who, 8));
+/// Account data travels separately via Horizon’s private session file.
+pub fn arguments(
+    store: &Store,
+    one: &Installation,
+    place: &Place,
+    (width, height): (i32, i32),
+) -> Result<Vec<OsString>, &'static str> {
+    if !one.horizon || one.version != VERSION || one.loader.is_some() || one.pack.is_some() {
+        return Err("Horizon needs a compatible Rust Edition installation without Java mods.");
+    }
+    let game = one.game_folder(store);
+    let mut args: Vec<OsString> = vec![
+        "--resources".into(),
+        resources(store).into_os_string(),
+        "--game-dir".into(),
+        game.as_os_str().into(),
+        "--home".into(),
+        game.join(".horizon").into(),
+        "--width".into(),
+        width.to_string().into(),
+        "--height".into(),
+        height.to_string().into(),
+    ];
+    match place {
+        Place::Title => {}
+        Place::World(folder) if Path::new(folder).file_name() == Some(folder.as_ref()) => {
+            args.extend(["--quickPlaySingleplayer".into(), folder.into()]);
+        }
+        Place::World(_) => return Err("The world must be in this installation."),
+        Place::Server(address) => args.extend(["--quickPlayMultiplayer".into(), address.into()]),
+    }
+    Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_stays_the_default_and_the_preview_has_its_own_worlds() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let java = installation::create(&store, "Java", "hill", VERSION).unwrap();
+        assert!(!java.horizon);
+        assert!(arguments(&store, &java, &Place::Title, (800, 600)).is_err());
+        let mut preview = installation::make(&store, "Rust", "hill", VERSION).unwrap();
+        preview.horizon = true;
+        installation::save(&store, &preview).unwrap();
+        let saved = installation::read(&store, &preview.id).unwrap();
+        assert!(saved.horizon);
+        assert_ne!(java.game_folder(&store), saved.game_folder(&store));
+        let launch = |place| arguments(&store, &saved, &place, (800, 600));
+        let args = launch(Place::World("First World".into())).unwrap();
+        assert_eq!(args.last().unwrap(), "First World");
+        assert!(args.contains(&saved.game_folder(&store).into_os_string()));
+        assert!(launch(Place::World("../Java".into())).is_err());
+        assert!(!args.iter().any(|arg| arg == "--developer-single-player"));
+        assert_eq!(&args[6..10], ["--width", "800", "--height", "600"]);
+        let join = launch(Place::Server("localhost".into())).unwrap();
+        assert!(join.ends_with(&["--quickPlayMultiplayer".into(), "localhost".into()]));
+        let mut wrong = saved;
+        wrong.version = "other".into();
+        assert!(arguments(&store, &wrong, &Place::Title, (800, 600)).is_err());
+    }
+
+    #[test]
+    fn preparation_reports_progress_and_surfaces_failures() {
+        let mut child = Command::new("sh");
+        child.args([
+            "-c",
+            r#"echo '{"fraction":0.4}'; echo '{"error":"No space"}'; exit 1"#,
+        ]);
+        let mut seen = vec![];
+        let seen_by_child = std::sync::Mutex::new(&mut seen);
+        let error = run_preparer(child, &Progress::default(), |fraction| {
+            seen_by_child.lock().unwrap().push(fraction);
+        })
+        .unwrap_err();
+        assert_eq!(seen, [0., 0.4]);
+        assert!(error.to_string().contains("No space"));
+    }
+
+    #[test]
+    fn cancelling_an_active_preparation_reaps_the_exporter() {
+        let mut child = Command::new("sh");
+        child.args(["-c", r#"echo '{"fraction":0.2}'; sleep 10"#]);
+        let progress = Progress::default();
+        let result = run_preparer(child, &progress, |fraction| {
+            if fraction > 0. {
+                progress
+                    .stop
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        assert!(matches!(
+            result.unwrap_err().downcast_ref(),
+            Some(frogspawn_core::Error::Stopped)
+        ));
+    }
+
+    #[test]
+    fn source_bundle_does_not_need_precompiled_exporters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("research-lock.json"), "{}").unwrap();
+        assert!(!bundled(root));
+        let sources = root.join("mods/horizon/src/test/java/dev/horizonlab/parity");
+        std::fs::create_dir_all(&sources).unwrap();
+        std::fs::write(sources.join("PrepareWorker.java"), "").unwrap();
+        assert!(bundled(root));
+    }
+
+    #[test]
+    fn cancellation_stops_preparation_before_launch() {
+        let progress = Progress::default();
+        progress
+            .stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let error = run_preparer(Command::new("unused-preparer"), &progress, |_| {}).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(frogspawn_core::Error::Stopped)
+        ));
+    }
 }

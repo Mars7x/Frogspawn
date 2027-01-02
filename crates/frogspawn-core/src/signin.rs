@@ -537,22 +537,11 @@ fn worn(who: &Value) -> Option<Worn> {
     })
 }
 
-#[cfg(not(target_os = "ios"))]
 fn passes(store: &Store) -> PathBuf {
     store.settings().with_file_name("passes.json")
 }
 
 fn read_passes(store: &Store) -> Result<BTreeMap<String, Pass>> {
-    #[cfg(target_os = "ios")]
-    let bytes = {
-        let _ = store;
-        let bytes = frogspawn_ios::read_accounts().map_err(Refused::Unknown)?;
-        if bytes.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        bytes
-    };
-    #[cfg(not(target_os = "ios"))]
     let bytes = match std::fs::read(passes(store)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
@@ -577,10 +566,6 @@ fn keep(store: &Store, id: &str, pass: Option<Pass>) -> Result<()> {
         None => all.remove(id),
     };
     let bytes = serde_json::to_vec(&all).map_err(|e| Refused::Unknown(e.to_string()))?;
-    #[cfg(target_os = "ios")]
-    return frogspawn_ios::save_accounts(if all.is_empty() { &[] } else { &bytes })
-        .map_err(Refused::Unknown);
-    #[cfg(not(target_os = "ios"))]
     write(&passes(store), &bytes).map_err(|e| Refused::Unknown(e.to_string()))
 }
 

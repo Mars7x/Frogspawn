@@ -4,9 +4,7 @@ use super::{Launcher, Open, Page, Pane, column, page_room};
 use frogspawn_core::installation::{Installation, MEMORY};
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
-#[cfg(target_os = "linux")]
 use frogspawn_sound::Sense;
-#[cfg(target_os = "linux")]
 use skaera::widgets::SwitchRow;
 use skaera::widgets::motion::Swap;
 use skaera::widgets::navigation::back_button;
@@ -177,7 +175,6 @@ impl Launcher {
                     ),
             )
             .build(style);
-        #[cfg(target_os = "linux")]
         let uses = [
             ("hears", "Microphone", one.hears, Sense::Microphone),
             ("sees", "Camera", one.sees, Sense::Camera),
@@ -195,9 +192,8 @@ impl Launcher {
             .row(name)
             .row(version)
             .rows(loader)
-            .row(memory);
-        #[cfg(target_os = "linux")]
-        let settings = settings.rows(uses);
+            .row(memory)
+            .rows(uses);
         let panes = [Pane::Mods, Pane::Looks, Pane::Holds, Pane::Settings];
         let held = self.holds.get(&one.id);
         // As it says under the name.
@@ -234,8 +230,7 @@ impl Launcher {
                 cx.notify();
             }))
             .build_with(style, |at, tab| {
-                self.ring
-                    .control(tab, ("pane", at).into(), radius::TAB, cx)
+                self.ring.control(tab, ("pane", at).into(), radius::TAB, cx)
             });
         let swap = Swap::new(
             SharedString::from(format!("pane-{}", one.id)),
@@ -293,7 +288,8 @@ impl Launcher {
                     .label("Back")
                     .shortcut("alt-left")
                     .build(style);
-                self.ring.control(back, "back".into(), radius::HIGHLIGHT, cx)
+                self.ring
+                    .control(back, "back".into(), radius::HIGHLIGHT, cx)
             }
             false => back_button("back", Some(&self.ring), "go-previous", false, style, cx),
         };

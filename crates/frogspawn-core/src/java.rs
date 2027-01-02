@@ -214,10 +214,7 @@ fn unpack(archive: &Path, to: &Path, from: &str) -> Result<()> {
         .ok_or_else(|| Error::Unknown("no Java in its archive".to_owned()))?;
     std::fs::write(inner.join(FROM), from)?;
     // All of it is on the disk before it's taken as there.
-    #[cfg(target_os = "linux")]
     rustix::fs::syncfs(std::fs::File::open(&inner)?).map_err(std::io::Error::from)?;
-    #[cfg(target_os = "ios")]
-    std::fs::File::open(&inner)?.sync_all()?;
     std::fs::rename(inner, to)?;
     Ok(())
 }

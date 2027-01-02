@@ -9,7 +9,6 @@ use frogspawn_core::loader::Kind;
 use frogspawn_core::modrinth::Sort;
 use frogspawn_core::mods::Added;
 use frogspawn_core::version::is_snapshot;
-#[cfg(target_os = "linux")]
 use frogspawn_sound::Sense;
 use skaera::widgets::about::{AboutDialog, CreditGroup, parse_changelog, system_details};
 use skaera::widgets::dialog::{self, is_sheet};
@@ -55,7 +54,10 @@ impl Launcher {
         // keeps focus on the sheet until the user chooses a field.
         let initial = match &open {
             Open::AddServer => Some(self.address.focus_handle(cx)),
-            Open::NewHorizon | Open::NewInstallation | Open::Edit(_) | Open::OfflineAccount
+            Open::NewHorizon
+            | Open::NewInstallation
+            | Open::Edit(_)
+            | Open::OfflineAccount
             | Open::NewWorld => Some(self.name.focus_handle(cx)),
             _ => None,
         };
@@ -78,7 +80,7 @@ impl Launcher {
                     div().flex().flex_col().gap(px(space::L))
                         .child(self.name_field(style, cx))
                         .child(ActionRow::new("Minecraft").value(crate::horizon::VERSION).build(style))
-                        .child(if cfg!(target_os="ios") {"Play local worlds on this iPhone with Horizon."} else {"Horizon requires a Microsoft account that owns Java Edition. The first launch prepares game files. Worlds are separate and Java mods won’t load."}),
+                        .child("Horizon requires a Microsoft account that owns Java Edition. The first launch prepares game files. Worlds are separate and Java mods won’t load."),
                 )
                 .into_any_element(),
             Open::NewInstallation => form(
@@ -346,7 +348,6 @@ impl Launcher {
             }
             Open::Crashed => self.crashed_dialog(phase, style, cx),
             Open::Report => self.report_dialog(phase, style, cx),
-#[cfg(target_os = "linux")]
             Open::Frozen => self.question(
                 "frozen",
                 "Minecraft isn’t answering".to_owned(),
@@ -356,7 +357,6 @@ impl Launcher {
                 cx,
                 |launcher, _, _| launcher.kill_game(),
             ),
-#[cfg(target_os = "linux")]
             Open::Uses(sense) => {
                 let (what, body) = match sense {
                     Sense::Microphone => ("microphone", "One of its mods wants to listen."),
@@ -389,7 +389,6 @@ impl Launcher {
                     .on_close(close)
                     .into_any_element()
             }
-#[cfg(target_os = "linux")]
             Open::Leave => self.question(
                 "leave",
                 "Close the game too?".to_owned(),

@@ -81,8 +81,6 @@ impl Default for Account {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    #[cfg(target_os = "ios")]
-    pub distance: u8,
     pub accounts: Vec<Account>,
     /// Which of them plays.
     pub me: usize,
@@ -105,8 +103,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            #[cfg(target_os = "ios")]
-            distance: 12,
             accounts: Vec::new(),
             me: 0,
             back_up: true,
