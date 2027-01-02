@@ -2758,6 +2758,52 @@ fn gallery<'a>(
 }
 
 #[skaera::test]
+fn gallery_date_moves_with_the_screenshots(cx: &mut TestAppContext) {
+    check_gallery_date(cx, 1050.);
+}
+
+#[skaera::test]
+fn gallery_date_moves_with_the_phone_preview(cx: &mut TestAppContext) {
+    check_gallery_date(cx, 390.);
+}
+
+fn check_gallery_date(cx: &mut TestAppContext, width: f32) {
+    let (mut tried, _) = gallery(cx, width, 6);
+    let date_left = |tried: &mut Tried| {
+        tried.window.update(|window, _| {
+            let marker = skaera::Hsla::from(skaera::rgb(pictures::DATE_MARKER));
+            let (bounds, _) = window
+                .rendered_scene()
+                .fills()
+                .find(|(_, fill)| fill.l == marker.l && fill.s == marker.s)
+                .expect("visible gallery date");
+            bounds.left().0 / window.scale_factor()
+        })
+    };
+    let rest = date_left(&mut tried);
+    tried.press("ctrl-1");
+    motion::freeze_clock(Some(motion::now()));
+    cx_animates(&mut tried);
+    tried.press("ctrl-2");
+    let mut frame = |steps| {
+        for _ in 0..steps {
+            motion::advance(Duration::from_millis(16));
+            tried.window.update(|window, cx| window.run_next_frame(cx));
+            tried.window.run_until_parked();
+        }
+        date_left(&mut tried)
+    };
+    let entering = frame(5);
+    let settled = frame(40);
+    motion::freeze_clock(None);
+    assert!(
+        entering > rest + 1.,
+        "date stayed at {entering}, rest {rest}"
+    );
+    assert_eq!(settled, rest);
+}
+
+#[skaera::test]
 fn gallery_single_matches_capture_and_aligns_actions(cx: &mut TestAppContext) {
     let (mut tried, _) = gallery(cx, 1050., 1);
     let preview = tried.has(|app| app.shot_bounds.borrow()[&0]);

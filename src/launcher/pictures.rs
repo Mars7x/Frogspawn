@@ -5,7 +5,7 @@ use super::{Launcher, Open, column, page_room};
 use crate::screenshots::Screenshot;
 use frogspawn_core::guard;
 use jiff::Timestamp;
-use skaera::widgets::motion::Phase;
+use skaera::widgets::motion::{self, Phase};
 use skaera::widgets::style::{radius, space, text};
 use skaera::widgets::{
     Button, ButtonSize, Dialog, GridLayout, GridView, Item, NavigationPage, SelectionMode, Spinner,
@@ -89,6 +89,9 @@ fn layout(
 
 /// More than any screenshot is, in bytes.
 const LARGEST: u64 = 256 << 20;
+
+#[cfg(test)]
+pub(super) const DATE_MARKER: u32 = 0x123456;
 
 const SHOT: f32 = 300.;
 const GAP: f32 = 14.;
@@ -208,8 +211,11 @@ impl Launcher {
         let shots = Rc::new(shots);
         for (range, cols, heading) in rows {
             if let Some(date) = heading.filter(|_| !single) {
-                gallery =
-                    gallery.child(div().w_full().font_weight(FontWeight::SEMIBOLD).child(date));
+                let title = div().w_full().font_weight(FontWeight::SEMIBOLD).child(date);
+                // The headless renderer omits text. Give the motion test a visible marker.
+                #[cfg(test)]
+                let title = title.bg(skaera::rgb(DATE_MARKER));
+                gallery = gallery.child(motion::turn_grid_heading(title));
             }
             let wide = ((content_width - GAP * (cols - 1) as f32) / cols as f32).floor();
             let tall = if single {
@@ -346,7 +352,9 @@ impl Launcher {
         }
         if single {
             let (name, source) = &captions[0];
-            gallery = gallery.child(
+            gallery = gallery.child(motion::turn_tile(
+                0,
+                1,
                 div()
                     .debug_selector(|| "shot-caption".into())
                     .w(px(content_width.max(320.).min(width)))
@@ -386,7 +394,7 @@ impl Launcher {
                             |app, w, cx| app.open_shot(0, w, cx),
                         ),
                     ),
-            );
+            ));
         }
         gallery.into_any_element()
     }
@@ -500,7 +508,9 @@ impl Launcher {
                 },
             )
         });
-        Some(div().flex().flex_wrap().gap(px(space::S)).children(choices))
+        Some(motion::turn_grid_heading(
+            div().flex().flex_wrap().gap(px(space::S)).children(choices),
+        ))
     }
 
     fn copy_button(
